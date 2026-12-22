@@ -349,7 +349,7 @@ struct BilibiliDriver: PlatformDriver {
 
     // MARK: - 各任务
 
-    static func pickVideo(_ cookies: [String: String]) async -> WatchTarget? {
+    private static func pickVideo(_ cookies: [String: String]) async -> WatchTarget? {
         guard let response = try? await PlatformHTTP.get(rcmdURL, cookies: cookies, headers: [
             "User-Agent": ua, "Referer": "https://www.bilibili.com/"
         ]), let items = response.data()["item"] as? [[String: Any]],
@@ -364,7 +364,7 @@ struct BilibiliDriver: PlatformDriver {
         )
     }
 
-    static func reportWatch(_ cookies: [String: String], csrf: String, target: WatchTarget, mid: Int64) async -> Bool {
+    private static func reportWatch(_ cookies: [String: String], csrf: String, target: WatchTarget, mid: Int64) async -> Bool {
         let start = Int(Date().timeIntervalSince1970)
         _ = await heartbeat(cookies, csrf: csrf, target: target, mid: mid, played: 0, start: start)
         let maxPlayed = max(1, min(Int(target.duration > 0 ? target.duration : 15), 15))
