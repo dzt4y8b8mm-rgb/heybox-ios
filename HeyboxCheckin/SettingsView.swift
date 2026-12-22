@@ -18,6 +18,8 @@ struct SettingsView: View {
     @State private var packageURL: URL?
     @State private var packagePreview = ""
     @State private var showPackage = false
+    @State private var reminderEnabled = false
+    @State private var reminderTime = Date()
 
     private let authorURL = URL(string: "https://github.com/huututu939")!
     private let repoURL = URL(string: "https://github.com/huututu939/heybox-checkin")!
@@ -33,6 +35,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                reminderSection
                 diagnosticSection
                 taskDebugSection
                 troubleSection
@@ -42,6 +45,10 @@ struct SettingsView: View {
                 footerSection
             }
             .navigationTitle("设置")
+            .onAppear {
+                reminderEnabled = MissedReminder.enabled
+                reminderTime = MissedReminder.timeDate
+            }
             .overlay(alignment: .bottom) {
                 if let toast {
                     Text(toast)
@@ -61,6 +68,42 @@ struct SettingsView: View {
             .sheet(isPresented: $showPackage) {
                 ShareTextView(title: "诊断包", text: packagePreview, fileURL: packageURL)
             }
+        }
+    }
+
+    // MARK: - 签到提醒
+
+    private var reminderSection: some View {
+        Section {
+            Toggle("到点未完成提醒", isOn: $reminderEnabled)
+                .onChange(of: reminderEnabled) { value in
+                    MissedReminder.enabled = value
+                    if value {
+                        Task { _ = await MissedReminder.requestAuthorizationIfNeeded() }
+                    }
+                }
+
+            if reminderEnabled {
+                DatePicker("提醒时间", selection: $reminderTime, displayedComponents: .hourAndMinute)
+                    .onChange(of: reminderTime) { value in
+                        MissedReminder.timeDate = value
+                    }
+
+                Button {
+                    Task {
+                        let text = await MissedReminder.notifyIfNeeded(force: true)
+                        toast = text.split(separator: "\n").first.map(String.init) ?? text
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        toast = nil
+                    }
+                } label: {
+                    Text("现在检查一次")
+                }
+            }
+        } header: {
+            Text("签到提醒")
+        } footer: {
+            Text("到点后检查所有启用账号：小黑盒看服务端任务列表，其它平台看今天的执行记录。有没完成的就发一条通知。\n\niOS 不允许 App 自己在后台准点醒来，所以真正按时的触发要在「快捷指令 → 自动化」里加一条：每天 \(reminderTime.formatted(date: .omitted, time: .shortened)) 运行「检查未完成签到」。打开 App 时也会补查一次，同一天只提醒一次。")
         }
     }
 

@@ -17,6 +17,19 @@ struct HeyboxCheckinIntent: AppIntent {
     }
 }
 
+/// 供快捷指令的个人自动化调用：到点检查是否还有账号没签完，有就发提醒。
+struct CheckMissedIntent: AppIntent {
+
+    static var title: LocalizedStringResource = "检查未完成签到"
+    static var description = IntentDescription("检查所有启用账号今天是否都完成了；有未完成就发一条提醒")
+    static var openAppWhenRun: Bool = false
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let message = await MissedReminder.notifyIfNeeded()
+        return .result(value: message, dialog: "\(message)")
+    }
+}
+
 struct HeyboxCheckinShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -28,6 +41,16 @@ struct HeyboxCheckinShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "一键签到",
             systemImageName: "checkmark.seal.fill"
+        )
+
+        AppShortcut(
+            intent: CheckMissedIntent(),
+            phrases: [
+                "用\(.applicationName)检查未完成签到",
+                "\(.applicationName)检查签到",
+            ],
+            shortTitle: "检查未完成签到",
+            systemImageName: "bell.badge"
         )
     }
 }

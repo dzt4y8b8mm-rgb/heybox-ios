@@ -58,6 +58,7 @@ final class AppState: ObservableObject {
 struct RootView: View {
 
     @StateObject private var state = AppState()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView {
@@ -75,5 +76,11 @@ struct RootView: View {
         }
         .environmentObject(state)
         .tint(.orange)
+        .onChange(of: scenePhase) { phase in
+            // 回到前台时补一次「到点还没签完」的检查，同一天只提醒一次。
+            if phase == .active {
+                Task { await MissedReminder.autoCheckIfDue() }
+            }
+        }
     }
 }
