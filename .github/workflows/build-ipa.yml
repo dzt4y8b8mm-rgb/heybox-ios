@@ -10,8 +10,9 @@ jobs:
     # 两个 Intel 池同时排队，谁先排到就用谁；arm 的 macos-14/15 在这个账号下不被支持
     strategy:
       fail-fast: false
+      # 只留 macos-15-intel：macos-13 在这个账号下长期排队不执行，白占并发。
       matrix:
-        runner: [macos-13, macos-15-intel]
+        runner: [macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
