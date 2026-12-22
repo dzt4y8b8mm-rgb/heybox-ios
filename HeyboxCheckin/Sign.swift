@@ -104,6 +104,93 @@ enum Sign {
         "/" + path.split(separator: "/").joined(separator: "/") + "/"
     }
 
+    // MARK: - Web 签名（任务列表等 web 接口用）
+
+    struct WebSignature {
+        let time: String
+        let nonce: String
+        let hkey: String
+    }
+
+    static func webSignature(
+        path: String,
+        timeSeconds: Int64 = Int64(Date().timeIntervalSince1970),
+        nonce: String? = nil
+    ) -> WebSignature {
+        let n = nonce ?? randomHexUpper(16)
+
+        let timePart = mapChars(String(timeSeconds + 1), Array(alphabet.dropLast(2)))
+        let pathPart = mapChars(normalizePath(path), alphabet)
+        let noncePart = mapChars(n, alphabet)
+
+        let maxLen = max(timePart.count, pathPart.count, noncePart.count)
+        var mixed: [Character] = []
+        mixed.reserveCapacity(maxLen * 3)
+        for i in 0..<maxLen {
+            if i < timePart.count { mixed.append(timePart[i]) }
+            if i < pathPart.count { mixed.append(pathPart[i]) }
+            if i < noncePart.count { mixed.append(noncePart[i]) }
+        }
+
+        let digest = md5Hex(String(mixed.prefix(20)))
+        let input = Array(digest.suffix(6)).map { Int($0.unicodeScalars.first!.value) }
+
+        var total = input[4] + input[5]
+        for row in 0..<4 {
+            var acc = 0
+            for col in 0..<4 {
+                acc ^= webTransform(index: ((col - row) + 4) % 4, input[col])
+            }
+            total += acc
+        }
+
+        let hkey = String(mapChars(String(digest.prefix(5)), Array(alphabet.dropLast(4))))
+            + String(format: "%02d", ((total % 100) + 100) % 100)
+
+        return WebSignature(time: String(timeSeconds), nonce: n, hkey: hkey)
+    }
+
+    private static func webTransform(index: Int, _ n: Int) -> Int {
+        switch index {
+        case 0: return sigmaS(n)
+        case 1: return sigmaC(n)
+        case 2: return sigmaK(n)
+        default: return triple(n)
+        }
+    }
+
+    private static func mapChars(_ text: String, _ chars: [Character]) -> [Character] {
+        var out: [Character] = []
+        out.reserveCapacity(text.count)
+        for ch in text {
+            let code = Int(ch.unicodeScalars.first!.value)
+            out.append(chars[code % chars.count])
+        }
+        return out
+    }
+
+    private static func doubleByte(_ n: Int) -> Int {
+        (n & 128) != 0 ? (((n << 1) ^ 27) & 255) : ((n << 1) & 255)
+    }
+
+    private static func triple(_ n: Int) -> Int { doubleByte(n) ^ n }
+    private static func sigmaK(_ n: Int) -> Int { triple(doubleByte(n)) }
+    private static func sigmaC(_ n: Int) -> Int { sigmaK(triple(doubleByte(n))) }
+    private static func sigmaS(_ n: Int) -> Int { sigmaC(n) ^ sigmaK(n) ^ triple(n) }
+
+    private static func randomHexUpper(_ byteCount: Int) -> String {
+        var bytes = [UInt8](repeating: 0, count: byteCount)
+        for i in 0..<byteCount { bytes[i] = UInt8.random(in: 0...255) }
+        return bytes.map { String(format: "%02X", $0) }.joined()
+    }
+
+    private static func md5Hex(_ s: String) -> String {
+        let bytes = Array(s.utf8)
+        var digest = [UInt8](repeating: 0, count: Int(CC_MD5_DIGEST_LENGTH))
+        CC_MD5(bytes, CC_LONG(bytes.count), &digest)
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
     // MARK: - 自定义 SHA-512
 
     static func customSHA512(_ input: [UInt8]) -> [UInt8] {

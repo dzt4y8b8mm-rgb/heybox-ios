@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-latest
@@ -12,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 查看 Xcode 版本
+      - name: 查看工具链版本
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
@@ -35,7 +39,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tail -60
+            build > build.log 2>&1 || { echo "---- 编译失败，末尾日志 ----"; tail -200 build.log; exit 1; }
+          echo "---- 编译成功，末尾日志 ----"
+          tail -20 build.log
 
       - name: 打包未签名 IPA
         run: |
@@ -46,6 +52,15 @@ jobs:
           ls -lh HeyboxCheckin-unsigned.ipa
 
       - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        if: success()
         with:
           name: HeyboxCheckin-ipa
           path: HeyboxCheckin-unsigned.ipa
