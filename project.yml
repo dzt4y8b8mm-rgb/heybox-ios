@@ -18,15 +18,15 @@ targets:
     sources:
       - path: HeyboxCheckin
         excludes:
-          - "Resources/**"
-    resources:
+          - "Resources"
       - path: HeyboxCheckin/Resources
+        buildPhase: resources
     info:
       path: HeyboxCheckin/Info.plist
       properties:
         CFBundleDisplayName: 盒签
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "0.2.0"
+        CFBundleVersion: "2"
         CFBundleName: HeyboxCheckin
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
