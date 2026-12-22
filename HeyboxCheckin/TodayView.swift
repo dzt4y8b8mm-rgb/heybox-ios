@@ -1,13 +1,12 @@
 import SwiftUI
 
-/// 「今天」页：登录 / 一键签到 / 四个任务的完成状态。
+/// 「今天」页：当前账号的一键执行 + 四个任务的完成状态。
 struct TodayView: View {
-
-    @Binding var signedIn: Bool
 
     @StateObject private var login = LoginFlow()
     @EnvironmentObject private var state: AppState
 
+    @State private var account: StoredAccount?
     @State private var phone = ""
     @State private var code = ""
     @State private var busy = false
@@ -15,6 +14,7 @@ struct TodayView: View {
     @State private var showTaskDebug = false
     @State private var debugText: String?
     @State private var selfCheck: (passed: Int, total: Int, failures: [String])?
+    @State private var showRemoveConfirm = false
 
     var body: some View {
         NavigationStack {
@@ -22,7 +22,7 @@ struct TodayView: View {
                 VStack(spacing: 18) {
                     header
 
-                    if signedIn {
+                    if account != nil {
                         signedInSection
                     } else {
                         loginSection
@@ -42,7 +42,7 @@ struct TodayView: View {
 
                     taskListDebugSection
 
-                    Text("每日定时请在「快捷指令 → 自动化」里加一条个人自动化，动作选「小黑盒签到」；App 内不设定时。")
+                    Text("每日定时请在「快捷指令 → 自动化」里加一条个人自动化，动作选「小黑盒签到」；有多个账号时会全部执行。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -50,7 +50,25 @@ struct TodayView: View {
                 .padding(20)
             }
             .navigationTitle("今天")
+            .onAppear {
+                refreshAccount()
+                Task { await probeCurrentIfNeeded() }
+            }
+            .onChange(of: state.accountVersion) { _ in
+                refreshAccount()
+                Task { await probeCurrentIfNeeded() }
+            }
+            .alert("移除当前账号？", isPresented: $showRemoveConfirm) {
+                Button("移除", role: .destructive) { removeCurrent() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("只删除本机保存的登录态，不影响小黑盒账号；其他账号会保留。")
+            }
         }
+    }
+
+    private func refreshAccount() {
+        account = AccountStore.active()
     }
 
     // MARK: - 区块
@@ -60,11 +78,26 @@ struct TodayView: View {
             Image(systemName: "checkmark.seal.fill")
                 .font(.system(size: 44))
                 .foregroundStyle(.orange)
-            Text("小黑盒每日任务")
+            Text(account?.displayName ?? "小黑盒每日任务")
                 .font(.headline)
-            Text(signedIn ? "已登录" : "未登录")
-                .font(.caption)
-                .foregroundStyle(signedIn ? .green : .secondary)
+            if let account {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(statusColor.stateOnline ? Color.green : Color.gray)
+                        .frame(width: 7, height: 7)
+                    Text(account.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("·").font(.caption).foregroundStyle(.secondary)
+                    Text(statusColor.label)
+                        .font(.caption)
+                        .foregroundStyle(statusColor.stateOnline ? .green : .secondary)
+                }
+            } else {
+                Text("未登录")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.top, 4)
     }
@@ -124,13 +157,9 @@ struct TodayView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12))
 
             Button(role: .destructive) {
-                SessionStore.clear()
-                signedIn = false
-                state.reset()
-                state.message = "已退出登录"
-                state.isError = false
+                showRemoveConfirm = true
             } label: {
-                Text("退出登录")
+                Text("移除当前账号")
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
             }
@@ -242,7 +271,8 @@ struct TodayView: View {
         .font(.footnote)
     }
 
-    private func actionLabel(_ title: String) -> some View {        HStack(spacing: 8) {
+    private func actionLabel(_ title: String) -> some View {
+        HStack(spacing: 8) {
             if busy || state.running { ProgressView().tint(.white) }
             Text(title).bold()
         }
@@ -273,7 +303,8 @@ struct TodayView: View {
         defer { busy = false }
         do {
             _ = try await login.verify(code: code)
-            signedIn = true
+            refreshAccount()
+            state.accountVersion += 1
             state.message = "登录成功"
             state.isError = false
             code = ""
@@ -283,9 +314,21 @@ struct TodayView: View {
         }
     }
 
+    private func removeCurrent() {
+        guard let account else { return }
+        AccountStore.remove(account.id)
+        refreshAccount()
+        state.reset()
+        state.statuses = [:]
+        state.accountVersion += 1
+        state.recordVersion += 1
+        state.message = "已移除 \(account.displayName)"
+        state.isError = false
+    }
+
     private func runCheckin() async {
-        guard let config = SessionStore.load() else {
-            state.message = "还没有登录小黑盒"
+        guard let account else {
+            state.message = "还没有账号，请先登录"
             state.isError = true
             return
         }
@@ -296,22 +339,41 @@ struct TodayView: View {
         state.isError = false
         defer { state.running = false }
 
-        let outcome = await CheckinService.run { step in
+        let outcome = await CheckinService.run(accountId: account.id) { step in
             Task { @MainActor in
                 state.apply(step)
             }
         }
 
         // 无论成败都落一条记录：失败也有价值，能看出卡在哪一步。
-        RecordStore.merge(outcome: outcome, account: config.session.heyboxId)
+        RecordStore.merge(outcome: outcome, account: account.id)
         state.recordVersion += 1
 
         state.message = outcome.message
         state.isError = !outcome.ok
+
+        if !outcome.ok, outcome.message.contains("登录已过期") || outcome.message.contains("设备令牌失效") {
+            state.accountStatus[account.id] = .expired
+        } else if outcome.ok {
+            state.accountStatus[account.id] = .ok
+        }
+    }
+
+    private func probeCurrentIfNeeded() async {
+        guard let picked = AccountStore.active() else { return }
+        if state.accountStatus[picked.id] == .ok { return }
+        state.accountStatus[picked.id] = .checking
+        state.accountStatus[picked.id] = await AccountProbe.check(picked.config)
+    }
+
+    private var statusColor: (stateOnline: Bool, label: String) {
+        guard let account else { return (false, "未登录") }
+        let status = state.accountStatus[account.id] ?? .unknown
+        return (status.isOnline, status.label)
     }
 
     private func loadTaskList() async {
-        guard let config = SessionStore.load() else {
+        guard let config = account?.config ?? AccountStore.activeConfig() else {
             debugText = "还没有登录"
             return
         }
@@ -328,8 +390,8 @@ struct TodayView: View {
             lines.append("")
             lines.append("四个任务映射：")
             for kind in TaskKind.allCases {
-                let state = snapshot.stateOf(kind.taskId) ?? "列表里没有"
-                lines.append("\(kind.title) → \(kind.taskId)：\(state)")
+                let mapped = snapshot.stateOf(kind.taskId) ?? "列表里没有"
+                lines.append("\(kind.title) → \(kind.taskId)：\(mapped)")
             }
             debugText = lines.joined(separator: "\n")
         } catch {
@@ -337,7 +399,8 @@ struct TodayView: View {
         }
     }
 
-    private func runSelfCheck() {        busy = true
+    private func runSelfCheck() {
+        busy = true
         DispatchQueue.global().async {
             let result = SelfCheck.run()
             DispatchQueue.main.async {

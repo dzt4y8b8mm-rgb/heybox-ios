@@ -42,9 +42,11 @@ enum CheckinService {
         Int64(floor((now.timeIntervalSince1970 + 8 * 3600) / 86400))
     }
 
-    static func run(onStep: (@Sendable (CheckinStep) -> Void)? = nil) async -> CheckinOutcome {
-        guard let config = SessionStore.load() else {
-            return .failure("还没有登录小黑盒，请先在 App 里登录一次")
+    /// accountId 为空时用「当前账号」。
+    static func run(accountId: String? = nil, onStep: (@Sendable (CheckinStep) -> Void)? = nil) async -> CheckinOutcome {
+        let picked = accountId.flatMap { AccountStore.find($0)?.config } ?? AccountStore.activeConfig()
+        guard let config = picked else {
+            return .failure("还没有添加账号，请先在「账号」页登录一次")
         }
         let client = HeyboxClient(config: config)
         let account = config.session.heyboxId
@@ -309,6 +311,22 @@ enum CheckinService {
             if snapshot.isFinished(kind.taskId) { return true }
         }
         return false
+    }
+
+    /// 快捷指令用：把所有账号依次跑一遍，返回逐账号的结果。
+    static func runAll() async -> String {
+        let accounts = AccountStore.all()
+        guard !accounts.isEmpty else {
+            return "还没有添加账号，请先在 App 的「账号」页登录一次"
+        }
+
+        var lines: [String] = []
+        for account in accounts {
+            let outcome = await run(accountId: account.id)
+            RecordStore.merge(outcome: outcome, account: account.id)
+            lines.append("\(account.displayName)：\(outcome.message)")
+        }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - 文案

@@ -1,0 +1,339 @@
+import SwiftUI
+
+/// 「账号」页：多账号列表、在线状态（绿点正常 / 灰点掉线）、切换、改名、删除、新增。
+struct AccountView: View {
+
+    @EnvironmentObject private var state: AppState
+
+    @State private var accounts: [StoredAccount] = []
+    @State private var activeId: String?
+    @State private var showAdd = false
+    @State private var renameTarget: StoredAccount?
+    @State private var renameText = ""
+    @State private var showRename = false
+    @State private var deleteTarget: StoredAccount?
+    @State private var checking = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if accounts.isEmpty {
+                    emptyState
+                } else {
+                    Section {
+                        ForEach(accounts) { account in
+                            row(account)
+                        }
+                    } header: {
+                        Text("已登录 \(accounts.count) 个账号")
+                    } footer: {
+                        Text("绿点＝登录正常，灰点＝登录已失效或未确认。掉线的账号点进去重新登录一次即可；已产生的记录会保留。")
+                    }
+
+                    Section {
+                        Button {
+                            Task { await checkAll(force: true) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                if checking { ProgressView().controlSize(.mini) }
+                                Text(checking ? "正在检测…" : "重新检测登录状态")
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                        .disabled(checking)
+                    }
+                }
+
+                Section {
+                    Button {
+                        showAdd = true
+                    } label: {
+                        Label("添加账号", systemImage: "plus.circle.fill")
+                            .foregroundStyle(.orange)
+                    }
+                } footer: {
+                    Text("新增账号用短信验证码登录，登录后自动设为当前账号。账号凭据存在钥匙串里。")
+                }
+            }
+            .navigationTitle("账号")
+            .onAppear {
+                reload()
+                Task { await checkAll(force: false) }
+            }
+            .onChange(of: state.accountVersion) { _ in reload() }
+            .sheet(isPresented: $showAdd) {
+                AddAccountView { reload() }
+            }
+            .alert("备注名", isPresented: $showRename) {
+                TextField("例如：小号", text: $renameText)
+                Button("保存") {
+                    if let target = renameTarget {
+                        AccountStore.rename(target.id, alias: renameText)
+                        reload()
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("只改本机显示名，不影响小黑盒账号本身。")
+            }
+            .alert("移除账号？", isPresented: Binding(
+                get: { deleteTarget != nil },
+                set: { if !$0 { deleteTarget = nil } }
+            )) {
+                Button("移除", role: .destructive) {
+                    if let target = deleteTarget {
+                        AccountStore.remove(target.id)
+                        state.accountStatus.removeValue(forKey: target.id)
+                        deleteTarget = nil
+                        reload()
+                        state.accountVersion += 1
+                        state.recordVersion += 1
+                    }
+                }
+                Button("取消", role: .cancel) { deleteTarget = nil }
+            } message: {
+                Text("只删除本机保存的登录态，不影响小黑盒账号。已产生的记录会保留。")
+            }
+        }
+    }
+
+    private func reload() {
+        accounts = AccountStore.all()
+        activeId = AccountStore.active()?.id
+    }
+
+    /// 串行检测，避免几个账号同时打接口被限流。
+    /// 直接读存储而不是读 @State，避免页面首次出现时拿到空列表。
+    private func checkAll(force: Bool) async {
+        let list = AccountStore.all()
+        guard !list.isEmpty else { return }
+        checking = true
+        defer { checking = false }
+
+        for account in list {
+            if !force, state.accountStatus[account.id]?.isOnline == true { continue }
+            state.accountStatus[account.id] = .checking
+            let status = await AccountProbe.check(account.config)
+            state.accountStatus[account.id] = status
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "person.crop.circle.badge.plus")
+                .font(.system(size: 34))
+                .foregroundStyle(.secondary)
+            Text("还没有账号").font(.headline)
+            Text("点下面的「添加账号」，用手机号收验证码登录。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 34)
+        .listRowBackground(Color.clear)
+    }
+
+    private func row(_ account: StoredAccount) -> some View {
+        let isActive = account.id == activeId
+        let status = state.accountStatus[account.id] ?? .unknown
+
+        return Button {
+            AccountStore.setActive(account.id)
+            reload()
+            state.accountVersion += 1
+            state.message = "已切换到 \(account.displayName)"
+            state.isError = false
+        } label: {
+            HStack(spacing: 12) {
+                statusDot(status)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(account.displayName)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                        if isActive {
+                            Text("当前")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.15))
+                                .clipShape(Capsule())
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        Text(account.subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text("·").font(.caption2).foregroundStyle(.secondary)
+                        Text(status.label)
+                            .font(.caption2)
+                            .foregroundStyle(status.isOnline ? .green : .secondary)
+                    }
+                }
+
+                Spacer(minLength: 0)
+
+                if isActive {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.orange)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                deleteTarget = account
+            } label: {
+                Label("移除", systemImage: "trash")
+            }
+            Button {
+                renameTarget = account
+                renameText = account.alias
+                showRename = true
+            } label: {
+                Label("改名", systemImage: "pencil")
+            }
+            .tint(.orange)
+        }
+    }
+
+    /// 绿点＝在线，灰点＝掉线或还没确认。
+    private func statusDot(_ status: AccountStatus) -> some View {
+        ZStack {
+            Circle()
+                .fill(dotColor(status).opacity(0.16))
+                .frame(width: 34, height: 34)
+            if status == .checking {
+                ProgressView().controlSize(.mini)
+            } else {
+                Circle()
+                    .fill(dotColor(status))
+                    .frame(width: 10, height: 10)
+            }
+        }
+    }
+
+    private func dotColor(_ status: AccountStatus) -> Color {
+        status.isOnline ? .green : .gray
+    }
+}
+
+/// 添加账号：和首次登录同一套流程，只是不覆盖已有账号。
+struct AddAccountView: View {
+
+    let onAdded: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var login = LoginFlow()
+
+    @State private var phone = ""
+    @State private var code = ""
+    @State private var busy = false
+    @State private var message: String?
+    @State private var isError = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    Text("用另一个手机号收验证码，登录后会自动加入账号列表并设为当前账号。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    TextField("手机号", text: $phone)
+                        .keyboardType(.numberPad)
+                        .textContentType(.telephoneNumber)
+                        .padding(12)
+                        .background(Color(.secondarySystemBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                    Button {
+                        Task { await requestCode() }
+                    } label: {
+                        label("获取验证码")
+                    }
+                    .disabled(busy)
+
+                    TextField("短信验证码", text: $code)
+                        .keyboardType(.numberPad)
+                        .textContentType(.oneTimeCode)
+                        .padding(12)
+                        .background(Color(.secondarySystemBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                    Button {
+                        Task { await verify() }
+                    } label: {
+                        label("登录并添加")
+                    }
+                    .disabled(busy)
+
+                    if let message {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(isError ? .red : .green)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .background(Color(.secondarySystemBackground))
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+                .padding(20)
+            }
+            .navigationTitle("添加账号")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func label(_ title: String) -> some View {
+        HStack(spacing: 8) {
+            if busy { ProgressView().tint(.white) }
+            Text(title).bold()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 13)
+        .background(Color.orange)
+        .foregroundStyle(.white)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func requestCode() async {
+        busy = true
+        message = "正在准备设备指纹，首次需要十几秒…"
+        isError = false
+        defer { busy = false }
+        do {
+            message = try await login.requestCode(rawPhone: phone)
+        } catch {
+            message = error.localizedDescription
+            isError = true
+        }
+    }
+
+    private func verify() async {
+        busy = true
+        defer { busy = false }
+        do {
+            let config = try await login.verify(code: code)
+            message = "已添加：\(AccountStore.defaultAlias(config.session.heyboxId))"
+            isError = false
+            code = ""
+            onAdded()
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            dismiss()
+        } catch {
+            message = error.localizedDescription
+            isError = true
+        }
+    }
+}
