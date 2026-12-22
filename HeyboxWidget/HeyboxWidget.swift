@@ -68,14 +68,12 @@ struct MissedLiveActivity: Widget {
                         .foregroundStyle(Color(red: 0.94, green: 0.55, blue: 0.20))
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    // DynamicIsland 的 builder 不支持多分支，这里统一走 ForEach 一个表达式。
-                    ForEach(Array(compactLines(context).enumerated()), id: \.offset) { _, item in
-                        Text(item)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    // 灵动岛的 builder 能力有限，这里拼成一行最稳。
+                    Text(compactLines(context).joined(separator: "　·　"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } compactLeading: {
                 Image(systemName: "checkmark.seal.fill")

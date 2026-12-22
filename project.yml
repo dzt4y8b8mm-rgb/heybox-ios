@@ -2,14 +2,14 @@ name: HeyboxCheckin
 options:
   bundleIdPrefix: cn.heybox
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "16.1"
   createIntermediateGroups: true
   generateEmptyDirectories: true
 
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.1"
 
 targets:
   HeyboxCheckin:
