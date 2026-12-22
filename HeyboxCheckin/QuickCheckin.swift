@@ -16,7 +16,7 @@ enum QuickCheckin {
     }
 
     /// 单个账号最多等多久。超过就先算未完成，不让它拖死整条指令。
-    private static let perAccountSeconds: UInt64 = 18
+    private static let perAccountSeconds: UInt64 = 20
 
     /// 跑一遍所有启用的账号，返回给快捷指令显示的文案。
     static func runAllEnabled() async -> String {

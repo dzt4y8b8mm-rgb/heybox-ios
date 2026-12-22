@@ -16,7 +16,7 @@ enum CheckinPace {
 
     /// 固定等待。
     static func wait(_ seconds: Double) async {
-        let value = fast ? min(seconds, 0.5) : seconds
+        let value = fast ? min(seconds, 0.4) : seconds
         guard value > 0 else { return }
         try? await Task.sleep(nanoseconds: UInt64(value * 1_000_000_000))
     }
@@ -24,7 +24,7 @@ enum CheckinPace {
     /// 随机等待（模拟人工操作间隔）。
     static func randomWait(_ range: ClosedRange<Double>) async {
         let base = Double.random(in: range)
-        let value = fast ? max(0.2, base / 3) : base
+        let value = fast ? max(0.15, base / 4) : base
         try? await Task.sleep(nanoseconds: UInt64(value * 1_000_000_000))
     }
 
@@ -32,12 +32,12 @@ enum CheckinPace {
 
     /// 签到提交后确认到账的轮询间隔。
     static var signPollWaits: [Double] {
-        fast ? [1.2, 2.0] : [2.0, 4.0, 6.0]
+        fast ? [1.2, 1.8] : [2.0, 4.0, 6.0]
     }
 
     /// 分享上报后等服务端置 finish 的轮询间隔。
     static var finishPollWaits: [Double] {
-        fast ? [1.2, 2.2] : [2.0, 3.0, 5.0, 8.0]
+        fast ? [0.8, 1.2] : [2.0, 3.0, 5.0, 8.0]
     }
 
     /// 核对经验入账的轮数（B 站）。
