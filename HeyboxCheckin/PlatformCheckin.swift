@@ -45,11 +45,15 @@ enum PlatformCheckinService {
             guard let driver = PlatformRegistry.driver(for: account.platform) else { continue }
             onAccount?(account.id)
             let options = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+            let started = Date()
+            LogStore.info("平台", "开始 \(account.platform.label)｜\(account.display) 槽=\(options.sorted())")
             let result = await driver.runDaily(account, options: options)
             if let cookies = result.refreshedCookies {
                 PlatformAccountStore.setCookies(account.id, cookies)
             }
             PlatformRecordStore.merge(result, account: account.id)
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            LogStore.info("平台", "结束 \(account.platform.label)｜\(account.display) \(ms)ms success=\(result.success) tasks=\(Self.describe(result.tasks)) 摘要=\(result.summary.replacingOccurrences(of: "\n", with: " / "))")
             lines.append("\(account.platform.label)｜\(account.display)：\(result.summary)")
         }
         return lines.joined(separator: "\n")
@@ -58,15 +62,25 @@ enum PlatformCheckinService {
     /// 单独跑一个账号。
     static func run(_ account: PlatformAccount) async -> PlatformRunResult {
         guard let driver = PlatformRegistry.driver(for: account.platform) else {
+            LogStore.warn("平台", "\(account.platform.label) 还没移植")
             return .failure("这个平台还没移植")
         }
         let options = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+        let started = Date()
+        LogStore.info("平台", "开始 \(account.platform.label)｜\(account.display) 槽=\(options.sorted())")
         let result = await driver.runDaily(account, options: options)
         if let cookies = result.refreshedCookies {
             PlatformAccountStore.setCookies(account.id, cookies)
         }
         PlatformRecordStore.merge(result, account: account.id)
+        let ms = Int(Date().timeIntervalSince(started) * 1000)
+        LogStore.info("平台", "结束 \(account.platform.label)｜\(account.display) \(ms)ms success=\(result.success) tasks=\(Self.describe(result.tasks)) 摘要=\(result.summary.replacingOccurrences(of: "\n", with: " / "))")
         return result
+    }
+
+    /// tasks 打平成 `watch=finish,manga=executed`，一眼能看出卡在哪一步。
+    static func describe(_ tasks: [String: PlatformTaskState]) -> String {
+        tasks.keys.sorted().map { "\($0)=\(tasks[$0]?.rawValue ?? "?")" }.joined(separator: ",")
     }
 
     /// 只读探测：登录态 + 能从服务端确认的任务（B 站有经验流水可对账）。

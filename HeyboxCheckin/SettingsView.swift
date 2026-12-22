@@ -82,6 +82,9 @@ struct SettingsView: View {
                     MissedReminder.enabled = value
                     if value {
                         Task { _ = await MissedReminder.requestAuthorizationIfNeeded() }
+                    } else {
+                        // 关掉提醒就别把「还差几个」一直挂在锁屏上。
+                        Task { await MissedActivityController.end() }
                     }
                 }
 
@@ -200,7 +203,7 @@ struct SettingsView: View {
                 logText = LogStore.capture()
                 showLog = true
             } label: {
-                Label("抓取日志", systemImage: "text.alignleft")
+                Label("查看运行日志（可分享）", systemImage: "text.alignleft")
             }
 
             Button {

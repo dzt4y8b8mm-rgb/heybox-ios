@@ -301,6 +301,19 @@ struct TodayView: View {
             DailyCache.markAutoRefreshed()
             let parts = [heyboxText, platformText].filter { !$0.isEmpty }
             message = parts.joined(separator: "\n")
+
+            // 跑完就把锁屏 / 灵动岛对齐一次：全完成直接收掉，还有没做完的就更新成最新数字。
+            let missed = await MissedReminder.check()
+            if missed.isEmpty {
+                await MissedActivityController.end()
+            } else if MissedReminder.enabled {
+                let total = AccountStore.enabled().count + PlatformAccountStore.enabled().count
+                await MissedActivityController.show(
+                    remaining: missed.count,
+                    total: total,
+                    items: missed.map { "\($0.label)：\($0.detail)" }
+                )
+            }
             running = false
         }
     }

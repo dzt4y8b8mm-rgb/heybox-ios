@@ -27,6 +27,7 @@ enum QuickCheckin {
         guard total > 0 else {
             return "没有启用的账号，先到「账号」页添加或启用"
         }
+        LogStore.info("quick", "===== 快捷指令开始 · \(total) 个账号 · fast=\(CheckinPace.fast) =====")
 
         // 账号之间并发，总耗时取决于最慢的那个。
         let failures = await withTaskGroup(of: Failure?.self, returning: [Failure].self) { group in

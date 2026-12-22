@@ -44,4 +44,9 @@ enum CheckinPace {
     static var expCheckRounds: Int {
         fast ? 2 : 3
     }
+
+    /// 执行后回读服务端、确认任务真的结算了的轮数（B 站）。
+    static var progressRounds: Int {
+        fast ? 2 : 4
+    }
 }

@@ -85,7 +85,7 @@ enum LogStore {
     }
 
     /// 抓取：最近 N 行，够定位问题又不至于太长。
-    static func capture(maxLines limit: Int = 600) -> String {
+    static func capture(maxLines limit: Int = 1200) -> String {
         let all = fileText().split(separator: "\n", omittingEmptySubsequences: false)
         let tail = all.suffix(limit).joined(separator: "\n")
         if all.count > limit {
@@ -102,6 +102,55 @@ enum LogStore {
     }
 
     // MARK: - 脱敏
+
+    /// 只保留 host + path + 查询参数的键名，值一律丢掉。
+    /// 排查时只关心"打了哪个接口"，不打 URL 里的 token / qrcode_key。
+    static func safePath(_ raw: String) -> String {
+        guard let url = URL(string: raw) else { return raw }
+        var text = (url.host ?? "") + url.path
+        if let query = url.query, !query.isEmpty {
+            let keys = query.split(separator: "&").compactMap { part -> String? in
+                guard let key = part.split(separator: "=").first else { return nil }
+                return String(key)
+            }
+            if !keys.isEmpty { text += "?" + keys.joined(separator: "&") }
+        }
+        return text
+    }
+
+    /// 响应体里的凭证字段打码，保留结构和错误码，方便对账又不会泄漏。
+    /// 不用正则：JSON 的转义和 Swift 字符串转义叠在一起太容易写错。
+    static func redact(_ text: String) -> String {
+        var out = text
+        for key in ["SESSDATA", "bili_jct", "DedeUserID", "access_key", "refresh_token",
+                    "pkey", "token", "cookie", "session_key", "device_id"] {
+            out = redactValue(of: key, in: out)
+        }
+        return out
+    }
+
+    /// 把 `"KEY":"任意值"` 里的值换成 ***，键名和结构保留。
+    private static func redactValue(of key: String, in text: String) -> String {
+        var result = ""
+        var rest = Substring(text)
+        while let found = rest.range(of: "\"" + key + "\"") {
+            result += rest[rest.startIndex..<found.upperBound]
+            rest = rest[found.upperBound...]
+            // 跳过冒号与空白
+            while let first = rest.first, first == ":" || first == " " { rest = rest.dropFirst() }
+            if rest.first == "\"" {
+                rest = rest.dropFirst()
+                if let end = rest.firstIndex(of: "\"") {
+                    result += ":\"***\""
+                    rest = rest[rest.index(after: end)...]
+                } else {
+                    result += ":\"***"
+                }
+            }
+        }
+        result += rest
+        return result
+    }
 
     /// 账号 ID 只留前 2 后 2，中间打码。
     static func maskId(_ id: String) -> String {

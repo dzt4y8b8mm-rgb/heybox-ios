@@ -323,6 +323,30 @@ struct BilibiliDriver: PlatformDriver {
             tasks["share"] = .waiting
         }
 
+        // 执行后回读服务端：B 站的经验流水是异步入账的，上报成功不代表立刻能查到。
+        // 之前只在执行前读一次，于是刚做完的任务被记成"已执行"、界面不算完成，
+        // 用户要再按一次执行才会变绿——表现就是"按一次只完成一个"。
+        if options.contains("watch") || options.contains("share") {
+            for _ in 0..<CheckinPace.progressRounds {
+                await CheckinPace.wait(1.5)
+                guard let after = await Self.todayProgress(cookies) else { continue }
+                if after.watched, options.contains("watch"), tasks["watch"] != .finish {
+                    tasks["watch"] = .finish
+                    LogStore.info("bilibili", "对账：观看已结算")
+                }
+                if after.shared, options.contains("share"), tasks["share"] != .finish {
+                    tasks["share"] = .finish
+                    LogStore.info("bilibili", "对账：分享已结算")
+                }
+                let watchOK = !options.contains("watch") || tasks["watch"] == .finish
+                let shareOK = !options.contains("share") || tasks["share"] == .finish
+                if watchOK && shareOK { break }
+            }
+            notes.removeAll { $0 == "观看未结算" || $0 == "分享失败" }
+            if options.contains("watch"), tasks["watch"] != .finish { notes.append("观看未结算") }
+            if options.contains("share"), tasks["share"] != .finish { notes.append("分享未结算") }
+        }
+
         // 核对经验：服务端异步结算，立刻读常是 0，等两次再读
         var exp = await Self.todayExp(cookies)
         let ran = tasks["watch"] == .finish || tasks["share"] == .finish

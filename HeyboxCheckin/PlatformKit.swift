@@ -320,10 +320,29 @@ enum PlatformHTTP {
             request.httpBody = body.data(using: .utf8)
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         }
-        let (data, response) = try await session.data(for: request)
+        // 每个请求都落一条：接口、状态码、耗时、脱敏后的响应体。
+        // 排查"某个任务为什么没完成"时，缺的就是这一环。
+        let startedAt = Date()
+        let label = "\(method) \(LogStore.safePath(url))"
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            let ms = Int(Date().timeIntervalSince(startedAt) * 1000)
+            LogStore.error("http", "\(label) ✗ \(ms)ms \(error.localizedDescription)")
+            throw error
+        }
         let http = response as? HTTPURLResponse
         let status = http?.statusCode ?? 0
         let text = String(data: data, encoding: .utf8) ?? ""
+        let ms = Int(Date().timeIntervalSince(startedAt) * 1000)
+        let snippet = LogStore.redact(String(text.prefix(240)))
+        if status >= 400 || status == 0 {
+            LogStore.warn("http", "\(label) → \(status) \(ms)ms \(snippet)")
+        } else {
+            LogStore.info("http", "\(label) → \(status) \(ms)ms \(snippet)")
+        }
         var parsedCookies: [String: String] = [:]
         if let http {
             for cookie in HTTPCookie.cookies(withResponseHeaderFields: http.allHeaderFields as? [String: String] ?? [:], for: target) {

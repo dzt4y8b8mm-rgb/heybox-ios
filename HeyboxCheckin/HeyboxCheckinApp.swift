@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct HeyboxCheckinApp: App {
@@ -91,6 +92,15 @@ struct RootView: View {
         }
         .environmentObject(state)
         .tint(.orange)
+        .onAppear {
+            // 每次启动落一条版本头，看日志就能确认装的是哪一版、什么系统。
+            let info = Bundle.main.infoDictionary
+            let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+            let build = info?["CFBundleVersion"] as? String ?? "?"
+            let system = UIDevice.current.systemVersion
+            let model = UIDevice.current.model
+            LogStore.info("app", "启动 v\(version)(\(build)) · iOS \(system) · \(model)")
+        }
         .onChange(of: scenePhase) { phase in
             // 回到前台时补一次「到点还没签完」的检查，同一天只提醒一次。
             if phase == .active {

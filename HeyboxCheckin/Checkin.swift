@@ -50,6 +50,7 @@ enum CheckinService {
         }
         let client = HeyboxClient(config: config)
         let account = config.session.heyboxId
+        let startedAt = Date()
         LogStore.info("checkin", "\(LogStore.maskId(account)) 开始执行")
 
         func emit(_ kind: TaskKind, _ status: TaskStatus, _ note: String) {
@@ -145,8 +146,16 @@ enum CheckinService {
             }
 
             outcome.message = summaryText(outcome)
+            let ms = Int(Date().timeIntervalSince(startedAt) * 1000)
+            let brief = TaskKind.allCases.map { kind -> String in
+                let state = outcome.results[kind] ?? .pending
+                let note = outcome.notes[kind] ?? ""
+                return note.isEmpty ? "\(kind.rawValue)=\(state.rawValue)" : "\(kind.rawValue)=\(state.rawValue)(\(note))"
+            }.joined(separator: ", ")
+            LogStore.info("checkin", "\(LogStore.maskId(account)) 结束 \(ms)ms \(brief)")
             return outcome
         } catch let error as HeyboxError {
+            LogStore.error("checkin", "\(LogStore.maskId(account)) 中断：\(error.localizedDescription)")
             switch error {
             case .sessionExpired:
                 return .failure("登录已过期，请在 App 里重新登录")
@@ -335,7 +344,7 @@ enum CheckinService {
             return "所有账号都已停用，本次没有执行；到「账号」页左滑可以重新启用"
         }
 
-        LogStore.info("runAll", "开始执行，\(accounts.count) 个启用账号，跳过 \(skipped) 个")
+        LogStore.info("runAll", "===== 开始一键执行 · \(accounts.count) 个启用账号，跳过 \(skipped) =====")
         var lines: [String] = []
         for account in accounts {
             let outcome = await run(accountId: account.id)
@@ -347,7 +356,7 @@ enum CheckinService {
             lines.append("（另有 \(skipped) 个账号已停用，未执行）")
         }
         let joined = lines.joined(separator: "\n")
-        LogStore.info("runAll", "执行结束")
+        LogStore.info("runAll", "===== 一键执行结束 =====")
         return joined
     }
 
