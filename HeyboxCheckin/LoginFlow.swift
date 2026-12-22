@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// 短信验证码登录。与上游一致：这台机发码 → 手机收码 → 回来填。
 /// 不处理人机验证，真被要求了就把服务端那句提示直接抛出来。
@@ -34,7 +35,7 @@ final class LoginFlow: ObservableObject {
             SessionStore.saveToken(token)
         }
 
-        let systemVersion = await UIDevice.current.systemVersion
+        let systemVersion = UIDevice.current.systemVersion
         let config = HeyboxConfig.pending(token: token, osVersion: systemVersion)
         let client = HeyboxClient(config: config)
         _ = try await client.native(
