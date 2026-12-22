@@ -43,11 +43,19 @@ enum QuickCheckin {
             return "没有启用的账号，先到「账号」页添加或启用"
         }
         if failures.isEmpty {
+            await MissedActivityController.end()
             return "全部签到完成"
         }
 
-        // 有漏的：只列没完成的账号和原因。
+        // 有漏的：只列没完成的账号和原因；提醒开关开着就同时在锁屏挂一条实时活动。
         let lines = failures.map { "· \($0.label)：\($0.reason)" }
+        if MissedReminder.enabled {
+            await MissedActivityController.show(
+                remaining: failures.count,
+                total: total,
+                items: failures.map { "\($0.label)：\($0.reason)" }
+            )
+        }
         return "未完成 \(failures.count) 个：\n" + lines.joined(separator: "\n")
     }
 

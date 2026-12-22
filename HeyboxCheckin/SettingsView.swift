@@ -20,6 +20,7 @@ struct SettingsView: View {
     @State private var showPackage = false
     @State private var reminderEnabled = false
     @State private var reminderTime = Date()
+    @State private var liveActivityEnabled = true
 
     private let authorURL = URL(string: "https://github.com/huututu939")!
     private let repoURL = URL(string: "https://github.com/huututu939/heybox-checkin")!
@@ -48,6 +49,7 @@ struct SettingsView: View {
             .onAppear {
                 reminderEnabled = MissedReminder.enabled
                 reminderTime = MissedReminder.timeDate
+                liveActivityEnabled = MissedActivityController.enabled
             }
             .overlay(alignment: .bottom) {
                 if let toast {
@@ -89,6 +91,14 @@ struct SettingsView: View {
                         MissedReminder.timeDate = value
                     }
 
+                Toggle("锁屏实时活动", isOn: $liveActivityEnabled)
+                    .onChange(of: liveActivityEnabled) { value in
+                        MissedActivityController.enabled = value
+                        if !value {
+                            Task { await MissedActivityController.end() }
+                        }
+                    }
+
                 Button {
                     Task {
                         let text = await MissedReminder.notifyIfNeeded(force: true)
@@ -103,7 +113,7 @@ struct SettingsView: View {
         } header: {
             Text("签到提醒")
         } footer: {
-            Text("到点后检查所有启用账号：小黑盒看服务端任务列表，其它平台看今天的执行记录。有没完成的就发一条通知。\n\niOS 不允许 App 自己在后台准点醒来，所以真正按时的触发要在「快捷指令 → 自动化」里加一条：每天 \(reminderTime.formatted(date: .omitted, time: .shortened)) 运行「检查未完成签到」。打开 App 时也会补查一次，同一天只提醒一次。")
+            Text("到点后检查所有启用账号：小黑盒看服务端任务列表，其它平台看今天的执行记录。有没完成的就发一条通知，同时挂一条锁屏实时活动（灵动岛也会显示「还差几个」）。全部签完会自动收掉。\n\niOS 不允许 App 自己在后台准点醒来，所以真正按时的触发要在「快捷指令 → 自动化」里加一条：每天 \(reminderTime.formatted(date: .omitted, time: .shortened)) 运行「检查未完成签到」。打开 App 时也会补查一次，同一天只提醒一次。")
         }
     }
 

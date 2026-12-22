@@ -99,8 +99,10 @@ enum MissedReminder {
         let items = await check()
         markCheckedToday()
         if items.isEmpty {
+            await MissedActivityController.end()
             return "全部签到完成"
         }
+        await showActivity(items)
         await post(items)
         return "还有 \(items.count) 个账号未完成，已提醒：\n"
             + items.map { "· \($0.label)：\($0.detail)" }.joined(separator: "\n")
@@ -116,8 +118,19 @@ enum MissedReminder {
 
         let items = await check()
         markCheckedToday()
-        guard !items.isEmpty else { return }
+        guard !items.isEmpty else {
+            await MissedActivityController.end()
+            return
+        }
+        await showActivity(items)
         await post(items)
+    }
+
+    /// 把未完成项推到锁屏 / 灵动岛的实时活动上（通知权限没开也能显示）。
+    private static func showActivity(_ items: [Missed]) async {
+        let total = AccountStore.enabled().count + PlatformAccountStore.enabled().count
+        let lines = items.map { "\($0.label)：\($0.detail)" }
+        await MissedActivityController.show(remaining: items.count, total: total, items: lines)
     }
 
     private static func post(_ items: [Missed]) async {

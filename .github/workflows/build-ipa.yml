@@ -67,6 +67,8 @@ jobs:
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/HeyboxCheckin.app Payload/
           zip -qr HeyboxCheckin-unsigned.ipa Payload
+          echo "---- appex 是否打进包 ----"
+          ls -d Payload/HeyboxCheckin.app/PlugIns/*.appex || { echo "::error::缺 extension"; exit 1; }
           unzip -l HeyboxCheckin-unsigned.ipa | head -20
           ls -lh HeyboxCheckin-unsigned.ipa
           /usr/libexec/PlistBuddy -c "Print :DTPlatformVersion" Payload/HeyboxCheckin.app/Info.plist || true

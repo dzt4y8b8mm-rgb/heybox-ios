@@ -21,12 +21,17 @@ targets:
           - "Resources"
       - path: HeyboxCheckin/Resources
         buildPhase: resources
+      - path: Shared
+    dependencies:
+      - target: HeyboxWidget
+        embed: true
+        codeSign: false
     info:
       path: HeyboxCheckin/Info.plist
       properties:
         CFBundleDisplayName: 盒签
-        CFBundleShortVersionString: "0.9.1"
-        CFBundleVersion: "13"
+        CFBundleShortVersionString: "0.10.0"
+        CFBundleVersion: "14"
         CFBundleName: HeyboxCheckin
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
@@ -34,6 +39,8 @@ targets:
           - UIInterfaceOrientationPortrait
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: false
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
     settings:
@@ -49,3 +56,27 @@ targets:
     scheme:
       testTargets: []
       gatherCoverageData: false
+
+  HeyboxWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: HeyboxWidget
+      - path: Shared
+    info:
+      path: HeyboxWidget/Info.plist
+      properties:
+        CFBundleDisplayName: 盒签提醒
+        CFBundlePackageType: XPC!
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.heybox.checkin.widget
+        PRODUCT_NAME: HeyboxWidget
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+        SKIP_INSTALL: "YES"
+        ENABLE_BITCODE: "NO"
