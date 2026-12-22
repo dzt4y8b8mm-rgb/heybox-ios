@@ -62,17 +62,17 @@ enum MissedReminder {
         for account in AccountStore.enabled() {
             let probe = await AccountProbe.refresh(account.config)
             if probe.status == .expired {
-                missed.append(Missed(label: "小黑盒 \(account.displayName)", detail: "登录已失效，要重新登录"))
+                missed.append(Missed(label: "小黑盒｜\(account.displayName)", detail: "登录已失效，要重新登录"))
                 continue
             }
             if probe.status != .ok {
-                missed.append(Missed(label: "小黑盒 \(account.displayName)", detail: "状态读取失败"))
+                missed.append(Missed(label: "小黑盒｜\(account.displayName)", detail: "状态读取失败"))
                 continue
             }
             let total = TaskPrefs.taskTotal(account: account.id)
             let done = probe.done.filter { $0 == .sign || TaskPrefs.isEnabled($0, account: account.id) }.count
             if done < total {
-                missed.append(Missed(label: "小黑盒 \(account.displayName)", detail: "还差 \(total - done) 项"))
+                missed.append(Missed(label: "小黑盒｜\(account.displayName)", detail: "还差 \(total - done) 项"))
             }
         }
 
@@ -81,7 +81,7 @@ enum MissedReminder {
             guard !slots.isEmpty else { continue }
             let done = PlatformRecordStore.today(account: account.id)?.doneCount(in: slots) ?? 0
             if done < slots.count {
-                let label = "\(account.platform.label) \(account.display)"
+                let label = "\(account.platform.label)｜\(account.display)"
                 let detail = done == 0 ? "今天还没执行" : "还差 \(slots.count - done) 项"
                 missed.append(Missed(label: label, detail: detail))
             }

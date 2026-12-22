@@ -23,7 +23,7 @@ enum QuickCheckin {
             let outcome = await CheckinService.run(accountId: account.id)
             RecordStore.merge(outcome: outcome, account: account.id)
             if let reason = heyboxReason(outcome) {
-                failures.append(Failure(label: "小黑盒 \(account.displayName)", reason: reason))
+                failures.append(Failure(label: "小黑盒｜\(account.displayName)", reason: reason))
             }
         }
 
@@ -33,7 +33,7 @@ enum QuickCheckin {
             total += 1
             let result = await PlatformCheckinService.run(account)
             if let reason = platformReason(result, account: account) {
-                failures.append(Failure(label: "\(account.platform.label) \(account.display)", reason: reason))
+                failures.append(Failure(label: "\(account.platform.label)｜\(account.display)", reason: reason))
             }
         }
 

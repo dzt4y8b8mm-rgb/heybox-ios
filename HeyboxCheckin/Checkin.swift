@@ -343,7 +343,7 @@ enum CheckinService {
             let outcome = await run(accountId: account.id)
             RecordStore.merge(outcome: outcome, account: account.id)
             LogStore.info("runAll", "\(LogStore.maskId(account.id)) → \(outcome.message)")
-            lines.append("\(account.displayName)：\(outcome.message)")
+            lines.append("小黑盒｜\(account.displayName)：\(outcome.message)")
         }
         if skipped > 0 {
             lines.append("（另有 \(skipped) 个账号已停用，未执行）")

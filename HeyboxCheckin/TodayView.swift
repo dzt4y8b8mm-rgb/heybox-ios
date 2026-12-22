@@ -300,7 +300,7 @@ struct TodayView: View {
             await TodayRefresher.refreshAll(state, force: true)
             DailyCache.markAutoRefreshed()
             let parts = [heyboxText, platformText].filter { !$0.isEmpty }
-            message = parts.joined(separator: "\n\n")
+            message = parts.joined(separator: "\n")
             running = false
         }
     }
