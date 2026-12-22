@@ -184,6 +184,13 @@ struct AccountView: View {
                         }
                     }
                     HStack(spacing: 6) {
+                        Text("小黑盒")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.orange.opacity(0.14))
+                            .clipShape(Capsule())
                         Text(account.subtitle)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -268,7 +275,28 @@ struct AddAccountView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
-                    Text("用另一个手机号收验证码，登录后会自动加入账号列表并设为当前账号。")
+                    // 平台选择：目前只做了小黑盒，留好位置，以后加平台往这里放。
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("选择平台")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+
+                        HStack(spacing: 10) {
+                            PlatformIcon(size: 26)
+                            Text("小黑盒")
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(.orange)
+                        }
+                        .padding(12)
+                        .background(Color(.secondarySystemBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Text("目前只支持小黑盒，输入手机号收验证码即可登录；登录后会自动加入账号列表并设为当前账号。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
