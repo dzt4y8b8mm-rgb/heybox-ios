@@ -51,6 +51,9 @@ struct RootView: View {
 
             AccountView()
                 .tabItem { Label("账号", systemImage: "person.crop.circle") }
+
+            SettingsView()
+                .tabItem { Label("设置", systemImage: "gearshape") }
         }
         .environmentObject(state)
         .tint(.orange)

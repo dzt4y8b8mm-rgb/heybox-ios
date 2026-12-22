@@ -14,13 +14,30 @@ jobs:
         runner: [macos-13, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
     steps:
       - uses: actions/checkout@v4
 
-      - name: 查看工具链版本
+      - name: 选择 Xcode（需要 iOS 26 SDK 才能出 Liquid Glass）
         run: |
+          set +e
+          echo "---- 镜像里已安装的 Xcode ----"
+          ls -d /Applications/Xcode*.app 2>/dev/null
+          set -e
+          BEST=$(for app in /Applications/Xcode*.app; do
+            ver=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null)
+            if [ -n "$ver" ]; then echo "$ver|$app"; fi
+          done | sort | awk -F'|' '{ if ($1+0 >= 26) last=$2 } END {print last}')
+          if [ -z "$BEST" ]; then
+            echo "::error::镜像里没有 Xcode 26 及以上，无法使用 iOS 26 SDK"
+            exit 1
+          fi
+          echo "选用：$BEST"
+          sudo xcode-select -s "$BEST"
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          echo "iphoneos SDK 版本：$(xcrun --sdk iphoneos --show-sdk-version)"
           echo "runner=${{ matrix.runner }}"
 
       - name: 安装 xcodegen
@@ -52,6 +69,7 @@ jobs:
           zip -qr HeyboxCheckin-unsigned.ipa Payload
           unzip -l HeyboxCheckin-unsigned.ipa | head -20
           ls -lh HeyboxCheckin-unsigned.ipa
+          /usr/libexec/PlistBuddy -c "Print :DTPlatformVersion" Payload/HeyboxCheckin.app/Info.plist || true
 
       - uses: actions/upload-artifact@v4
         if: always()

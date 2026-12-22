@@ -10,10 +10,6 @@ struct TodayView: View {
     @State private var phone = ""
     @State private var code = ""
     @State private var busy = false
-    @State private var showDiagnostics = false
-    @State private var showTaskDebug = false
-    @State private var debugText: String?
-    @State private var selfCheck: (passed: Int, total: Int, failures: [String])?
     @State private var showRemoveConfirm = false
 
     var body: some View {
@@ -37,10 +33,6 @@ struct TodayView: View {
                             .background(Color(.secondarySystemBackground))
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                     }
-
-                    diagnosticsSection
-
-                    taskListDebugSection
 
                     Text("每日定时请在「快捷指令 → 自动化」里加一条个人自动化，动作选「小黑盒签到」；有多个账号时会全部执行。")
                         .font(.caption2)
@@ -221,56 +213,6 @@ struct TodayView: View {
         }
     }
 
-    private var diagnosticsSection: some View {
-        DisclosureGroup("算法自检", isExpanded: $showDiagnostics) {
-            VStack(spacing: 10) {
-                Button {
-                    runSelfCheck()
-                } label: {
-                    actionLabel("运行签名自检")
-                }
-
-                if let selfCheck {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(selfCheck.passed == selfCheck.total
-                             ? "签名算法正确：\(selfCheck.passed)/\(selfCheck.total)"
-                             : "有偏差：\(selfCheck.passed)/\(selfCheck.total)")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(selfCheck.passed == selfCheck.total ? .green : .red)
-                        ForEach(selfCheck.failures.prefix(4), id: \.self) { line in
-                            Text(line).font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            .padding(.top, 8)
-        }
-        .font(.footnote)
-    }
-
-    /// 任务列表原始数据。分享任务靠 task_id + state 判定是否完成，
-    /// 万一服务端改了字段，这页能第一时间看出问题。
-    private var taskListDebugSection: some View {
-        DisclosureGroup("任务列表（调试）", isExpanded: $showTaskDebug) {
-            VStack(alignment: .leading, spacing: 10) {
-                Button {
-                    Task { await loadTaskList() }
-                } label: {
-                    actionLabel("读取任务列表")
-                }
-                if let debugText {
-                    Text(debugText)
-                        .font(.system(.caption2, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            .padding(.top, 8)
-        }
-        .font(.footnote)
-    }
-
     private func actionLabel(_ title: String) -> some View {
         HStack(spacing: 8) {
             if busy || state.running { ProgressView().tint(.white) }
@@ -370,43 +312,5 @@ struct TodayView: View {
         guard let account else { return (false, "未登录") }
         let status = state.accountStatus[account.id] ?? .unknown
         return (status.isOnline, status.label)
-    }
-
-    private func loadTaskList() async {
-        guard let config = account?.config ?? AccountStore.activeConfig() else {
-            debugText = "还没有登录"
-            return
-        }
-        let client = HeyboxClient(config: config)
-        do {
-            let root = try await client.tasks()
-            let snapshot = try TaskParser.snapshot(root, account: config.session.heyboxId)
-            var lines: [String] = [
-                "账号 \(config.session.heyboxId)，每日任务 \(snapshot.tasks.count) 个：",
-            ]
-            for task in snapshot.tasks {
-                lines.append("· \(task.title)  id=\(task.id)  state=\(task.state)")
-            }
-            lines.append("")
-            lines.append("四个任务映射：")
-            for kind in TaskKind.allCases {
-                let mapped = snapshot.stateOf(kind.taskId) ?? "列表里没有"
-                lines.append("\(kind.title) → \(kind.taskId)：\(mapped)")
-            }
-            debugText = lines.joined(separator: "\n")
-        } catch {
-            debugText = "读取失败：\(error.localizedDescription)"
-        }
-    }
-
-    private func runSelfCheck() {
-        busy = true
-        DispatchQueue.global().async {
-            let result = SelfCheck.run()
-            DispatchQueue.main.async {
-                selfCheck = result
-                busy = false
-            }
-        }
     }
 }
