@@ -71,16 +71,20 @@ struct AccountDetailView: View {
                 }
             }
             ToolbarItem(placement: .navigationBarTrailing) {
+                // 不再自带底色，交给系统 toolbar 的玻璃胶囊，避免白底套玻璃的双层观感。
                 Button {
                     run()
                 } label: {
-                    Text(running ? "执行中" : "执行")
-                        .font(.subheadline.bold())
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 7)
-                        .background(Color(.label))
-                        .foregroundStyle(Color(.systemBackground))
-                        .clipShape(Capsule())
+                    if running {
+                        HStack(spacing: 5) {
+                            ProgressView().controlSize(.mini)
+                            Text("执行中")
+                        }
+                        .font(.subheadline.weight(.semibold))
+                    } else {
+                        Text("执行")
+                            .font(.subheadline.weight(.semibold))
+                    }
                 }
                 .disabled(running)
             }
