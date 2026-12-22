@@ -32,7 +32,7 @@ enum PlatformTaskPrefs {
 // MARK: - 执行调度
 
 /// 非小黑盒平台的执行入口：串行跑，一个账号失败不影响其他账号。
-@MainActor
+/// 刻意不加 @MainActor：快捷指令在后台运行时主线程被节流，网络请求会一起卡住。
 enum PlatformCheckinService {
 
     /// 跑所有启用的平台账号，返回一行一条的摘要（没有账号时返回空串）。

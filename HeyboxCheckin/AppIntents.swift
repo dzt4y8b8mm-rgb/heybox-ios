@@ -12,6 +12,9 @@ struct HeyboxCheckinIntent: AppIntent {
     static var openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        // 快捷指令有时间上限，这里换成紧凑节奏，跑完再复位。
+        CheckinPace.fast = true
+        defer { CheckinPace.fast = false }
         let message = await QuickCheckin.runAllEnabled()
         return .result(value: message, dialog: "\(message)")
     }
@@ -25,6 +28,8 @@ struct CheckMissedIntent: AppIntent {
     static var openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        CheckinPace.fast = true
+        defer { CheckinPace.fast = false }
         let message = await MissedReminder.notifyIfNeeded()
         return .result(value: message, dialog: "\(message)")
     }

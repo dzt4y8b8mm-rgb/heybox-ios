@@ -209,7 +209,7 @@ struct HeyboxClient {
         }
         var req = URLRequest(url: url)
         req.httpMethod = request.body == nil ? "GET" : "POST"
-        req.timeoutInterval = 20
+        req.timeoutInterval = 12
         for (key, value) in request.headers {
             req.setValue(value, forHTTPHeaderField: key)
         }

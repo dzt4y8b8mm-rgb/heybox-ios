@@ -327,8 +327,8 @@ struct BilibiliDriver: PlatformDriver {
         var exp = await Self.todayExp(cookies)
         let ran = tasks["watch"] == .finish || tasks["share"] == .finish
         if exp <= 0 && ran {
-            for _ in 0..<3 where exp <= 0 {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            for _ in 0..<CheckinPace.expCheckRounds where exp <= 0 {
+                await CheckinPace.wait(5)
                 exp = max(exp, await Self.todayExp(cookies))
             }
         }

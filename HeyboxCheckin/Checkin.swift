@@ -188,8 +188,8 @@ enum CheckinService {
         var latest = parseReward(submitted)
 
         // 服务端到账有延迟，轮询几次确认，别把失败当成功报给用户。
-        for wait in [2.0, 4.0, 6.0] {
-            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+        for wait in CheckinPace.signPollWaits {
+            await CheckinPace.wait(wait)
             guard let state = try? await client.signState() else { continue }
             let reward = parseReward(state)
             if reward.coin != 0 || reward.exp != 0 { latest = reward }
@@ -266,7 +266,7 @@ enum CheckinService {
                     throw error
                 }
                 guard let review = Array(comments.prefix(8)).shuffled().first else {
-                    try? await Task.sleep(nanoseconds: UInt64(Double.random(in: 0.8...1.5) * 1_000_000_000))
+                    await CheckinPace.randomWait(0.8...1.5)
                     continue
                 }
                 if let linkId = try? await client.commentShareLinkId(appId: game.appId, userid: review.userid) {
@@ -294,27 +294,25 @@ enum CheckinService {
 
             switch action {
             case "show":
-                let gap = Double.random(in: 1.2...3.7)
-                try? await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
+                await CheckinPace.randomWait(1.2...3.7)
             case "tap":
-                let gap = Double.random(in: 3.0...7.0)
-                try? await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
+                await CheckinPace.randomWait(3.0...7.0)
             default:
                 break
             }
         }
     }
 
-    /// 上报后等服务端把任务置为 finish。上游给到 20 秒，这里 4 轮共 18 秒，
-    /// 既覆盖正常到账延迟，又不至于让快捷指令在后台跑太久被系统收掉。
+    /// 上报后等服务端把任务置为 finish。上游给到 20 秒，
+    /// App 内 4 轮共 18 秒；快捷指令模式压到 2 轮，否则几个任务累加就会超时。
     private static func waitForFinish(
         kind: TaskKind,
         client: HeyboxClient,
         account: String
     ) async -> Bool {
-        for delay in [2.0, 3.0, 5.0, 8.0] {
-            let jitter = Double.random(in: 0...1)
-            try? await Task.sleep(nanoseconds: UInt64((delay + jitter) * 1_000_000_000))
+        for delay in CheckinPace.finishPollWaits {
+            let jitter = Double.random(in: 0...0.6)
+            await CheckinPace.wait(delay + jitter)
             guard let root = try? await client.tasks(),
                   let snapshot = try? TaskParser.snapshot(root, account: account) else { continue }
             if snapshot.isFinished(kind.taskId) { return true }

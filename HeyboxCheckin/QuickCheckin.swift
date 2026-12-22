@@ -2,62 +2,124 @@ import Foundation
 
 /// 快捷指令的一键执行：跑「所有启用」的账号——小黑盒 + 已经移植的其他平台。
 ///
+/// 两条硬约束决定了这里的写法：
+/// 1. iOS 给快捷指令（AppIntent）的执行时间是有上限的，超了系统直接报 timeout；
+/// 2. 账号越多、任务越全，串行跑一定超。
+/// 所以账号之间并发跑，谁慢谁自己超时，整条指令总能按时返回。
+///
 /// 输出刻意做得简短：全成就一句话；有漏的才逐个列出来。
-/// 快捷指令的通知栏只放得下几行，逐账号罗列成功项没有意义。
 enum QuickCheckin {
 
-    struct Failure {
+    struct Failure: Sendable {
         var label: String
         var reason: String
     }
 
+    /// 单个账号最多等多久。超过就先算未完成，不让它拖死整条指令。
+    private static let perAccountSeconds: UInt64 = 18
+
     /// 跑一遍所有启用的账号，返回给快捷指令显示的文案。
     static func runAllEnabled() async -> String {
-        var total = 0
-        var failures: [Failure] = []
-
-        // 1) 小黑盒：一个账号一次，串行。
         let heyboxAccounts = AccountStore.enabled()
-        for account in heyboxAccounts {
-            total += 1
-            let outcome = await CheckinService.run(accountId: account.id)
-            RecordStore.merge(outcome: outcome, account: account.id)
-            if let reason = heyboxReason(outcome) {
-                failures.append(Failure(label: "小黑盒｜\(account.displayName)", reason: reason))
-            }
-        }
-
-        // 2) 其他平台：同样只跑启用的。
         let platformAccounts = PlatformAccountStore.enabled()
-        for account in platformAccounts {
-            total += 1
-            let result = await PlatformCheckinService.run(account)
-            if let reason = platformReason(result, account: account) {
-                failures.append(Failure(label: "\(account.platform.label)｜\(account.display)", reason: reason))
-            }
-        }
+        let total = heyboxAccounts.count + platformAccounts.count
 
-        LogStore.info("quick", "一键执行结束：\(total) 个账号，未完成 \(failures.count) 个")
-
-        if total == 0 {
+        guard total > 0 else {
             return "没有启用的账号，先到「账号」页添加或启用"
         }
-        if failures.isEmpty {
+
+        // 账号之间并发，总耗时取决于最慢的那个。
+        let failures = await withTaskGroup(of: Failure?.self, returning: [Failure].self) { group in
+            for account in heyboxAccounts {
+                group.addTask { await runHeybox(account) }
+            }
+            for account in platformAccounts {
+                group.addTask { await runPlatform(account) }
+            }
+            var collected: [Failure] = []
+            for await item in group {
+                if let item { collected.append(item) }
+            }
+            return collected
+        }
+
+        let ordered = failures.sorted { $0.label < $1.label }
+        LogStore.info("quick", "一键执行结束：\(total) 个账号，未完成 \(ordered.count) 个")
+
+        if ordered.isEmpty {
             await MissedActivityController.end()
             return "全部签到完成"
         }
 
         // 有漏的：只列没完成的账号和原因；提醒开关开着就同时在锁屏挂一条实时活动。
-        let lines = failures.map { "· \($0.label)：\($0.reason)" }
+        let lines = ordered.map { "· \($0.label)：\($0.reason)" }
         if MissedReminder.enabled {
             await MissedActivityController.show(
-                remaining: failures.count,
+                remaining: ordered.count,
                 total: total,
-                items: failures.map { "\($0.label)：\($0.reason)" }
+                items: ordered.map { "\($0.label)：\($0.reason)" }
             )
         }
-        return "未完成 \(failures.count) 个：\n" + lines.joined(separator: "\n")
+        return "未完成 \(ordered.count) 个：\n" + lines.joined(separator: "\n")
     }
+
+    // MARK: - 单账号
+
+    private static func runHeybox(_ account: StoredAccount) async -> Failure? {
+        let label = "小黑盒｜\(account.displayName)"
+        let outcome = await heyboxWithTimeout {
+            await CheckinService.run(accountId: account.id)
+        }
+        guard let outcome else { return nil }
+        RecordStore.merge(outcome: outcome, account: account.id)
+        if let reason = heyboxReason(outcome) {
+            return Failure(label: label, reason: reason)
+        }
+        return nil
+    }
+
+    private static func runPlatform(_ account: PlatformAccount) async -> Failure? {
+        let label = "\(account.platform.label)｜\(account.display)"
+        let result = await platformWithTimeout {
+            await PlatformCheckinService.run(account)
+        }
+        guard let result else { return nil }
+        if let reason = platformReason(result, account: account) {
+            return Failure(label: label, reason: reason)
+        }
+        return nil
+    }
+
+    /// 跑一个小黑盒账号并加超时守卫。
+    /// 超时返回一条失败结果；正常完成返回真实结果。
+    private static func heyboxWithTimeout(_ operation: @escaping () async -> CheckinOutcome) async -> CheckinOutcome? {
+        await withTaskGroup(of: CheckinOutcome.self) { group in
+            group.addTask { await operation() }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: perAccountSeconds * 1_000_000_000)
+                return .failure("执行超时（\(perAccountSeconds) 秒没跑完），下次到 App 里手动执行一次")
+            }
+            let first = await group.next() ?? .failure("执行失败")
+            group.cancelAll()
+            return first
+        }
+    }
+
+    /// 跑一个平台账号并加超时守卫。
+    private static func platformWithTimeout(_ operation: @escaping () async -> PlatformRunResult) async -> PlatformRunResult? {
+        await withTaskGroup(of: PlatformRunResult.self) { group in
+            group.addTask { await operation() }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: perAccountSeconds * 1_000_000_000)
+                return .failure("执行超时（\(perAccountSeconds) 秒没跑完），下次到 App 里手动执行一次")
+            }
+            let first = await group.next() ?? .failure("执行失败")
+            group.cancelAll()
+            return first
+        }
+    }
+
+    // MARK: - 判定
 
     /// 全部完成返回 nil；否则返回一句原因。
     /// 用户主动关掉的任务只算 skipped，不算失败。
