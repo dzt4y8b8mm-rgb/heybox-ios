@@ -1,19 +1,40 @@
 import Foundation
 
-/// 一次签到的结果，给界面和快捷指令共用。
+// MARK: - 状态
+
+enum TaskStatus: String, Sendable {
+    case pending
+    case running
+    case done
+    case failed
+    case skipped
+}
+
+struct CheckinStep: Sendable {
+    let kind: TaskKind
+    let status: TaskStatus
+    let note: String
+}
+
+/// 一次完整执行的结果，界面与快捷指令共用。
 struct CheckinOutcome {
     let ok: Bool
     let message: String
     var coin: Int64 = 0
     var exp: Int64 = 0
     var streak: Int64 = 0
+    var results: [TaskKind: TaskStatus] = [:]
+    var notes: [TaskKind: String] = [:]
 
     static func failure(_ text: String) -> CheckinOutcome {
         CheckinOutcome(ok: false, message: text)
     }
 }
 
-/// 小黑盒每日签到。只做签到，不做别的平台，也不做 App 内定时。
+// MARK: - 服务
+
+/// 小黑盒「每日任务」执行器：签到 + 分享帖子 + 分享游戏 + 分享评论。
+/// 只做小黑盒，不做 App 内定时（定时交给快捷指令的个人自动化）。
 enum CheckinService {
 
     /// 服务端的 signed_date 是「北京时间第几天」。
@@ -21,54 +42,99 @@ enum CheckinService {
         Int64(floor((now.timeIntervalSince1970 + 8 * 3600) / 86400))
     }
 
-    static func run() async -> CheckinOutcome {
+    static func run(onStep: (@Sendable (CheckinStep) -> Void)? = nil) async -> CheckinOutcome {
         guard let config = SessionStore.load() else {
             return .failure("还没有登录小黑盒，请先在 App 里登录一次")
         }
         let client = HeyboxClient(config: config)
+        let account = config.session.heyboxId
+
+        func emit(_ kind: TaskKind, _ status: TaskStatus, _ note: String) {
+            onStep?(CheckinStep(kind: kind, status: status, note: note))
+        }
+
+        var outcome = CheckinOutcome(ok: true, message: "")
 
         do {
-            let before = try await client.signState()
-            if isSignedToday(before) {
-                let reward = parseReward(before)
-                return CheckinOutcome(
-                    ok: true,
-                    message: "今日已签到" + reward.suffix,
-                    coin: reward.coin,
-                    exp: reward.exp,
-                    streak: reward.streak
-                )
+            // 1. 先看任务列表，已完成的直接跳过（重复执行不会重复上报）。
+            guard let root = try? await client.tasks(),
+                  let initial = try? TaskParser.snapshot(root, account: account) else {
+                return .failure("任务列表读取失败，请稍后在 App 里重试")
             }
 
-            let submitted = try await client.sign()
-            let first = parseReward(submitted)
+            for kind in TaskKind.allCases {
+                if initial.isFinished(kind.taskId) {
+                    outcome.results[kind] = .done
+                    outcome.notes[kind] = "之前已完成"
+                } else {
+                    outcome.results[kind] = .pending
+                }
+            }
 
-            // 服务端到账有延迟，轮询几次确认，别把失败当成功报给用户。
-            var confirmed = false
-            var latest = first
-            for wait in [2.0, 4.0, 6.0] {
-                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-                if let state = try? await client.signState() {
-                    let reward = parseReward(state)
-                    if reward.coin != 0 || reward.exp != 0 { latest = reward }
-                    if isSignedToday(state) {
-                        confirmed = true
-                        break
+            // 2. 每日签到。
+            emit(.sign, .running, "正在签到")
+            let signResult = await runSign(client: client)
+            outcome.results[.sign] = signResult.status
+            outcome.notes[.sign] = signResult.note
+            outcome.coin = signResult.coin
+            outcome.exp = signResult.exp
+            outcome.streak = signResult.streak
+            emit(.sign, signResult.status, signResult.note)
+
+            // 3. 三个分享任务。分享游戏与分享评论共用一份推荐列表。
+            let cache = GameCache(client: client)
+            shareLoop: for kind in TaskKind.runOrder where kind != .sign {
+                if outcome.results[kind] == .done {
+                    emit(kind, .done, "之前已完成")
+                    continue
+                }
+                emit(kind, .running, "正在准备素材")
+                do {
+                    let content = try await selectShare(kind, client: client, cache: cache)
+                    emit(kind, .running, "正在上报 \(content.summary)")
+                    try await sendShareEvents(content: content, client: client)
+
+                    let confirmed = await waitForFinish(kind: kind, client: client, account: account)
+                    if confirmed {
+                        outcome.results[kind] = .done
+                        outcome.notes[kind] = content.summary
+                        emit(kind, .done, "已完成（\(content.summary)）")
+                    } else {
+                        outcome.results[kind] = .failed
+                        outcome.notes[kind] = "上报成功但没等到完成状态"
+                        emit(kind, .failed, "上报成功但没等到完成状态")
+                    }
+                } catch {
+                    let text = error.localizedDescription
+                    outcome.results[kind] = .failed
+                    outcome.notes[kind] = text
+                    emit(kind, .failed, text)
+
+                    // 撞限流时后面的分享也没戏，直接收手。
+                    if text.contains("频繁") {
+                        for rest in TaskKind.runOrder where rest != .sign {
+                            guard outcome.results[rest] == .pending else { continue }
+                            outcome.results[rest] = .failed
+                            outcome.notes[rest] = "前一步被限流，本次跳过"
+                            emit(rest, .failed, "前一步被限流，本次跳过")
+                        }
+                        break shareLoop
                     }
                 }
             }
 
-            guard confirmed else {
-                return .failure("签到请求已发出，但没确认到账，稍后可在 App 里复查")
+            // 4. 收尾只补查签到状态，不再重拉任务列表（连打会被限流）。
+            if let state = try? await client.signState() {
+                let reward = parseReward(state)
+                if reward.coin != 0 || reward.exp != 0 {
+                    outcome.coin = reward.coin
+                    outcome.exp = reward.exp
+                    if reward.streak > 0 { outcome.streak = reward.streak }
+                }
             }
 
-            return CheckinOutcome(
-                ok: true,
-                message: "签到成功" + latest.suffix,
-                coin: latest.coin,
-                exp: latest.exp,
-                streak: latest.streak
-            )
+            outcome.message = summaryText(outcome)
+            return outcome
         } catch let error as HeyboxError {
             switch error {
             case .sessionExpired:
@@ -83,9 +149,191 @@ enum CheckinService {
         }
     }
 
-    // MARK: - 解析
+    // MARK: - 签到
 
-    private struct Reward {
+    private struct SignResult {
+        var status: TaskStatus
+        var note: String
+        var coin: Int64 = 0
+        var exp: Int64 = 0
+        var streak: Int64 = 0
+    }
+
+    private static func runSign(client: HeyboxClient) async -> SignResult {
+        if let state = try? await client.signState(), isSignedToday(state) {
+            let reward = parseReward(state)
+            return SignResult(
+                status: .done,
+                note: reward.suffix.isEmpty ? "今日已签到" : "今日已签到" + reward.suffix,
+                coin: reward.coin,
+                exp: reward.exp,
+                streak: reward.streak
+            )
+        }
+
+        guard let submitted = try? await client.sign() else {
+            return SignResult(status: .failed, note: "签到请求没有成功")
+        }
+        var latest = parseReward(submitted)
+
+        // 服务端到账有延迟，轮询几次确认，别把失败当成功报给用户。
+        for wait in [2.0, 4.0, 6.0] {
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard let state = try? await client.signState() else { continue }
+            let reward = parseReward(state)
+            if reward.coin != 0 || reward.exp != 0 { latest = reward }
+            if isSignedToday(state) {
+                return SignResult(
+                    status: .done,
+                    note: "签到成功" + latest.suffix,
+                    coin: latest.coin,
+                    exp: latest.exp,
+                    streak: latest.streak
+                )
+            }
+        }
+        return SignResult(
+            status: .failed,
+            note: "签到已发出但没确认到账",
+            coin: latest.coin,
+            exp: latest.exp,
+            streak: latest.streak
+        )
+    }
+
+    // MARK: - 素材
+
+    final class GameCache {
+        private let client: HeyboxClient
+        private var items: [(appId: String, hSrc: String)]?
+
+        init(client: HeyboxClient) { self.client = client }
+
+        func load() async throws -> [(appId: String, hSrc: String)] {
+            if let items { return items }
+            let list = try await client.recommendedGames()
+            items = list
+            return list
+        }
+    }
+
+    private static func selectShare(
+        _ kind: TaskKind,
+        client: HeyboxClient,
+        cache: GameCache
+    ) async throws -> ShareContent {
+        switch kind {
+        case .sharePost:
+            let posts = try await client.feeds()
+            // 每天分享同一条帖子是最明显的机器特征，候选里随机挑。
+            guard let post = posts.shuffled().first else {
+                throw HeyboxError.response("没有找到可分享的帖子")
+            }
+            return .link(linkId: post.linkId, hSrc: post.hSrc)
+
+        case .shareGame:
+            let games = try await cache.load()
+            guard let game = Array(games.prefix(10)).shuffled().first else {
+                throw HeyboxError.response("没有找到可分享的游戏")
+            }
+            return .gameDetail(appId: game.appId, hSrc: game.hSrc)
+
+        case .shareComment:
+            let games = try await cache.load()
+            guard !games.isEmpty else {
+                throw HeyboxError.response("没有找到可分享的游戏")
+            }
+            // 只试前 3 个：每个游戏多打一次评论接口，就是在给限流递刀。
+            for game in Array(games.prefix(3)).shuffled() {
+                let comments: [(userid: String, linkId: String)]
+                do {
+                    comments = try await client.gameComments(appId: game.appId)
+                } catch {
+                    if error.localizedDescription.contains("频繁") {
+                        throw HeyboxError.response("游戏评价接口请求过于频繁，稍后再试")
+                    }
+                    throw error
+                }
+                guard let review = Array(comments.prefix(8)).shuffled().first else {
+                    try? await Task.sleep(nanoseconds: UInt64(Double.random(in: 0.8...1.5) * 1_000_000_000))
+                    continue
+                }
+                if let linkId = try? await client.commentShareLinkId(appId: game.appId, userid: review.userid) {
+                    return .gameComment(linkId: linkId)
+                }
+            }
+            throw HeyboxError.response("没有找到可分享的游戏评价")
+
+        case .sign:
+            throw HeyboxError.input("签到不是分享任务")
+        }
+    }
+
+    /// show / tap / success 三连上报，间隔与上游一致（随机，避免固定节奏）。
+    private static func sendShareEvents(content: ShareContent, client: HeyboxClient) async throws {
+        let sessionId = UUID().uuidString
+        for action in ["show", "tap", "success"] {
+            let json = try TaskParser.shareEventJson(
+                action: action,
+                content: content,
+                sessionId: sessionId,
+                timeSec: Int64(Date().timeIntervalSince1970)
+            )
+            try await client.report(sessionId: sessionId, eventsJson: json)
+
+            switch action {
+            case "show":
+                let gap = Double.random(in: 1.2...3.7)
+                try? await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
+            case "tap":
+                let gap = Double.random(in: 3.0...7.0)
+                try? await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
+            default:
+                break
+            }
+        }
+    }
+
+    /// 上报后等服务端把任务置为 finish。上游给到 20 秒，这里 4 轮共 18 秒，
+    /// 既覆盖正常到账延迟，又不至于让快捷指令在后台跑太久被系统收掉。
+    private static func waitForFinish(
+        kind: TaskKind,
+        client: HeyboxClient,
+        account: String
+    ) async -> Bool {
+        for delay in [2.0, 3.0, 5.0, 8.0] {
+            let jitter = Double.random(in: 0...1)
+            try? await Task.sleep(nanoseconds: UInt64((delay + jitter) * 1_000_000_000))
+            guard let root = try? await client.tasks(),
+                  let snapshot = try? TaskParser.snapshot(root, account: account) else { continue }
+            if snapshot.isFinished(kind.taskId) { return true }
+        }
+        return false
+    }
+
+    // MARK: - 文案
+
+    private static func summaryText(_ outcome: CheckinOutcome) -> String {
+        var parts: [String] = []
+        let signNote = outcome.notes[.sign] ?? ""
+        parts.append(signNote.isEmpty ? (outcome.results[.sign] == .done ? "签到完成" : "签到未完成") : signNote)
+
+        for kind in [TaskKind.sharePost, .shareComment, .shareGame] {
+            switch outcome.results[kind] ?? .pending {
+            case .done:
+                parts.append("\(kind.title)✓")
+            case .failed:
+                parts.append("\(kind.title)✗")
+            default:
+                parts.append("\(kind.title)未做")
+            }
+        }
+        return parts.joined(separator: "，")
+    }
+
+    // MARK: - 签到状态解析
+
+    struct Reward {
         var coin: Int64 = 0
         var exp: Int64 = 0
         var streak: Int64 = 0
@@ -99,19 +347,19 @@ enum CheckinService {
         }
     }
 
-    private static func isSignedToday(_ result: [String: Any]) -> Bool {
+    static func isSignedToday(_ result: [String: Any]) -> Bool {
         let state = result["state"] as? String ?? ""
         guard state == "ok" || state == "ignore" else { return false }
-        guard let signedDate = int64(result["signed_date"]) else { return false }
+        guard let signedDate = TaskParser.int64(result["signed_date"]) else { return false }
         return signedDate == beijingDay()
     }
 
     /// 奖励可能平铺在 result 顶层，也可能塞在 popup.data 里（服务端灰度过两版）。
-    private static func parseReward(_ result: [String: Any]) -> Reward {
+    static func parseReward(_ result: [String: Any]) -> Reward {
         let popup = (result["popup"] as? [String: Any])?["data"] as? [String: Any]
         func value(_ key: String) -> Int64? {
-            if let v = int64(result[key]) { return v }
-            if let popup, let v = int64(popup[key]) { return v }
+            if let v = TaskParser.int64(result[key]) { return v }
+            if let popup, let v = TaskParser.int64(popup[key]) { return v }
             return nil
         }
         return Reward(
@@ -119,16 +367,5 @@ enum CheckinService {
             exp: value("sign_in_exp") ?? value("exp") ?? 0,
             streak: value("sign_in_streak") ?? value("streak") ?? 0
         )
-    }
-
-    private static func int64(_ any: Any?) -> Int64? {
-        switch any {
-        case let v as Int: return Int64(v)
-        case let v as Int64: return v
-        case let v as Double: return Int64(v)
-        case let v as NSNumber: return v.int64Value
-        case let v as String: return Int64(v.trimmingCharacters(in: .whitespaces))
-        default: return nil
-        }
     }
 }

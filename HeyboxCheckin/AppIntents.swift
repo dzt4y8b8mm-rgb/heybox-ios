@@ -10,6 +10,9 @@ struct HeyboxCheckinIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         let outcome = await CheckinService.run()
+        if let config = SessionStore.load() {
+            RecordStore.merge(outcome: outcome, account: config.session.heyboxId)
+        }
         return .result(value: outcome.message, dialog: "\(outcome.message)")
     }
 }
