@@ -32,6 +32,7 @@ enum TodayRefresher {
         }
         if result.status == .ok {
             state.taskDone[account.id] = result.done
+            DailyCache.setHeyboxDone(account.id, result.done)
         }
         state.refreshing.remove(account.id)
     }

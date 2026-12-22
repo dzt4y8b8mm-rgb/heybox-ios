@@ -78,22 +78,19 @@ struct TodayView: View {
                 .padding(20)
             }
             .toolbar(.hidden, for: .navigationBar)
+            .refreshable {
+                await fullRefresh()
+            }
             .onAppear {
                 reload()
-                // 每次打开首页都重新检测，不吃 60 秒节流。
-                Task {
-                    await TodayRefresher.refreshAll(state, force: true)
-                    await refreshPlatforms()
-                    reload()
-                }
+                // 一天只自动检测一次：今天已经刷过就直接用缓存，跨天才重新打接口。
+                guard DailyCache.needsAutoRefresh else { return }
+                Task { await fullRefresh() }
             }
             .onChange(of: state.accountVersion) { _ in
                 reload()
-                Task {
-                    await TodayRefresher.refreshAll(state, force: true)
-                    await refreshPlatforms()
-                    reload()
-                }
+                // 增删账号 / 切换启用状态，缓存不完整，必须重扫一次。
+                Task { await fullRefresh() }
             }
             .onChange(of: state.recordVersion) { _ in
                 records = RecordStore.all()
@@ -267,12 +264,22 @@ struct TodayView: View {
         return done.intersection(slots).count
     }
 
-    /// 平台账号也每次打开都探一遍：登录态 + 服务端能确认的完成项。
+    /// 整个首页扫一遍：小黑盒任务列表 + 平台登录态与可确认的完成项。
+    /// 下拉刷新和每天的首次打开都走这里。
+    private func fullRefresh() async {
+        await TodayRefresher.refreshAll(state, force: true)
+        await refreshPlatforms()
+        reload()
+        DailyCache.markAutoRefreshed()
+    }
+
+    /// 平台账号也探一遍：登录态 + 服务端能确认的完成项。
     private func refreshPlatforms() async {
         for account in PlatformAccountStore.all() {
             let result = await PlatformCheckinService.inspect(account)
             state.platformStatus[account.id] = result.status
             state.platformDone[account.id] = result.done
+            DailyCache.setPlatformDone(account.id, result.done)
         }
     }
 
@@ -291,6 +298,7 @@ struct TodayView: View {
             state.recordVersion += 1
             reload()
             await TodayRefresher.refreshAll(state, force: true)
+            DailyCache.markAutoRefreshed()
             let parts = [heyboxText, platformText].filter { !$0.isEmpty }
             message = parts.joined(separator: "\n\n")
             running = false

@@ -35,6 +35,19 @@ final class AppState: ObservableObject {
     /// 正在刷新的账号
     @Published var refreshing: Set<String> = []
 
+    /// 冷启动时先把「今天已经确认完成」的缓存读进来，
+    /// 这样首页不必为了显示勾而每次都打接口。
+    init() {
+        for account in AccountStore.all() {
+            let cached = DailyCache.heyboxDone(account.id)
+            if !cached.isEmpty { taskDone[account.id] = cached }
+        }
+        for account in PlatformAccountStore.all() {
+            let cached = DailyCache.platformDone(account.id)
+            if !cached.isEmpty { platformDone[account.id] = cached }
+        }
+    }
+
     func reset() {
         statuses = [:]
         notes = [:]
