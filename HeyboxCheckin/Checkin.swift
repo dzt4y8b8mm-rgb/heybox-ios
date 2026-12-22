@@ -50,6 +50,7 @@ enum CheckinService {
         }
         let client = HeyboxClient(config: config)
         let account = config.session.heyboxId
+        LogStore.info("checkin", "\(LogStore.maskId(account)) 开始执行")
 
         func emit(_ kind: TaskKind, _ status: TaskStatus, _ note: String) {
             onStep?(CheckinStep(kind: kind, status: status, note: note))
@@ -61,6 +62,7 @@ enum CheckinService {
             // 1. 先看任务列表，已完成的直接跳过（重复执行不会重复上报）。
             guard let root = try? await client.tasks(),
                   let initial = try? TaskParser.snapshot(root, account: account) else {
+                LogStore.error("checkin", "\(LogStore.maskId(account)) 任务列表读取失败")
                 return .failure("任务列表读取失败，请稍后在 App 里重试")
             }
 
@@ -315,18 +317,33 @@ enum CheckinService {
 
     /// 快捷指令用：把所有账号依次跑一遍，返回逐账号的结果。
     static func runAll() async -> String {
-        let accounts = AccountStore.all()
-        guard !accounts.isEmpty else {
+        let all = AccountStore.all()
+        guard !all.isEmpty else {
             return "还没有添加账号，请先在 App 的「账号」页登录一次"
         }
 
+        // 只跑「启用」的账号；全停用时给一句明确的话，不要沉默。
+        let accounts = all.filter { $0.enabled }
+        let skipped = all.count - accounts.count
+        guard !accounts.isEmpty else {
+            LogStore.warn("runAll", "全部账号已停用，跳过执行")
+            return "所有账号都已停用，本次没有执行；到「账号」页左滑可以重新启用"
+        }
+
+        LogStore.info("runAll", "开始执行，\(accounts.count) 个启用账号，跳过 \(skipped) 个")
         var lines: [String] = []
         for account in accounts {
             let outcome = await run(accountId: account.id)
             RecordStore.merge(outcome: outcome, account: account.id)
+            LogStore.info("runAll", "\(LogStore.maskId(account.id)) → \(outcome.message)")
             lines.append("\(account.displayName)：\(outcome.message)")
         }
-        return lines.joined(separator: "\n")
+        if skipped > 0 {
+            lines.append("（另有 \(skipped) 个账号已停用，未执行）")
+        }
+        let joined = lines.joined(separator: "\n")
+        LogStore.info("runAll", "执行结束")
+        return joined
     }
 
     // MARK: - 文案

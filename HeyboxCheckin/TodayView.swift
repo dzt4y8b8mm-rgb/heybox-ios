@@ -85,6 +85,12 @@ struct TodayView: View {
                         .font(.caption)
                         .foregroundStyle(statusColor.stateOnline ? .green : .secondary)
                 }
+                if !account.enabled {
+                    Text("已停用：自动签到会跳过这个账号，手动点按钮仍可执行")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
             } else {
                 Text("未登录")
                     .font(.caption)

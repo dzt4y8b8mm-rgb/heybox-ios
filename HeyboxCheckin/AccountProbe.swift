@@ -27,19 +27,26 @@ enum AccountProbe {
 
     static func check(_ config: HeyboxConfig) async -> AccountStatus {
         let client = HeyboxClient(config: config)
+        let status: AccountStatus
         do {
             _ = try await client.signState()
-            return .ok
+            status = .ok
         } catch let error as HeyboxError {
-            switch error {
-            case .sessionExpired, .deviceTokenInvalid:
-                return .expired
-            case .api(_, let status, _) where status == "relogin":
-                return .expired
-            default:
-                return .failed(error.localizedDescription)
-            }
+            status = classify(error)
         } catch {
+            status = .failed(error.localizedDescription)
+        }
+        LogStore.info("probe", "\(LogStore.maskId(config.session.heyboxId)) → \(status.label)")
+        return status
+    }
+
+    private static func classify(_ error: HeyboxError) -> AccountStatus {
+        switch error {
+        case .sessionExpired, .deviceTokenInvalid:
+            return .expired
+        case .api(_, let status, _) where status == "relogin":
+            return .expired
+        default:
             return .failed(error.localizedDescription)
         }
     }

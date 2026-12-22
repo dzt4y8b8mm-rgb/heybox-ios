@@ -5,8 +5,31 @@ struct StoredAccount: Codable, Identifiable {
     var config: HeyboxConfig
     var alias: String
     var addedAt: Date
+    /// 是否参与签到任务。关掉后一键执行（含快捷指令自动化）会跳过这个账号，
+    /// 手动在当前账号上点按钮仍然可以跑。
+    var enabled: Bool
 
     var id: String { config.session.heyboxId }
+
+    init(config: HeyboxConfig, alias: String, addedAt: Date, enabled: Bool = true) {
+        self.config = config
+        self.alias = alias
+        self.addedAt = addedAt
+        self.enabled = enabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case config, alias, addedAt, enabled
+    }
+
+    /// 0.5.0 及更早版本没有 enabled 字段，读出来默认启用。
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        config = try box.decode(HeyboxConfig.self, forKey: .config)
+        alias = try box.decode(String.self, forKey: .alias)
+        addedAt = try box.decode(Date.self, forKey: .addedAt)
+        enabled = try box.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    }
 
     var displayName: String {
         alias.isEmpty ? "小黑盒 \(config.session.heyboxId)" : alias
@@ -102,6 +125,19 @@ enum AccountStore {
 
     static func setActive(_ id: String) {
         UserDefaults.standard.set(id, forKey: activeKey)
+    }
+
+    /// 开 / 关某个账号是否参与签到任务。
+    static func setEnabled(_ id: String, _ enabled: Bool) {
+        var list = all()
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        list[index].enabled = enabled
+        save(list)
+    }
+
+    /// 参与签到任务的账号，按添加顺序。快捷指令和多账号一键执行只用这一批。
+    static func enabled() -> [StoredAccount] {
+        all().filter { $0.enabled }
     }
 
     static func rename(_ id: String, alias: String) {

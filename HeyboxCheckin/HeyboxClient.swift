@@ -217,16 +217,26 @@ struct HeyboxClient {
             req.httpBody = body.data(using: .utf8)
         }
 
+        // 日志只记路径，不记查询串（里面有 hkey/sign/nonce）。
+        let path = URL(string: request.url)?.path ?? "-"
+        let method = request.body == nil ? "GET" : "POST"
+        let started = Date()
+
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await URLSession.shared.data(for: req)
         } catch {
+            LogStore.error("http", "\(method) \(path) 网络失败：\(error.localizedDescription)")
             throw HeyboxError.network(error.localizedDescription)
         }
 
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         let text = String(data: data, encoding: .utf8) ?? ""
-        guard (200...299).contains(code) else {
+        let ms = Int(Date().timeIntervalSince(started) * 1000)
+        if (200...299).contains(code) {
+            LogStore.info("http", "\(method) \(path) → \(code) \(data.count)B \(ms)ms")
+        } else {
+            LogStore.error("http", "\(method) \(path) → \(code) \(ms)ms \(text.prefix(200))")
             throw HeyboxError.http(code, text)
         }
         return text
@@ -246,6 +256,7 @@ struct HeyboxClient {
     static func unwrap(endpoint: String, raw: String) throws -> [String: Any] {
         guard let data = raw.data(using: .utf8),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            LogStore.error("api", "\(endpoint) 返回不是 JSON：\(raw.prefix(200))")
             throw HeyboxError.response("不是合法 JSON")
         }
         let status = root["status"] as? String ?? "unknown"

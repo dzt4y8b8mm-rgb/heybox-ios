@@ -25,9 +25,9 @@ struct AccountView: View {
                             row(account)
                         }
                     } header: {
-                        Text("已登录 \(accounts.count) 个账号")
+                        Text("已登录 \(accounts.count) 个账号 · 参与签到 \(accounts.filter { $0.enabled }.count) 个")
                     } footer: {
-                        Text("绿点＝登录正常，灰点＝登录已失效或未确认。掉线的账号点进去重新登录一次即可；已产生的记录会保留。")
+                        Text("绿点＝登录正常，灰点＝登录已失效或未确认。左滑可以「停用」，停用的账号不参与一键执行和快捷指令自动化，本地登录态仍然保留。")
                     }
 
                     Section {
@@ -52,7 +52,7 @@ struct AccountView: View {
                             .foregroundStyle(.orange)
                     }
                 } footer: {
-                    Text("新增账号用短信验证码登录，登录后自动设为当前账号。账号凭据存在钥匙串里。")
+                    Text("新增账号用短信验证码登录，登录后自动设为当前账号。账号凭据存在钥匙串里。停用的账号仍然能在「今天」页手动执行一次。")
                 }
             }
             .navigationTitle("账号")
@@ -100,6 +100,17 @@ struct AccountView: View {
     private func reload() {
         accounts = AccountStore.all()
         activeId = AccountStore.active()?.id
+    }
+
+    /// 停用只是让它不参与自动签到，登录态和记录都保留。
+    private func toggleEnabled(_ account: StoredAccount) {
+        AccountStore.setEnabled(account.id, !account.enabled)
+        reload()
+        state.accountVersion += 1
+        state.message = account.enabled
+            ? "\(account.displayName) 已停止参与签到任务"
+            : "\(account.displayName) 已设为参与签到任务"
+        state.isError = false
     }
 
     /// 串行检测，避免几个账号同时打接口被限流。
@@ -162,6 +173,15 @@ struct AccountView: View {
                                 .background(Color.orange.opacity(0.15))
                                 .clipShape(Capsule())
                         }
+                        if !account.enabled {
+                            Text("已停用")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Color.gray.opacity(0.15))
+                                .clipShape(Capsule())
+                        }
                     }
                     HStack(spacing: 6) {
                         Text(account.subtitle)
@@ -199,6 +219,13 @@ struct AccountView: View {
                 Label("改名", systemImage: "pencil")
             }
             .tint(.orange)
+            Button {
+                toggleEnabled(account)
+            } label: {
+                Label(account.enabled ? "停用" : "启用",
+                      systemImage: account.enabled ? "pause.circle" : "play.circle")
+            }
+            .tint(account.enabled ? .gray : .green)
         }
     }
 
