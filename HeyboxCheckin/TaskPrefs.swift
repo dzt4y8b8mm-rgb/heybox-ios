@@ -39,6 +39,18 @@ enum TaskPrefs {
         Set(TaskKind.allCases.filter { isEnabled($0, account: account) })
     }
 
+    /// 「今日完成度」的分母：签到固定 1 个 + 启用中的分享任务。
+    static func taskTotal(account: String) -> Int {
+        1 + TaskKind.allCases.filter { $0 != .sign && isEnabled($0, account: account) }.count
+    }
+
+    /// 一条记录里、按当前任务开关算出来的完成数。关掉的任务即使之前完成也不计。
+    static func doneCount(_ record: DayRecord, account: String) -> Int {
+        1 + TaskKind.allCases.filter {
+            $0 != .sign && isEnabled($0, account: account) && record.done($0)
+        }.count
+    }
+
     static func remove(account: String) {
         var dict = load()
         dict.removeValue(forKey: account)

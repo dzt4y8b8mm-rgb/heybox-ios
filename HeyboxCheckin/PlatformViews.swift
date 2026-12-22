@@ -365,7 +365,14 @@ struct PlatformDetailView: View {
         record = PlatformRecordStore.today(account: accountId)
     }
 
-    private var totalSlots: Int { platform.taskSlots.count }
+    /// 分母只算启用中的任务：关掉的任务不参与完成度。
+    private var enabledSlots: Set<String> {
+        PlatformTaskPrefs.enabledSlots(platform, account: accountId)
+    }
+
+    private var totalSlots: Int { enabledSlots.count }
+
+    private var doneSlots: Int { record?.doneCount(in: enabledSlots) ?? 0 }
 
     private func header(_ account: PlatformAccount) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -392,7 +399,7 @@ struct PlatformDetailView: View {
                 Text("今日已完成")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("\(record?.doneCount ?? 0)/\(totalSlots)")
+                Text("\(doneSlots)/\(totalSlots)")
                     .font(.title3.weight(.semibold))
             }
         }
@@ -530,14 +537,18 @@ struct PlatformWeekStrip: View {
         (0..<7).reversed().map { Date().addingTimeInterval(-Double($0) * 86_400) }
     }
 
-    private var total: Int { platform.taskSlots.count }
+    private var slots: Set<String> {
+        PlatformTaskPrefs.enabledSlots(platform, account: account)
+    }
+
+    private var total: Int { slots.count }
 
     var body: some View {
         HStack(spacing: 6) {
             ForEach(days, id: \.self) { day in
                 let key = PlatformRecordStore.todayKey(day)
                 let record = records.first { $0.account == account && $0.day == key }
-                let done = total > 0 && (record?.doneCount ?? 0) >= total
+                let done = total > 0 && (record?.doneCount(in: slots) ?? 0) >= total
                 let isToday = Calendar.current.isDateInToday(day)
 
                 VStack(spacing: 7) {

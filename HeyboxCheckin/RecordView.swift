@@ -43,13 +43,11 @@ struct RecordView: View {
                             .buttonStyle(.plain)
                         }
 
-                        if !platformAccounts.isEmpty {
-                            Text("其他平台")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                        ForEach(otherPlatforms, id: \.self) { kind in
+                            PlatformSectionTitle(platform: kind)
                                 .padding(.top, 4)
 
-                            ForEach(platformAccounts) { account in
+                            ForEach(platformAccounts.filter { $0.platform == kind }) { account in
                                 NavigationLink {
                                     PlatformDetailView(accountId: account.id)
                                 } label: {
@@ -57,7 +55,9 @@ struct RecordView: View {
                                         account: account,
                                         streak: PlatformRecordStore.streak(
                                             account: account.id,
-                                            total: account.platform.taskSlots.count
+                                            total: PlatformTaskPrefs.enabledSlots(
+                                                account.platform, account: account.id
+                                            ).count
                                         ),
                                         subtitle: platformSubtitle(account)
                                     )
@@ -137,20 +137,30 @@ struct RecordView: View {
         }
     }
 
+    private var otherPlatforms: [PlatformKind] {
+        PlatformKind.allCases.filter { kind in
+            kind != .heybox && platformAccounts.contains { $0.platform == kind }
+        }
+    }
+
     private func platformSubtitle(_ account: PlatformAccount) -> String {
         guard let today = PlatformRecordStore.today(account: account.id) else {
             return "还没有记录"
         }
-        let total = account.platform.taskSlots.count
-        if total > 0 && today.doneCount >= total { return "最近一次已完成" }
-        return "今天完成 \(today.doneCount)/\(total)"
+        let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+        let total = slots.count
+        let done = today.doneCount(in: slots)
+        if total > 0 && done >= total { return "最近一次已完成" }
+        return "今天完成 \(done)/\(total)"
     }
 
     private func subtitle(_ id: String) -> String {
         guard let today = RecordStats.todayRecord(id, records: records) else {
             return "还没有记录"
         }
-        return today.allDone ? "最近一次已完成" : "今天完成 \(today.doneCount)/4"
+        let total = TaskPrefs.taskTotal(account: id)
+        let done = TaskPrefs.doneCount(today, account: id)
+        return (total > 0 && done >= total) ? "最近一次已完成" : "今天完成 \(done)/\(total)"
     }
 }
 
@@ -267,10 +277,18 @@ struct AccountRecordView: View {
             divider
             stat("本月", "\(RecordStats.monthDone(accountId, records: records)) 天")
             divider
-            stat("今日", "\(RecordStats.todayRecord(accountId, records: records)?.doneCount ?? 0)/\(TaskKind.allCases.count)")
+            stat("今日", todayStat)
         }
         .padding(.vertical, 18)
         .background(CardStyle.background)
+    }
+
+    /// 今日完成度按「启用中的任务」算，关掉的任务不进分母。
+    private var todayStat: String {
+        let total = TaskPrefs.taskTotal(account: accountId)
+        let done = RecordStats.todayRecord(accountId, records: records)
+            .map { TaskPrefs.doneCount($0, account: accountId) } ?? 0
+        return "\(done)/\(total)"
     }
 
     private var divider: some View {
@@ -299,7 +317,7 @@ struct AccountRecordView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(record.day)
                             .font(.subheadline.weight(.medium))
-                        Text("\(record.doneCount)/\(TaskKind.allCases.count) 已完成")
+                        Text("\(TaskPrefs.doneCount(record, account: accountId))/\(TaskPrefs.taskTotal(account: accountId)) 已完成")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }

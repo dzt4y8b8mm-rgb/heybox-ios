@@ -182,3 +182,20 @@ struct TaskMark: View {
             .foregroundStyle(done ? Color.green : Color(.tertiaryLabel))
     }
 }
+
+
+/// 首页 / 记录页 / 账号页的平台分组标题：小徽标 + 平台名。
+struct PlatformSectionTitle: View {
+
+    let platform: PlatformKind
+
+    var body: some View {
+        HStack(spacing: 6) {
+            PlatformBadge(platform: platform, size: 18)
+            Text(platform.label)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.top, 4)
+    }
+}

@@ -70,13 +70,15 @@ enum PlatformCheckinService {
     }
 
     /// 探测登录态（B 站直接打 nav，代价很小）。
-    static func probe(_ account: PlatformAccount) async -> Bool {
+    static func status(_ account: PlatformAccount) async -> AccountStatus {
         switch account.platform {
         case .bilibili:
-            guard let nav = try? await BilibiliDriver.nav(cookies: account.cookies) else { return false }
-            return nav.isLogin
+            guard let nav = try? await BilibiliDriver.nav(cookies: account.cookies) else {
+                return .failed("网络异常")
+            }
+            return nav.isLogin ? .ok : .expired
         default:
-            return false
+            return .unknown
         }
     }
 }

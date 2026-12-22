@@ -38,7 +38,7 @@ struct AccountDetailView: View {
                 coinCard
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("每日四件").font(.footnote).foregroundStyle(.secondary)
+                    Text("每日任务").font(.footnote).foregroundStyle(.secondary)
                     tasksCard
                 }
 

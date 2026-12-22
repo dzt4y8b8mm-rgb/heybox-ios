@@ -24,34 +24,35 @@ struct TodayView: View {
                     if accounts.isEmpty && platformAccounts.isEmpty {
                         emptyCard
                     } else {
-                        ForEach(accounts) { account in
-                            NavigationLink {
-                                AccountDetailView(accountId: account.id)
-                            } label: {
-                                AccountRowCard(
-                                    account: account,
-                                    done: state.taskDone[account.id]?.count ?? 0,
-                                    time: recordTime(account.id),
-                                    refreshing: state.refreshing.contains(account.id)
-                                )
+                        if !accounts.isEmpty {
+                            PlatformSectionTitle(platform: .heybox)
+                            ForEach(accounts) { account in
+                                NavigationLink {
+                                    AccountDetailView(accountId: account.id)
+                                } label: {
+                                    AccountRowCard(
+                                        account: account,
+                                        done: heyboxDone(account),
+                                        total: heyboxTotal(account),
+                                        time: recordTime(account.id),
+                                        refreshing: state.refreshing.contains(account.id)
+                                    )
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
 
-                        if !platformAccounts.isEmpty {
-                            Text("其他平台")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                        ForEach(otherPlatforms, id: \.self) { kind in
+                            PlatformSectionTitle(platform: kind)
                                 .padding(.top, 6)
-
-                            ForEach(platformAccounts) { account in
+                            ForEach(platformAccounts.filter { $0.platform == kind }) { account in
                                 NavigationLink {
                                     PlatformDetailView(accountId: account.id)
                                 } label: {
                                     PlatformAccountRow(
                                         account: account,
                                         done: platformDone(account),
-                                        total: account.platform.taskSlots.count,
+                                        total: platformTotal(account),
                                         time: platformTime(account.id),
                                         refreshing: false
                                     )
@@ -70,7 +71,7 @@ struct TodayView: View {
                             .background(CardStyle.background)
                     }
 
-                    Text("每日定时请在「快捷指令 → 自动化」里加一条个人自动化，动作选「小黑盒签到」；只执行启用的账号。")
+                    Text("每日定时请在「快捷指令 → 自动化」里加一条个人自动化，动作选「一键签到」；只执行启用的账号。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .padding(.top, 2)                }
@@ -112,12 +113,22 @@ struct TodayView: View {
     }
 
     private var doneAccounts: Int {
-        let heybox = accounts.filter { (state.taskDone[$0.id]?.count ?? 0) == TaskKind.allCases.count }.count
+        let heybox = accounts.filter { account in
+            let total = heyboxTotal(account)
+            return total > 0 && heyboxDone(account) >= total
+        }.count
         let others = platformAccounts.filter { account in
-            let total = account.platform.taskSlots.count
-            return total > 0 && (platformRecords[account.id]?.doneCount ?? 0) >= total
+            let total = platformTotal(account)
+            return total > 0 && platformDone(account) >= total
         }.count
         return heybox + others
+    }
+
+    /// 首页要按平台分组显示，这里给出「有账号的其它平台」，顺序固定。
+    private var otherPlatforms: [PlatformKind] {
+        PlatformKind.allCases.filter { kind in
+            kind != .heybox && platformAccounts.contains { $0.platform == kind }
+        }
     }
 
     private var totalAccounts: Int { accounts.count + platformAccounts.count }
@@ -221,8 +232,24 @@ struct TodayView: View {
         return TodayFormat.time(record.updatedAt)
     }
 
+    /// 小黑盒：签到永远算，三个分享按账号的任务开关决定是否计入分母。
+    private func heyboxTotal(_ account: StoredAccount) -> Int {
+        1 + TaskKind.allCases.filter { $0 != .sign && TaskPrefs.isEnabled($0, account: account.id) }.count
+    }
+
+    private func heyboxDone(_ account: StoredAccount) -> Int {
+        let done = state.taskDone[account.id] ?? []
+        return done.filter { $0 == .sign || TaskPrefs.isEnabled($0, account: account.id) }.count
+    }
+
+    /// 其他平台：分母是启用的任务槽，关掉的不算。
+    private func platformTotal(_ account: PlatformAccount) -> Int {
+        PlatformTaskPrefs.enabledSlots(account.platform, account: account.id).count
+    }
+
     private func platformDone(_ account: PlatformAccount) -> Int {
-        platformRecords[account.id]?.doneCount ?? 0
+        let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+        return platformRecords[account.id]?.doneCount(in: slots) ?? 0
     }
 
     private func platformTime(_ id: String) -> String? {
@@ -252,13 +279,13 @@ struct AccountRowCard: View {
 
     let account: StoredAccount
     let done: Int
+    /// 只算启用中的任务：关掉的任务不该拖累分母。
+    let total: Int
     let time: String?
     let refreshing: Bool
 
-    private let total = TaskKind.allCases.count
-
     private var barColor: Color {
-        if done == total { return .green }
+        if total > 0 && done >= total { return .green }
         if done > 0 { return .orange }
         return Color(.tertiaryLabel)
     }
@@ -296,7 +323,7 @@ struct AccountRowCard: View {
 
             if refreshing {
                 ProgressView().controlSize(.mini)
-            } else if done == total {
+            } else if total > 0 && done >= total {
                 Image(systemName: "checkmark")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.green)

@@ -367,6 +367,11 @@ struct PlatformDailyRecord: Codable, Identifiable {
 
     var doneCount: Int { tasks.values.filter { $0 == PlatformTaskState.finish.rawValue }.count }
 
+    /// 只看启用的任务槽：关掉的任务不该拖累分母。
+    func doneCount(in slots: Set<String>) -> Int {
+        tasks.filter { slots.contains($0.key) && $0.value == PlatformTaskState.finish.rawValue }.count
+    }
+
     func isDone(_ slot: String) -> Bool { tasks[slot] == PlatformTaskState.finish.rawValue }
 }
 

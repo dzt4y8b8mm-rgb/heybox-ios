@@ -26,7 +26,12 @@ struct AccountView: View {
                             row(account)
                         }
                     } header: {
-                        Text("已登录 \(accounts.count) 个账号 · 参与签到 \(accounts.filter { $0.enabled }.count) 个")
+                        HStack(spacing: 6) {
+                            PlatformSectionTitle(platform: .heybox)
+                            Text("\(accounts.count) 个 · 参与签到 \(accounts.filter { $0.enabled }.count) 个")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     } footer: {
                         Text("绿点＝登录正常，灰点＝登录已失效或未确认。左滑可以「停用」，停用的账号不参与一键执行和快捷指令自动化，本地登录态仍然保留。")
                     }
@@ -45,9 +50,9 @@ struct AccountView: View {
                     }
                 }
 
-                if !platformAccounts.isEmpty {
+                ForEach(otherPlatforms, id: \.self) { kind in
                     Section {
-                        ForEach(platformAccounts) { account in
+                        ForEach(platformAccounts.filter { $0.platform == kind }) { account in
                             NavigationLink {
                                 PlatformDetailView(accountId: account.id)
                             } label: {
@@ -73,24 +78,26 @@ struct AccountView: View {
                             }
                         }
                     } header: {
-                        Text("其他平台 · \(platformAccounts.count) 个")
+                        PlatformSectionTitle(platform: kind)
                     } footer: {
-                        Text("这些账号走各自的官方接口签到，与小黑盒互不影响。左滑可以停用或移除。")
+                        if kind == otherPlatforms.first {
+                            Text("这些账号走各自平台的官方接口签到，与小黑盒互不影响。绿点＝登录正常，灰点＝登录失效或未检测。左滑可以停用或移除。")
+                        }
                     }
-                }
-
-                Section {
-                    Button {
-                        showAdd = true
-                    } label: {
-                        Label("添加账号", systemImage: "plus.circle.fill")
-                            .foregroundStyle(.orange)
-                    }
-                } footer: {
-                    Text("先选平台再登录：小黑盒用短信验证码，哔哩哔哩用扫码。账号凭据都存在钥匙串里。")
                 }
             }
             .navigationTitle("账号")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showAdd = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    .accessibilityLabel("添加账号")
+                }
+            }
             .onAppear {
                 reload()
                 Task { await checkAll(force: false) }
@@ -132,16 +139,27 @@ struct AccountView: View {
         }
     }
 
+    /// 有账号的其它平台，首页和账号页都按这个顺序分组。
+    private var otherPlatforms: [PlatformKind] {
+        PlatformKind.allCases.filter { kind in
+            kind != .heybox && platformAccounts.contains { $0.platform == kind }
+        }
+    }
+
     private func reload() {
         accounts = AccountStore.all()
         platformAccounts = PlatformAccountStore.all()
         activeId = AccountStore.active()?.id
     }
 
-    /// 非小黑盒平台账号的行：平台徽标 + 名字 + 平台标签 + 进度。
+    /// 非小黑盒平台账号的行：状态点 + 平台徽标 + 名字 + 平台标签 + 登录状态。
     private func platformRow(_ account: PlatformAccount) -> some View {
-        HStack(spacing: 12) {
-            PlatformBadge(platform: account.platform, size: 34)
+        let status = state.platformStatus[account.id] ?? .unknown
+
+        return HStack(spacing: 12) {
+            statusDot(status)
+
+            PlatformBadge(platform: account.platform, size: 30)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -168,6 +186,10 @@ struct AccountView: View {
                     Text(account.subtitle)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                    Text("·").font(.caption2).foregroundStyle(.secondary)
+                    Text(status.label)
+                        .font(.caption2)
+                        .foregroundStyle(status.isOnline ? .green : .secondary)
                 }
             }
 
@@ -191,7 +213,8 @@ struct AccountView: View {
     /// 直接读存储而不是读 @State，避免页面首次出现时拿到空列表。
     private func checkAll(force: Bool) async {
         let list = AccountStore.all()
-        guard !list.isEmpty else { return }
+        let others = PlatformAccountStore.all()
+        guard !list.isEmpty || !others.isEmpty else { return }
         checking = true
         defer { checking = false }
 
@@ -201,6 +224,13 @@ struct AccountView: View {
             let status = await AccountProbe.check(account.config)
             state.accountStatus[account.id] = status
         }
+
+        // 其它平台也要检测：登录失效的给灰点，别等签到当天才发现。
+        for account in others {
+            if !force, state.platformStatus[account.id]?.isOnline == true { continue }
+            state.platformStatus[account.id] = .checking
+            state.platformStatus[account.id] = await PlatformCheckinService.status(account)
+        }
     }
 
     private var emptyState: some View {
@@ -209,7 +239,7 @@ struct AccountView: View {
                 .font(.system(size: 34))
                 .foregroundStyle(.secondary)
             Text("还没有账号").font(.headline)
-            Text("点下面的「添加账号」，用手机号收验证码登录。")
+            Text("点右上角的「+」添加账号：小黑盒用手机号验证码，哔哩哔哩用扫码。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
