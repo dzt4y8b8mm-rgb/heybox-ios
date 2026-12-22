@@ -34,7 +34,8 @@ final class LoginFlow: ObservableObject {
             SessionStore.saveToken(token)
         }
 
-        let config = HeyboxConfig.pending(token: token)
+        let systemVersion = await UIDevice.current.systemVersion
+        let config = HeyboxConfig.pending(token: token, osVersion: systemVersion)
         let client = HeyboxClient(config: config)
         _ = try await client.native(
             endpoint: "/account/get_login_code/",

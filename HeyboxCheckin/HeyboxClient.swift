@@ -24,10 +24,16 @@ struct HeyboxConfig: Codable {
     var shaderVersion: String = Sign.shaderVersion
 
     /// 未登录阶段用的临时会话：heybox_id 为 -1、pkey 为空。
-    static func pending(token: String, deviceId: String = UUID().uuidString) -> HeyboxConfig {
+    /// osVersion 由调用方传入（UIDevice 只能在主线程访问）。
+    static func pending(
+        token: String,
+        deviceId: String = UUID().uuidString,
+        osVersion: String,
+        model: String = "iPhone"
+    ) -> HeyboxConfig {
         HeyboxConfig(
             session: HeyboxSession(heyboxId: "-1", pkey: "", deviceId: deviceId, tokenId: token),
-            device: HeyboxDevice(model: "iPhone", osVersion: UIDevice.current.systemVersion)
+            device: HeyboxDevice(model: model, osVersion: osVersion)
         )
     }
 }
