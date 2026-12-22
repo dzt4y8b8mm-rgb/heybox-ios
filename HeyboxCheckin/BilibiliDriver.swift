@@ -1,0 +1,441 @@
+import Foundation
+import CryptoKit
+
+/// B 站协议层：扫码登录 + 观看 / 漫画签到 / 大会员权益 / 分享。
+///
+/// 登录走扫码：`passport.bilibili.com` 生成二维码，手机用 B 站 App 扫，
+/// 轮询拿到 SESSDATA / bili_jct / DedeUserID 就够跑日常了。
+/// 不做投币——网页端投币一律要人机验证，不是请求格式能解决的。
+struct BilibiliDriver: PlatformDriver {
+
+    static let platform: PlatformKind = .bilibili
+
+    /// 用 iPhone Safari 的 UA：设备就是 iPhone，别冒充桌面 Chrome 被风控盯上。
+    static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+        + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+
+    private static let qrGenerate = "https://passport.bilibili.com/x/passport-login/web/qrcode/generate"
+    private static let qrPoll = "https://passport.bilibili.com/x/passport-login/web/qrcode/poll"
+    private static let navURL = "https://api.bilibili.com/x/web-interface/nav"
+    private static let expLog = "https://api.bilibili.com/x/member/web/exp/log?jsonp=jsonp"
+    private static let fingerSpi = "https://api.bilibili.com/x/frontend/finger/spi"
+    private static let ticketURL = "https://api.bilibili.com/bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket"
+    private static let ticketKey = "XgwSnGZ1p"
+    private static let heartbeatURL = "https://api.bilibili.com/x/click-interface/web/heartbeat"
+    private static let historyReport = "https://api.bilibili.com/x/v2/history/report"
+    private static let rcmdURL = "https://api.bilibili.com/x/web-interface/index/top/rcmd?ps=1&fresh_type=3"
+    private static let mangaClockIn = "https://manga.bilibili.com/twirp/activity.v1.Activity/ClockIn"
+    private static let vipReceive = "https://api.bilibili.com/x/vip/privilege/receive"
+    private static let shareAdd = "https://api.bilibili.com/x/web-interface/share/add"
+
+    private var webHeaders: [String: String] {
+        ["User-Agent": Self.ua, "Referer": "https://www.bilibili.com/"]
+    }
+
+    // MARK: - 登录
+
+    func generateQR() async throws -> (url: String, key: String) {
+        let response = try await PlatformHTTP.get(
+            Self.qrGenerate,
+            headers: ["User-Agent": Self.ua, "Referer": "https://passport.bilibili.com/login"]
+        )
+        guard response.int("code") == 0 else {
+            throw PlatformError.message("二维码接口返回 \(response.int("code"))")
+        }
+        let data = response.data()
+        let url = data["url"] as? String ?? ""
+        let key = data["qrcode_key"] as? String ?? ""
+        guard !url.isEmpty, !key.isEmpty else {
+            throw PlatformError.message("二维码接口返回不完整")
+        }
+        return (url, key)
+    }
+
+    func pollQR(key: String) async throws -> QrPoll {
+        let response = try await PlatformHTTP.get(
+            "\(Self.qrPoll)?qrcode_key=\(key)",
+            headers: ["User-Agent": Self.ua, "Referer": "https://passport.bilibili.com/login"]
+        )
+        guard response.status == 200 else {
+            return .failed("二维码接口返回 \(response.status)")
+        }
+        let data = response.data()
+        let code = (data["code"] as? NSNumber)?.intValue ?? -1
+        switch code {
+        case 0:
+            // 优先用 Set-Cookie；拿不到时从 data.url 的 query 补齐（B 站成功时两处都有）
+            var merged = response.cookies
+            for (k, v) in Self.cookiesFromURL(data["url"] as? String ?? "") {
+                merged[k] = v
+            }
+            guard let mid = merged["DedeUserID"], !mid.isEmpty,
+                  let sess = merged["SESSDATA"], !sess.isEmpty else {
+                return .failed("登录成功但没拿到 Cookie")
+            }
+            let name = await runCatchingString { try await Self.nav(cookies: merged).uname }
+            return .success(cookies: merged.filter { !$0.value.isEmpty }, accountId: mid, displayName: name)
+        case 86101:
+            return .waiting
+        case 86090:
+            return .scanned
+        case 86038:
+            return .expired
+        default:
+            let message = data["message"] as? String ?? "扫码失败"
+            return .failed(message.isEmpty ? "扫码失败" : message)
+        }
+    }
+
+    /// 登录成功时 data.url 的 query 里带着同一批 Cookie。
+    static func cookiesFromURL(_ url: String) -> [String: String] {
+        guard let query = url.split(separator: "?", maxSplits: 1).last, url.contains("?") else { return [:] }
+        var out: [String: String] = [:]
+        for part in query.split(separator: "&") {
+            let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard pair.count == 2, !pair[0].isEmpty else { continue }
+            let name = String(pair[0])
+            let value = String(pair[1]).removingPercentEncoding ?? String(pair[1])
+            if !value.isEmpty { out[name] = value }
+        }
+        return out
+    }
+
+    // MARK: - 账号信息
+
+    struct Nav {
+        var uname: String = ""
+        var mid: Int64 = 0
+        var money: Int64 = 0
+        var level: Int64 = 0
+        var isLogin: Bool = false
+        var isVip: Bool = false
+        var exp: Int64 = 0
+    }
+
+    static func nav(cookies: [String: String]) async throws -> Nav {
+        let response = try await PlatformHTTP.get(Self.navURL, cookies: cookies, headers: [
+            "User-Agent": ua, "Referer": "https://www.bilibili.com/"
+        ])
+        let data = response.data()
+        var nav = Nav()
+        nav.uname = data["uname"] as? String ?? ""
+        nav.mid = (data["mid"] as? NSNumber)?.int64Value ?? 0
+        nav.money = (data["money"] as? NSNumber)?.int64Value ?? 0
+        nav.isLogin = (data["isLogin"] as? NSNumber)?.boolValue ?? false
+        let levelInfo = data["level_info"] as? [String: Any] ?? [:]
+        nav.level = (levelInfo["current_level"] as? NSNumber)?.int64Value ?? 0
+        nav.exp = (levelInfo["current_exp"] as? NSNumber)?.int64Value ?? 0
+        let vip = data["vip"] as? [String: Any] ?? [:]
+        nav.isVip = (vip["status"] as? NSNumber)?.intValue == 1
+        return nav
+    }
+
+    // MARK: - 设备指纹与票据
+
+    private static let browserCookieKeys: Set<String> = ["buvid3", "buvid4", "buvid_fp", "_uuid", "b_nut"]
+
+    /// 补齐 B 站认设备用的几样 Cookie：没有它们，写接口更容易被风控判定成机器人。
+    /// 只补缺的，补不到就留空——假值比没有更糟。
+    static func ensureBrowserCookies(_ cookies: [String: String], forceNew: Bool = false) async -> [String: String] {
+        var out = cookies
+        let missing = browserCookieKeys.subtracting(cookies.keys)
+        if !forceNew && missing.isEmpty { return out }
+
+        if forceNew || missing.contains("buvid3") || missing.contains("buvid4") {
+            if let spi = try? await PlatformHTTP.get(fingerSpi, headers: ["User-Agent": ua]),
+               let b3 = spi.data()["b_3"] as? String,
+               let b4 = spi.data()["b_4"] as? String {
+                let fresh = forceNew || missing.contains("buvid4")
+                if (fresh || missing.contains("buvid3")), !b3.isEmpty { out["buvid3"] = b3 }
+                if fresh, !b4.isEmpty { out["buvid4"] = b4 }
+            }
+        }
+        if forceNew || missing.contains("b_nut") {
+            out["b_nut"] = String(Int(Date().timeIntervalSince1970))
+        }
+        if forceNew || missing.contains("_uuid") {
+            out["_uuid"] = UUID().uuidString + String(Int(Date().timeIntervalSince1970)) + "infoc"
+        }
+        if forceNew || missing.contains("buvid_fp"), let b3 = out["buvid3"], !b3.isEmpty {
+            out["buvid_fp"] = b3
+        }
+        return out.filter { !$0.value.isEmpty }
+    }
+
+    /// Web 端票据：3 天有效，能明显降低写操作被风控的概率。
+    static func ensureTicket(_ cookies: [String: String]) async -> [String: String] {
+        let now = Int(Date().timeIntervalSince1970)
+        let expires = Int(cookies["bili_ticket_expires"] ?? "0") ?? 0
+        if let ticket = cookies["bili_ticket"], !ticket.isEmpty, expires > now + 3600 {
+            return cookies
+        }
+        let sign = hmacHex(key: ticketKey, message: "ts\(now)")
+        let csrf = PlatformHTTP.formEncode(cookies["bili_jct"] ?? "")
+        let url = "\(ticketURL)?key_id=ec02&hexsign=\(sign)&context%5Bts%5D=\(now)&csrf=\(csrf)"
+        guard let response = try? await PlatformHTTP.postForm(
+            url, form: [:], cookies: cookies,
+            headers: ["User-Agent": ua, "Referer": "https://www.bilibili.com/"]
+        ) else { return cookies }
+        let data = response.data()
+        guard let ticket = data["ticket"] as? String, !ticket.isEmpty else {
+            return cookies
+        }
+        let ttl = (data["ttl"] as? NSNumber)?.intValue ?? 259_200
+        var out = cookies
+        out["bili_ticket"] = ticket
+        out["bili_ticket_expires"] = String(now + ttl)
+        return out
+    }
+
+    static func hmacHex(key: String, message: String) -> String {
+        let symmetric = SymmetricKey(data: Data(key.utf8))
+        let mac = HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: symmetric)
+        return mac.map { String(format: "%02x", $0) }.joined()
+    }
+
+    // MARK: - 今日进度
+
+    struct TodayProgress {
+        var exp: Int64 = 0
+        var watched = false
+        var shared = false
+    }
+
+    /// B 站的经验流水就是账号自己的账本：今天哪几件事做过了，它写得很清楚。
+    /// 读不到返回 nil（读不到不等于没做过，这时一律照常做）。
+    static func todayProgress(_ cookies: [String: String]) async -> TodayProgress? {
+        guard let response = try? await PlatformHTTP.get(expLog, cookies: cookies, headers: [
+            "User-Agent": ua, "Referer": "https://www.bilibili.com/"
+        ]), response.int("code") == 0 else { return nil }
+        guard let list = response.data()["list"] as? [[String: Any]] else { return nil }
+        let today = shanghaiDay()
+        var progress = TodayProgress()
+        for item in list {
+            let time = item["time"] as? String ?? ""
+            guard time.hasPrefix(today) else { continue }
+            progress.exp += (item["delta"] as? NSNumber)?.int64Value ?? 0
+            let reason = item["reason"] as? String ?? ""
+            if reason.contains("观看") { progress.watched = true }
+            if reason.contains("分享") { progress.shared = true }
+        }
+        return progress
+    }
+
+    static func todayExp(_ cookies: [String: String]) async -> Int64 {
+        await todayProgress(cookies)?.exp ?? 0
+    }
+
+    /// 经验日志的时间是东八区，别用手机本地时区，出国会错一天。
+    static func shanghaiDay() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Date())
+    }
+
+    // MARK: - 执行
+
+    private struct WatchTarget {
+        var aid: Int64
+        var cid: Int64
+        var bvid: String
+        var duration: Int64
+    }
+
+    func runDaily(_ account: PlatformAccount, options: Set<String>) async -> PlatformRunResult {
+        var cookies = await Self.ensureBrowserCookies(account.cookies)
+        cookies = await Self.ensureTicket(cookies)
+
+        guard let nav = try? await Self.nav(cookies: cookies) else {
+            return .failure("网络异常，连不上 B 站")
+        }
+        guard nav.isLogin else {
+            return .failure("登录已过期，请重新扫码登录", expired: true)
+        }
+        let csrf = cookies["bili_jct"] ?? ""
+        guard !csrf.isEmpty else {
+            return .failure("缺少 bili_jct，请重新扫码登录", expired: true)
+        }
+
+        var tasks: [String: PlatformTaskState] = [:]
+        var notes: [String] = []
+
+        let needVideo = options.contains("watch") || options.contains("share")
+        let target = needVideo ? await Self.pickVideo(cookies) : nil
+        let progress = await Self.todayProgress(cookies)
+
+        // 观看
+        if options.contains("watch") {
+            if progress?.watched == true {
+                tasks["watch"] = .finish
+            } else if let target {
+                let ok = await Self.reportWatch(cookies, csrf: csrf, target: target, mid: nav.mid)
+                tasks["watch"] = ok ? .finish : .executed
+                if !ok { notes.append("观看未结算") }
+            } else {
+                tasks["watch"] = .executed
+                notes.append("没取到视频，观看已跳过")
+            }
+        } else {
+            tasks["watch"] = .waiting
+        }
+
+        // 漫画签到
+        if options.contains("manga") {
+            switch await Self.mangaClockIn(cookies, uid: nav.mid) {
+            case .done, .already: tasks["manga"] = .finish
+            case .failed:
+                tasks["manga"] = .executed
+                notes.append("漫画签到失败")
+            }
+        } else {
+            tasks["manga"] = .waiting
+        }
+
+        // 大会员
+        if options.contains("vip") {
+            if !nav.isVip {
+                tasks["vip"] = .waiting
+                notes.append("大会员权益未生效")
+            } else {
+                let ok = await Self.vipReceive(cookies, csrf: csrf)
+                tasks["vip"] = ok ? .finish : .executed
+                if !ok { notes.append("大会员权益失败") }
+            }
+        } else {
+            tasks["vip"] = .waiting
+        }
+
+        // 分享
+        if options.contains("share") {
+            if progress?.shared == true {
+                tasks["share"] = .finish
+            } else if let target {
+                let ok = await Self.shareVideo(cookies, csrf: csrf, aid: target.aid)
+                tasks["share"] = ok ? .finish : .executed
+                if !ok { notes.append("分享失败") }
+            } else {
+                tasks["share"] = .executed
+                notes.append("没取到视频，分享已跳过")
+            }
+        } else {
+            tasks["share"] = .waiting
+        }
+
+        // 核对经验：服务端异步结算，立刻读常是 0，等两次再读
+        var exp = await Self.todayExp(cookies)
+        let ran = tasks["watch"] == .finish || tasks["share"] == .finish
+        if exp <= 0 && ran {
+            for _ in 0..<3 where exp <= 0 {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                exp = max(exp, await Self.todayExp(cookies))
+            }
+        }
+
+        var summary = "经验 +\(exp)"
+        if ran && exp <= 0 { summary += " · 经验未入账" }
+        if !notes.isEmpty { summary += "\n" + notes.joined(separator: "；") }
+
+        return PlatformRunResult(
+            success: true,
+            summary: summary,
+            tasks: tasks,
+            rewards: ["exp": exp],
+            balance: nav.money > 0 ? nav.money : nil,
+            refreshedCookies: cookies == account.cookies ? nil : cookies
+        )
+    }
+
+    // MARK: - 各任务
+
+    static func pickVideo(_ cookies: [String: String]) async -> WatchTarget? {
+        guard let response = try? await PlatformHTTP.get(rcmdURL, cookies: cookies, headers: [
+            "User-Agent": ua, "Referer": "https://www.bilibili.com/"
+        ]), let items = response.data()["item"] as? [[String: Any]],
+              let first = items.first else { return nil }
+        let aid = (first["id"] as? NSNumber)?.int64Value ?? 0
+        let cid = (first["cid"] as? NSNumber)?.int64Value ?? 0
+        guard aid > 0, cid > 0 else { return nil }
+        return WatchTarget(
+            aid: aid, cid: cid,
+            bvid: first["bvid"] as? String ?? "",
+            duration: (first["duration"] as? NSNumber)?.int64Value ?? 0
+        )
+    }
+
+    static func reportWatch(_ cookies: [String: String], csrf: String, target: WatchTarget, mid: Int64) async -> Bool {
+        let start = Int(Date().timeIntervalSince1970)
+        _ = await heartbeat(cookies, csrf: csrf, target: target, mid: mid, played: 0, start: start)
+        let maxPlayed = max(1, min(Int(target.duration > 0 ? target.duration : 15), 15))
+        let played = Int.random(in: 1...maxPlayed)
+        let ok = await heartbeat(cookies, csrf: csrf, target: target, mid: mid, played: played, start: start)
+        _ = try? await PlatformHTTP.postForm(
+            historyReport,
+            form: ["aid": String(target.aid), "cid": String(target.cid), "progres": "300", "csrf": csrf],
+            cookies: cookies, headers: ["User-Agent": ua, "Referer": "https://www.bilibili.com/"]
+        )
+        return ok
+    }
+
+    private static func heartbeat(
+        _ cookies: [String: String], csrf: String, target: WatchTarget,
+        mid: Int64, played: Int, start: Int
+    ) async -> Bool {
+        guard let response = try? await PlatformHTTP.postForm(
+            "\(heartbeatURL)?aid=\(target.aid)&played_time=\(played)",
+            form: [
+                "aid": String(target.aid),
+                "bvid": target.bvid,
+                "cid": String(target.cid),
+                "mid": String(mid),
+                "csrf": csrf,
+                "played_time": String(played),
+                "real_played_time": String(played),
+                "realtime": String(played),
+                "start_ts": String(start),
+                "type": "3",
+                "dt": "2",
+                "play_type": "3"
+            ],
+            cookies: cookies, headers: ["User-Agent": ua, "Referer": "https://www.bilibili.com/"]
+        ) else { return false }
+        return response.int("code") == 0
+    }
+
+    enum MangaResult { case done, already, failed }
+
+    static func mangaClockIn(_ cookies: [String: String], uid: Int64) async -> MangaResult {
+        guard let response = try? await PlatformHTTP.postForm(
+            mangaClockIn,
+            form: ["platform": "android", "uid": String(uid)],
+            cookies: cookies, headers: ["User-Agent": ua]
+        ) else { return .failed }
+        let code = response.string("code")
+        let msg = response.string("msg")
+        if code == "0" { return .done }
+        if msg.contains("duplicate") || msg.contains("重复") { return .already }
+        return .failed
+    }
+
+    static func vipReceive(_ cookies: [String: String], csrf: String) async -> Bool {
+        guard let response = try? await PlatformHTTP.postForm(
+            vipReceive, form: ["type": "1", "csrf": csrf],
+            cookies: cookies, headers: ["User-Agent": ua, "Referer": "https://www.bilibili.com/"]
+        ) else { return false }
+        return response.int("code") == 0
+    }
+
+    static func shareVideo(_ cookies: [String: String], csrf: String, aid: Int64) async -> Bool {
+        guard let response = try? await PlatformHTTP.postForm(
+            shareAdd, form: ["aid": String(aid), "csrf": csrf],
+            cookies: cookies, headers: ["User-Agent": ua, "Referer": "https://www.bilibili.com/"]
+        ) else { return false }
+        return response.int("code") == 0
+    }
+}
+
+/// 跑一个抛错的异步闭包，失败返回 nil。
+func runCatchingString(_ work: () async throws -> String) async -> String? {
+    (try? await work())
+}

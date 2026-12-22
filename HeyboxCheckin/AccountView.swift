@@ -6,6 +6,7 @@ struct AccountView: View {
     @EnvironmentObject private var state: AppState
 
     @State private var accounts: [StoredAccount] = []
+    @State private var platformAccounts: [PlatformAccount] = []
     @State private var activeId: String?
     @State private var showAdd = false
     @State private var renameTarget: StoredAccount?
@@ -17,7 +18,7 @@ struct AccountView: View {
     var body: some View {
         NavigationStack {
             List {
-                if accounts.isEmpty {
+                if accounts.isEmpty && platformAccounts.isEmpty {
                     emptyState
                 } else {
                     Section {
@@ -44,6 +45,40 @@ struct AccountView: View {
                     }
                 }
 
+                if !platformAccounts.isEmpty {
+                    Section {
+                        ForEach(platformAccounts) { account in
+                            NavigationLink {
+                                PlatformDetailView(accountId: account.id)
+                            } label: {
+                                platformRow(account)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    PlatformAccountStore.remove(account.id)
+                                    PlatformTaskPrefs.remove(account.id)
+                                    reload()
+                                    state.accountVersion += 1
+                                } label: {
+                                    Label("移除", systemImage: "trash")
+                                }
+                                Button {
+                                    PlatformAccountStore.setEnabled(account.id, !account.enabled)
+                                    reload()
+                                } label: {
+                                    Label(account.enabled ? "停用" : "启用",
+                                          systemImage: account.enabled ? "pause.circle" : "play.circle")
+                                }
+                                .tint(account.enabled ? .gray : .green)
+                            }
+                        }
+                    } header: {
+                        Text("其他平台 · \(platformAccounts.count) 个")
+                    } footer: {
+                        Text("这些账号走各自的官方接口签到，与小黑盒互不影响。左滑可以停用或移除。")
+                    }
+                }
+
                 Section {
                     Button {
                         showAdd = true
@@ -52,7 +87,7 @@ struct AccountView: View {
                             .foregroundStyle(.orange)
                     }
                 } footer: {
-                    Text("新增账号用短信验证码登录，登录后自动设为当前账号。账号凭据存在钥匙串里。停用的账号仍然能在「今天」页手动执行一次。")
+                    Text("先选平台再登录：小黑盒用短信验证码，哔哩哔哩用扫码。账号凭据都存在钥匙串里。")
                 }
             }
             .navigationTitle("账号")
@@ -99,7 +134,46 @@ struct AccountView: View {
 
     private func reload() {
         accounts = AccountStore.all()
+        platformAccounts = PlatformAccountStore.all()
         activeId = AccountStore.active()?.id
+    }
+
+    /// 非小黑盒平台账号的行：平台徽标 + 名字 + 平台标签 + 进度。
+    private func platformRow(_ account: PlatformAccount) -> some View {
+        HStack(spacing: 12) {
+            PlatformBadge(platform: account.platform, size: 34)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(account.display)
+                        .font(.subheadline.weight(.medium))
+                    if !account.enabled {
+                        Text("已停用")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.gray.opacity(0.15))
+                            .clipShape(Capsule())
+                    }
+                }
+                HStack(spacing: 6) {
+                    Text(account.platform.label)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(account.platform.tint)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(account.platform.tint.opacity(0.14))
+                        .clipShape(Capsule())
+                    Text(account.subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 3)
     }
 
     /// 停用只是让它不参与自动签到，登录态和记录都保留。
@@ -257,7 +331,8 @@ struct AccountView: View {
     }
 }
 
-/// 添加账号：和首次登录同一套流程，只是不覆盖已有账号。
+/// 添加账号：先选平台，再走对应平台的登录方式。
+/// 小黑盒是手机号验证码，哔哩哔哩是扫码；以后接平台的往 picker 里加一行。
 struct AddAccountView: View {
 
     let onAdded: () -> Void
@@ -265,6 +340,8 @@ struct AddAccountView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var login = LoginFlow()
 
+    @State private var platform: PlatformKind = .heybox
+    @State private var showQR = false
     @State private var phone = ""
     @State private var code = ""
     @State private var busy = false
@@ -275,59 +352,13 @@ struct AddAccountView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
-                    // 平台选择：目前只做了小黑盒，留好位置，以后加平台往这里放。
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("选择平台")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                    platformPicker
 
-                        HStack(spacing: 10) {
-                            PlatformIcon(size: 26)
-                            Text("小黑盒")
-                                .font(.subheadline.weight(.medium))
-                            Spacer()
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.orange)
-                        }
-                        .padding(12)
-                        .background(Color(.secondarySystemBackground))
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    if platform == .heybox {
+                        heyboxPanel
+                    } else if platform == .bilibili {
+                        bilibiliPanel
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Text("目前只支持小黑盒，输入手机号收验证码即可登录；登录后会自动加入账号列表并设为当前账号。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    TextField("手机号", text: $phone)
-                        .keyboardType(.numberPad)
-                        .textContentType(.telephoneNumber)
-                        .padding(12)
-                        .background(Color(.secondarySystemBackground))
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-
-                    Button {
-                        Task { await requestCode() }
-                    } label: {
-                        label("获取验证码")
-                    }
-                    .disabled(busy)
-
-                    TextField("短信验证码", text: $code)
-                        .keyboardType(.numberPad)
-                        .textContentType(.oneTimeCode)
-                        .padding(12)
-                        .background(Color(.secondarySystemBackground))
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-
-                    Button {
-                        Task { await verify() }
-                    } label: {
-                        label("登录并添加")
-                    }
-                    .disabled(busy)
 
                     if let message {
                         Text(message)
@@ -342,11 +373,138 @@ struct AddAccountView: View {
                 .padding(20)
             }
             .navigationTitle("添加账号")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
             }
+            .sheet(isPresented: $showQR) {
+                QRLoginSheet(platform: .bilibili) {
+                    onAdded()
+                }
+            }
+        }
+    }
+
+    // MARK: - 平台选择
+
+    private var platformPicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("选择平台")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+
+            VStack(spacing: 0) {
+                pickerRow(.heybox)
+                Divider().padding(.leading, 44)
+                pickerRow(.bilibili)
+            }
+            .background(Color(.secondarySystemBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func pickerRow(_ kind: PlatformKind) -> some View {
+        Button {
+            guard kind.available else {
+                message = "\(kind.label) 还在移植中，先支持小黑盒和哔哩哔哩。"
+                isError = true
+                return
+            }
+            platform = kind
+            message = nil
+        } label: {
+            HStack(spacing: 10) {
+                PlatformBadge(platform: kind, size: 26)
+                Text(kind.label)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(kind.available ? .primary : .secondary)
+                Spacer()
+                if !kind.available {
+                    Text("即将支持")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else if platform == kind {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.orange)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 小黑盒
+
+    private var heyboxPanel: some View {
+        VStack(spacing: 14) {
+            Text("输入手机号收验证码即可登录；登录后会自动加入账号列表并设为当前账号。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            TextField("手机号", text: $phone)
+                .keyboardType(.numberPad)
+                .textContentType(.telephoneNumber)
+                .padding(12)
+                .background(Color(.secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            Button {
+                Task { await requestCode() }
+            } label: {
+                label("获取验证码")
+            }
+            .disabled(busy)
+
+            TextField("短信验证码", text: $code)
+                .keyboardType(.numberPad)
+                .textContentType(.oneTimeCode)
+                .padding(12)
+                .background(Color(.secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            Button {
+                Task { await verify() }
+            } label: {
+                label("登录并添加")
+            }
+            .disabled(busy)
+        }
+    }
+
+    // MARK: - 哔哩哔哩
+
+    private var bilibiliPanel: some View {
+        VStack(spacing: 14) {
+            Text("用手机上的哔哩哔哩 App 扫二维码即可登录，不需要输入密码，也不用在同一台设备上登录。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                showQR = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "qrcode")
+                    Text("扫码登录").bold()
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(Color(red: 0.00, green: 0.63, blue: 0.84))
+                .foregroundStyle(.white)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+
+            Text("登录后默认执行：观看视频、漫画签到、大会员权益（有大会员才领）。分享视频会发公开动态，默认关闭，可在账号详情里打开。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

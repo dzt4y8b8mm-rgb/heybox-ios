@@ -8,6 +8,8 @@ struct TodayView: View {
 
     @State private var accounts: [StoredAccount] = []
     @State private var records: [DayRecord] = []
+    @State private var platformAccounts: [PlatformAccount] = []
+    @State private var platformRecords: [String: PlatformDailyRecord] = [:]
     @State private var running = false
     @State private var showAdd = false
     @State private var message: String?
@@ -19,7 +21,7 @@ struct TodayView: View {
                     header
                     progressCard
 
-                    if accounts.isEmpty {
+                    if accounts.isEmpty && platformAccounts.isEmpty {
                         emptyCard
                     } else {
                         ForEach(accounts) { account in
@@ -35,6 +37,28 @@ struct TodayView: View {
                             }
                             .buttonStyle(.plain)
                         }
+
+                        if !platformAccounts.isEmpty {
+                            Text("其他平台")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 6)
+
+                            ForEach(platformAccounts) { account in
+                                NavigationLink {
+                                    PlatformDetailView(accountId: account.id)
+                                } label: {
+                                    PlatformAccountRow(
+                                        account: account,
+                                        done: platformDone(account),
+                                        total: account.platform.taskSlots.count,
+                                        time: platformTime(account.id),
+                                        refreshing: false
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
 
                     if let message {
@@ -49,8 +73,7 @@ struct TodayView: View {
                     Text("每日定时请在「快捷指令 → 自动化」里加一条个人自动化，动作选「小黑盒签到」；只执行启用的账号。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .padding(.top, 2)
-                }
+                        .padding(.top, 2)                }
                 .padding(20)
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -89,8 +112,15 @@ struct TodayView: View {
     }
 
     private var doneAccounts: Int {
-        accounts.filter { (state.taskDone[$0.id]?.count ?? 0) == TaskKind.allCases.count }.count
+        let heybox = accounts.filter { (state.taskDone[$0.id]?.count ?? 0) == TaskKind.allCases.count }.count
+        let others = platformAccounts.filter { account in
+            let total = account.platform.taskSlots.count
+            return total > 0 && (platformRecords[account.id]?.doneCount ?? 0) >= total
+        }.count
+        return heybox + others
     }
+
+    private var totalAccounts: Int { accounts.count + platformAccounts.count }
 
     // MARK: - 进度卡
 
@@ -101,7 +131,7 @@ struct TodayView: View {
                     Text("\(doneAccounts)")
                         .font(.system(size: 40, weight: .bold))
                         .foregroundStyle(doneAccounts > 0 ? Color.green : Color.primary)
-                    Text("/ \(accounts.count)")
+                    Text("/ \(totalAccounts)")
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Text("已完成")
@@ -122,16 +152,16 @@ struct TodayView: View {
                         .foregroundStyle(Color(.systemBackground))
                         .clipShape(Capsule())
                 }
-                .disabled(running || accounts.isEmpty)
+                .disabled(running || totalAccounts == 0)
             }
 
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color(.tertiarySystemFill))
-                    if !accounts.isEmpty {
+                    if totalAccounts > 0 {
                         Capsule()
                             .fill(Color.green)
-                            .frame(width: geo.size.width * CGFloat(doneAccounts) / CGFloat(accounts.count))
+                            .frame(width: geo.size.width * CGFloat(doneAccounts) / CGFloat(totalAccounts))
                     }
                 }
             }
@@ -147,7 +177,7 @@ struct TodayView: View {
         VStack(spacing: 12) {
             PlatformIcon(size: 44)
             Text("还没有账号").font(.headline)
-            Text("用手机号收验证码登录小黑盒，登录后这里会显示今天四个任务的进度。")
+            Text("小黑盒用手机号收验证码登录；哔哩哔哩用扫码登录。登录后这里会显示每个账号今天的任务进度。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -176,6 +206,14 @@ struct TodayView: View {
     private func reload() {
         accounts = AccountStore.all()
         records = RecordStore.all()
+        platformAccounts = PlatformAccountStore.all()
+        var map: [String: PlatformDailyRecord] = [:]
+        for account in platformAccounts {
+            if let record = PlatformRecordStore.today(account: account.id) {
+                map[account.id] = record
+            }
+        }
+        platformRecords = map
     }
 
     private func recordTime(_ id: String) -> String? {
@@ -183,15 +221,27 @@ struct TodayView: View {
         return TodayFormat.time(record.updatedAt)
     }
 
+    private func platformDone(_ account: PlatformAccount) -> Int {
+        platformRecords[account.id]?.doneCount ?? 0
+    }
+
+    private func platformTime(_ id: String) -> String? {
+        guard let record = platformRecords[id] else { return nil }
+        return TodayFormat.time(record.updatedAt)
+    }
+
     private func runAll() {
         running = true
         message = nil
         Task {
-            let text = await CheckinService.runAll()
+            let heyboxText = await CheckinService.runAll()
+            let platformText = await PlatformCheckinService.runAll()
             records = RecordStore.all()
             state.recordVersion += 1
+            reload()
             await TodayRefresher.refreshAll(state, force: true)
-            message = text
+            let parts = [heyboxText, platformText].filter { !$0.isEmpty }
+            message = parts.joined(separator: "\n\n")
             running = false
         }
     }

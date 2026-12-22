@@ -1,0 +1,82 @@
+import Foundation
+
+// MARK: - 任务开关
+
+/// 每个平台账号启用哪些任务。默认全开，分享类默认关（会发公开动态）。
+enum PlatformTaskPrefs {
+
+    private static func key(_ account: String) -> String { "platform-tasks-\(account)" }
+
+    static func enabledSlots(_ platform: PlatformKind, account: String) -> Set<String> {
+        if let saved = UserDefaults.standard.array(forKey: key(account)) as? [String] {
+            return Set(saved)
+        }
+        return Set(platform.taskSlots.filter { $0 != "share" })
+    }
+
+    static func isEnabled(_ platform: PlatformKind, account: String, slot: String) -> Bool {
+        enabledSlots(platform, account: account).contains(slot)
+    }
+
+    static func setEnabled(_ platform: PlatformKind, account: String, slot: String, _ on: Bool) {
+        var slots = enabledSlots(platform, account: account)
+        if on { slots.insert(slot) } else { slots.remove(slot) }
+        UserDefaults.standard.set(Array(slots), forKey: key(account))
+    }
+
+    static func remove(_ account: String) {
+        UserDefaults.standard.removeObject(forKey: key(account))
+    }
+}
+
+// MARK: - 执行调度
+
+/// 非小黑盒平台的执行入口：串行跑，一个账号失败不影响其他账号。
+@MainActor
+enum PlatformCheckinService {
+
+    /// 跑所有启用的平台账号，返回一行一条的摘要（没有账号时返回空串）。
+    static func runAll(onAccount: ((String) -> Void)? = nil) async -> String {
+        let accounts = PlatformAccountStore.enabled()
+        guard !accounts.isEmpty else { return "" }
+
+        var lines: [String] = []
+        for account in accounts {
+            guard let driver = PlatformRegistry.driver(for: account.platform) else { continue }
+            onAccount?(account.id)
+            let options = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+            let result = await driver.runDaily(account, options: options)
+            if let cookies = result.refreshedCookies {
+                PlatformAccountStore.setCookies(account.id, cookies)
+            }
+            PlatformRecordStore.merge(result, account: account.id)
+            lines.append("\(account.platform.label)｜\(account.display)：\(result.summary)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// 单独跑一个账号。
+    static func run(_ account: PlatformAccount) async -> PlatformRunResult {
+        guard let driver = PlatformRegistry.driver(for: account.platform) else {
+            return .failure("这个平台还没移植")
+        }
+        let options = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+        let result = await driver.runDaily(account, options: options)
+        if let cookies = result.refreshedCookies {
+            PlatformAccountStore.setCookies(account.id, cookies)
+        }
+        PlatformRecordStore.merge(result, account: account.id)
+        return result
+    }
+
+    /// 探测登录态（B 站直接打 nav，代价很小）。
+    static func probe(_ account: PlatformAccount) async -> Bool {
+        switch account.platform {
+        case .bilibili:
+            guard let nav = try? await BilibiliDriver.nav(cookies: account.cookies) else { return false }
+            return nav.isLogin
+        default:
+            return false
+        }
+    }
+}

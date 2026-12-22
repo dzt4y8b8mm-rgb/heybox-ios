@@ -1,0 +1,521 @@
+import Foundation
+import SwiftUI
+import CryptoKit
+import CoreImage
+import CoreImage.CIFilterBuiltins
+
+// MARK: - 平台定义
+
+/// 支持的所有平台。小黑盒走原来的专用通道（StoredAccount + HeyboxClient），
+/// 其余平台走这里的通用通道（PlatformAccount + PlatformDriver）。
+enum PlatformKind: String, Codable, CaseIterable, Identifiable {
+    case heybox
+    case bilibili
+    case tieba
+    case netease
+    case mihoyo
+    case skland
+    case kuro
+    case sonkwo
+    case weibo
+    case cloud189
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .heybox: return "小黑盒"
+        case .bilibili: return "哔哩哔哩"
+        case .tieba: return "百度贴吧"
+        case .netease: return "网易云音乐"
+        case .mihoyo: return "米游社"
+        case .skland: return "森空岛"
+        case .kuro: return "库街区"
+        case .sonkwo: return "杉果"
+        case .weibo: return "微博"
+        case .cloud189: return "天翼云盘"
+        }
+    }
+
+    /// 这个平台在 iOS 版里是否已经能登录 + 跑日常。
+    var available: Bool {
+        switch self {
+        case .heybox, .bilibili: return true
+        default: return false
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .heybox: return "shippingbox.fill"
+        case .bilibili: return "play.tv.fill"
+        case .tieba: return "bubble.left.and.bubble.right.fill"
+        case .netease: return "music.note"
+        case .mihoyo: return "gamecontroller.fill"
+        case .skland: return "cube.transparent.fill"
+        case .kuro: return "waveform.path"
+        case .sonkwo: return "bag.fill"
+        case .weibo: return "eye.fill"
+        case .cloud189: return "cloud.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .heybox: return Color(red: 0.87, green: 0.55, blue: 0.22)
+        case .bilibili: return Color(red: 0.00, green: 0.63, blue: 0.84)
+        case .tieba: return Color(red: 0.20, green: 0.52, blue: 1.00)
+        case .netease: return Color(red: 0.76, green: 0.05, blue: 0.05)
+        case .mihoyo: return Color(red: 0.29, green: 0.56, blue: 0.89)
+        case .skland: return Color(red: 0.35, green: 0.38, blue: 0.42)
+        case .kuro: return Color(red: 0.15, green: 0.32, blue: 0.55)
+        case .sonkwo: return Color(red: 0.90, green: 0.35, blue: 0.20)
+        case .weibo: return Color(red: 0.90, green: 0.25, blue: 0.15)
+        case .cloud189: return Color(red: 0.13, green: 0.45, blue: 0.85)
+        }
+    }
+
+    /// 任务槽。每个平台自己定义，界面按顺序渲染。
+    var taskSlots: [String] {
+        switch self {
+        case .heybox: return ["sign", "1", "31", "19"]
+        case .bilibili: return ["watch", "manga", "vip", "share"]
+        default: return []
+        }
+    }
+
+    var taskTitles: [String: String] {
+        switch self {
+        case .heybox:
+            return ["sign": "每日签到", "1": "分享帖子", "31": "分享评论", "19": "分享游戏"]
+        case .bilibili:
+            return ["watch": "观看视频", "manga": "漫画签到", "vip": "大会员权益", "share": "分享视频"]
+        default:
+            return [:]
+        }
+    }
+
+    /// 收益单位（余额卡上的那行小字）。
+    var balanceUnit: String {
+        switch self {
+        case .heybox: return "H 币"
+        case .bilibili: return "B 币"
+        default: return "余额"
+        }
+    }
+}
+
+/// 一个非小黑盒平台账号。cookies 等价于登录凭据，整体只落钥匙串。
+struct PlatformAccount: Codable, Identifiable, Equatable {
+    var platform: PlatformKind
+    var accountId: String
+    var displayName: String
+    var cookies: [String: String]
+    var addedAt: Date
+    var enabled: Bool
+
+    var id: String { "\(platform.rawValue):\(accountId)" }
+
+    var display: String {
+        displayName.isEmpty ? "\(platform.label) \(accountId)" : displayName
+    }
+
+    var subtitle: String {
+        "ID \(accountId)"
+    }
+}
+
+// MARK: - 账号存储
+
+enum PlatformAccountStore {
+
+    private static let storeKey = "platform-accounts"
+
+    static func all() -> [PlatformAccount] {
+        guard let text = KeychainStore.read(account: storeKey),
+              let data = text.data(using: .utf8),
+              let list = try? JSONDecoder().decode([PlatformAccount].self, from: data) else {
+            return []
+        }
+        return list.sorted { $0.addedAt < $1.addedAt }
+    }
+
+    static func find(_ id: String) -> PlatformAccount? {
+        all().first { $0.id == id }
+    }
+
+    static func enabled() -> [PlatformAccount] {
+        all().filter { $0.enabled }
+    }
+
+    @discardableResult
+    static func upsert(_ account: PlatformAccount) -> PlatformAccount {
+        var list = all()
+        if let index = list.firstIndex(where: { $0.id == account.id }) {
+            var merged = account
+            merged.addedAt = list[index].addedAt
+            merged.enabled = list[index].enabled
+            list[index] = merged
+        } else {
+            list.append(account)
+        }
+        save(list)
+        return account
+    }
+
+    static func setCookies(_ id: String, _ cookies: [String: String]) {
+        var list = all()
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        list[index].cookies = cookies
+        save(list)
+    }
+
+    static func setEnabled(_ id: String, _ enabled: Bool) {
+        var list = all()
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        list[index].enabled = enabled
+        save(list)
+    }
+
+    static func rename(_ id: String, _ name: String) {
+        var list = all()
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        list[index].displayName = trimmed.isEmpty ? list[index].platform.label : trimmed
+        save(list)
+    }
+
+    static func remove(_ id: String) {
+        var list = all()
+        list.removeAll { $0.id == id }
+        save(list)
+    }
+
+    private static func save(_ list: [PlatformAccount]) {
+        guard let data = try? JSONEncoder().encode(list),
+              let text = String(data: data, encoding: .utf8) else { return }
+        KeychainStore.write(text, account: storeKey)
+    }
+}
+
+// MARK: - 执行结果
+
+enum PlatformTaskState: String, Codable {
+    case waiting
+    case executed
+    case finish
+
+    var isDone: Bool { self == .finish }
+}
+
+struct PlatformRunResult {
+    var success: Bool
+    var summary: String
+    var tasks: [String: PlatformTaskState] = [:]
+    var rewards: [String: Int64] = [:]
+    var balance: Int64? = nil
+    var error: String? = nil
+    var sessionExpired: Bool = false
+    var refreshedCookies: [String: String]? = nil
+
+    static func failure(_ message: String, expired: Bool = false) -> PlatformRunResult {
+        PlatformRunResult(success: false, summary: message, error: message, sessionExpired: expired)
+    }
+}
+
+/// 扫码登录的轮询状态。
+enum QrPoll {
+    case waiting
+    case scanned
+    case success(cookies: [String: String], accountId: String, displayName: String?)
+    case expired
+    case failed(String)
+}
+
+/// 平台驱动协议：加一个平台 = 实现一个 driver + 在 registry 里注册一行。
+protocol PlatformDriver {
+    static var platform: PlatformKind { get }
+    /// 生成二维码，返回二维码内容（给 CIFilter 画）。
+    func generateQR() async throws -> (url: String, key: String)
+    /// 轮询扫码结果。
+    func pollQR(key: String) async throws -> QrPoll
+    /// 一次日常执行。
+    func runDaily(_ account: PlatformAccount, options: Set<String>) async -> PlatformRunResult
+}
+
+enum PlatformRegistry {
+    static func driver(for platform: PlatformKind) -> PlatformDriver? {
+        switch platform {
+        case .bilibili: return BilibiliDriver()
+        default: return nil
+        }
+    }
+}
+
+// MARK: - 通用 HTTP
+
+enum PlatformHTTP {
+
+    struct Response {
+        let status: Int
+        let body: String
+        let headers: [AnyHashable: Any]
+        let cookies: [String: String]
+
+        var json: [String: Any]? {
+            guard let data = body.data(using: .utf8) else { return nil }
+            return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        }
+
+        var jsonObject: [String: Any] { json ?? [:] }
+
+        func int(_ key: String) -> Int { (json?[key] as? NSNumber)?.intValue ?? 0 }
+        func string(_ key: String) -> String { json?[key] as? String ?? "" }
+        func data() -> [String: Any] { json?["data"] as? [String: Any] ?? [:] }
+    }
+
+    /// 独立会话：不读写系统 Cookie 存储，Cookie 全部由调用方显式传入，避免串号。
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 45
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
+    static func formEncode(_ text: String) -> String {
+        var allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+        allowed.insert(charactersIn: " ")
+        return (text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text)
+            .replacingOccurrences(of: " ", with: "+")
+    }
+
+    static func cookieHeader(_ cookies: [String: String]) -> String? {
+        let pairs = cookies.filter { !$0.value.isEmpty }.map { "\($0.key)=\($0.value)" }
+        return pairs.isEmpty ? nil : pairs.joined(separator: "; ")
+    }
+
+    static func request(
+        _ url: String,
+        method: String = "GET",
+        form: [String: String]? = nil,
+        cookies: [String: String] = [:],
+        headers: [String: String] = [:]
+    ) async throws -> Response {
+        guard let target = URL(string: url) else {
+            throw PlatformError.message("地址无效")
+        }
+        var request = URLRequest(url: target)
+        request.httpMethod = method
+        for (key, value) in headers {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        if let cookie = cookieHeader(cookies) {
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
+        if let form {
+            let body = form.map { "\(formEncode($0.key))=\(formEncode($0.value))" }.joined(separator: "&")
+            request.httpBody = body.data(using: .utf8)
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        }
+        let (data, response) = try await session.data(for: request)
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        let text = String(data: data, encoding: .utf8) ?? ""
+        var parsedCookies: [String: String] = [:]
+        if let http {
+            for cookie in HTTPCookie.cookies(withResponseHeaderFields: http.allHeaderFields as? [String: String] ?? [:], for: target) {
+                parsedCookies[cookie.name] = cookie.value
+            }
+        }
+        return Response(status: status, body: text, headers: http?.allHeaderFields ?? [:], cookies: parsedCookies)
+    }
+
+    static func get(_ url: String, cookies: [String: String] = [:], headers: [String: String] = [:]) async throws -> Response {
+        try await request(url, cookies: cookies, headers: headers)
+    }
+
+    static func postForm(_ url: String, form: [String: String], cookies: [String: String] = [:], headers: [String: String] = [:]) async throws -> Response {
+        try await request(url, method: "POST", form: form, cookies: cookies, headers: headers)
+    }
+}
+
+enum PlatformError: LocalizedError {
+    case message(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .message(let text): return text
+        }
+    }
+}
+
+// MARK: - 记录
+
+/// 非小黑盒平台的一天一条记录。任务用平台自己的 id，不与小黑盒的四件混在一起。
+struct PlatformDailyRecord: Codable, Identifiable {
+    let account: String
+    let day: String
+    var tasks: [String: String]
+    var summary: String
+    var balance: Int64?
+    var updatedAt: Date
+
+    var id: String { "\(account)-\(day)" }
+
+    var doneCount: Int { tasks.values.filter { $0 == PlatformTaskState.finish.rawValue }.count }
+
+    func isDone(_ slot: String) -> Bool { tasks[slot] == PlatformTaskState.finish.rawValue }
+}
+
+enum PlatformRecordStore {
+
+    private static let key = "platform-day-records"
+    private static let keepDays = 120
+
+    private static let dayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    static func todayKey(_ date: Date = Date()) -> String {
+        dayFormatter.string(from: date)
+    }
+
+    static func all() -> [PlatformDailyRecord] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let list = try? JSONDecoder().decode([PlatformDailyRecord].self, from: data) else {
+            return []
+        }
+        return list.sorted { $0.day > $1.day }
+    }
+
+    static func records(account: String) -> [PlatformDailyRecord] {
+        all().filter { $0.account == account }
+    }
+
+    static func today(account: String) -> PlatformDailyRecord? {
+        let day = todayKey()
+        return all().first { $0.account == account && $0.day == day }
+    }
+
+    /// 合并一次执行结果：完成的任务只增不减，摘要取最新一次。
+    @discardableResult
+    static func merge(_ result: PlatformRunResult, account: String) -> PlatformDailyRecord {
+        let day = todayKey()
+        var list = all()
+        var record = list.first { $0.account == account && $0.day == day } ?? PlatformDailyRecord(
+            account: account, day: day, tasks: [:], summary: "", balance: nil, updatedAt: Date()
+        )
+
+        for (slot, state) in result.tasks where state == .finish {
+            record.tasks[slot] = PlatformTaskState.finish.rawValue
+        }
+        for (slot, state) in result.tasks where state == .executed {
+            if record.tasks[slot] != PlatformTaskState.finish.rawValue {
+                record.tasks[slot] = PlatformTaskState.executed.rawValue
+            }
+        }
+        if !result.summary.isEmpty { record.summary = result.summary }
+        if let balance = result.balance { record.balance = balance }
+        record.updatedAt = Date()
+
+        list.removeAll { $0.account == account && $0.day == day }
+        list.append(record)
+
+        var trimmed = list.sorted { $0.day > $1.day }
+        if trimmed.count > keepDays * 4 { trimmed = Array(trimmed.prefix(keepDays * 4)) }
+        if let data = try? JSONEncoder().encode(trimmed) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+        return record
+    }
+
+    /// 连续「全部任务完成」的天数，今天没完成不算断。
+    static func streak(account: String, total: Int) -> Int {
+        guard total > 0 else { return 0 }
+        let doneDays = Set(records(account: account).filter { $0.doneCount >= total }.map { $0.day })
+        guard !doneDays.isEmpty else { return 0 }
+
+        var count = 0
+        var day = Date()
+        var skippedToday = false
+        while count < 400 {
+            let key = todayKey(day)
+            if doneDays.contains(key) {
+                count += 1
+            } else if !skippedToday && Calendar.current.isDateInToday(day) {
+                skippedToday = true
+            } else {
+                break
+            }
+            day = day.addingTimeInterval(-86_400)
+        }
+        return count
+    }
+}
+
+// MARK: - 二维码
+
+/// 把字符串画成二维码。用 CIFilter 本地生成，不联网、不依赖第三方库。
+struct QRCodeImage: View {
+
+    let content: String
+    var size: CGFloat = 220
+
+    var body: some View {
+        Group {
+            if let image = Self.makeImage(content) {
+                Image(uiImage: image)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size, height: size)
+                    .padding(10)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else {
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Color(.secondarySystemBackground))
+                    .frame(width: size, height: size)
+                    .overlay(Text("二维码生成失败").font(.footnote).foregroundStyle(.secondary))
+            }
+        }
+    }
+
+    static func makeImage(_ content: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(content.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
+        let context = CIContext()
+        guard let cg = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
+// MARK: - 平台图标
+
+/// 统一平台图标：圆角底色 + SF Symbol。小黑盒沿用原来的暖橙配色。
+struct PlatformBadge: View {
+
+    let platform: PlatformKind
+    var size: CGFloat = 34
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                .fill(platform.tint.opacity(0.18))
+            Image(systemName: platform.symbol)
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundStyle(platform.tint)
+        }
+        .frame(width: size, height: size)
+    }
+}

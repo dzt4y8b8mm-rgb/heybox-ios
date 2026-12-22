@@ -9,6 +9,7 @@ struct RecordView: View {
 
     @State private var accounts: [StoredAccount] = []
     @State private var records: [DayRecord] = []
+    @State private var platformAccounts: [PlatformAccount] = []
     @State private var selected: String?
 
     private var visibleAccounts: [StoredAccount] {
@@ -26,7 +27,7 @@ struct RecordView: View {
 
                     chips
 
-                    if accounts.isEmpty {
+                    if accounts.isEmpty && platformAccounts.isEmpty {
                         emptyCard
                     } else {
                         ForEach(visibleAccounts) { account in
@@ -40,6 +41,29 @@ struct RecordView: View {
                                 )
                             }
                             .buttonStyle(.plain)
+                        }
+
+                        if !platformAccounts.isEmpty {
+                            Text("其他平台")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 4)
+
+                            ForEach(platformAccounts) { account in
+                                NavigationLink {
+                                    PlatformDetailView(accountId: account.id)
+                                } label: {
+                                    PlatformRecordCard(
+                                        account: account,
+                                        streak: PlatformRecordStore.streak(
+                                            account: account.id,
+                                            total: account.platform.taskSlots.count
+                                        ),
+                                        subtitle: platformSubtitle(account)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                 }
@@ -107,9 +131,19 @@ struct RecordView: View {
     private func reload() {
         accounts = AccountStore.all()
         records = RecordStore.all()
+        platformAccounts = PlatformAccountStore.all()
         if let selected, !accounts.contains(where: { $0.id == selected }) {
             self.selected = nil
         }
+    }
+
+    private func platformSubtitle(_ account: PlatformAccount) -> String {
+        guard let today = PlatformRecordStore.today(account: account.id) else {
+            return "还没有记录"
+        }
+        let total = account.platform.taskSlots.count
+        if total > 0 && today.doneCount >= total { return "最近一次已完成" }
+        return "今天完成 \(today.doneCount)/\(total)"
     }
 
     private func subtitle(_ id: String) -> String {
@@ -292,6 +326,49 @@ struct AccountRecordView: View {
             }
         }
         .padding(.horizontal, 18)
+        .background(CardStyle.background)
+    }
+}
+
+/// 记录页的平台账号卡片：平台徽标 + 名字 + 最近状态 + 连续天数。
+struct PlatformRecordCard: View {
+
+    let account: PlatformAccount
+    let streak: Int
+    let subtitle: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            PlatformBadge(platform: account.platform, size: 36)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Text(account.display)
+                        .font(.headline)
+                    Text(account.platform.label)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(account.platform.tint)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(account.platform.tint.opacity(0.14))
+                        .clipShape(Capsule())
+                }
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 6)
+
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text("\(streak)")
+                    .font(.title2.weight(.semibold))
+                Text("天")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
         .background(CardStyle.background)
     }
 }
