@@ -7,8 +7,13 @@ on:
 
 jobs:
   build:
-    runs-on: macos-13
-    timeout-minutes: 40
+    # 两个 Intel 池同时排队，谁先排到就用谁；arm 的 macos-14/15 在这个账号下不被支持
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-13, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -16,6 +21,7 @@ jobs:
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+          echo "runner=${{ matrix.runner }}"
 
       - name: 安装 xcodegen
         run: brew install xcodegen
@@ -36,7 +42,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             build > build.log 2>&1 || { echo "---- 编译失败，末尾日志 ----"; tail -200 build.log; exit 1; }
-          echo "---- 编译成功，末尾日志 ----"
+          echo "---- 编译成功 ----"
           tail -20 build.log
 
       - name: 打包未签名 IPA
@@ -50,7 +56,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: build-log
+          name: build-log-${{ matrix.runner }}
           path: build.log
           if-no-files-found: ignore
           retention-days: 7
@@ -58,6 +64,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: HeyboxCheckin-ipa
+          name: HeyboxCheckin-ipa-${{ matrix.runner }}
           path: HeyboxCheckin-unsigned.ipa
           retention-days: 30
