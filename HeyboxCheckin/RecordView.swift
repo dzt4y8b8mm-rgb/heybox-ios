@@ -10,11 +10,28 @@ struct RecordView: View {
     @State private var accounts: [StoredAccount] = []
     @State private var records: [DayRecord] = []
     @State private var platformAccounts: [PlatformAccount] = []
-    @State private var selected: String?
+    /// 顶部按平台筛：nil 表示「全部」。
+    @State private var pickedPlatform: PlatformKind?
 
-    private var visibleAccounts: [StoredAccount] {
-        guard let selected else { return accounts }
-        return accounts.filter { $0.id == selected }
+    /// 筛选 chip 的平台顺序：小黑盒在前，其余按已有账号出现。
+    private var availablePlatforms: [PlatformKind] {
+        var kinds: [PlatformKind] = []
+        if !accounts.isEmpty { kinds.append(.heybox) }
+        for kind in PlatformKind.allCases where kind != .heybox {
+            if platformAccounts.contains(where: { $0.platform == kind }) { kinds.append(kind) }
+        }
+        return kinds
+    }
+
+    private var showsHeybox: Bool {
+        guard !accounts.isEmpty else { return false }
+        guard let pickedPlatform else { return true }
+        return pickedPlatform == .heybox
+    }
+
+    private var shownPlatforms: [PlatformKind] {
+        guard let pickedPlatform else { return otherPlatforms }
+        return pickedPlatform == .heybox ? [] : [pickedPlatform]
     }
 
     var body: some View {
@@ -30,20 +47,25 @@ struct RecordView: View {
                     if accounts.isEmpty && platformAccounts.isEmpty {
                         emptyCard
                     } else {
-                        ForEach(visibleAccounts) { account in
-                            NavigationLink {
-                                AccountRecordView(accountId: account.id)
-                            } label: {
-                                RecordAccountCard(
-                                    account: account,
-                                    streak: RecordStats.streak(account.id, records: records),
-                                    subtitle: subtitle(account.id)
-                                )
+                        if showsHeybox {
+                            PlatformSectionTitle(platform: .heybox)
+                                .padding(.top, 4)
+
+                            ForEach(accounts) { account in
+                                NavigationLink {
+                                    AccountRecordView(accountId: account.id)
+                                } label: {
+                                    RecordAccountCard(
+                                        account: account,
+                                        streak: RecordStats.streak(account.id, records: records),
+                                        subtitle: subtitle(account.id)
+                                    )
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
 
-                        ForEach(otherPlatforms, id: \.self) { kind in
+                        ForEach(shownPlatforms, id: \.self) { kind in
                             PlatformSectionTitle(platform: kind)
                                 .padding(.top, 4)
 
@@ -85,10 +107,10 @@ struct RecordView: View {
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                chip("全部账号", isOn: selected == nil) { selected = nil }
-                ForEach(accounts) { account in
-                    chip(account.displayName, isOn: selected == account.id) {
-                        selected = account.id
+                chip("全部", isOn: pickedPlatform == nil) { pickedPlatform = nil }
+                ForEach(availablePlatforms, id: \.self) { kind in
+                    chip(kind.label, isOn: pickedPlatform == kind) {
+                        pickedPlatform = kind
                     }
                 }
             }
@@ -132,8 +154,8 @@ struct RecordView: View {
         accounts = AccountStore.all()
         records = RecordStore.all()
         platformAccounts = PlatformAccountStore.all()
-        if let selected, !accounts.contains(where: { $0.id == selected }) {
-            self.selected = nil
+        if let pickedPlatform, !availablePlatforms.contains(pickedPlatform) {
+            self.pickedPlatform = nil
         }
     }
 

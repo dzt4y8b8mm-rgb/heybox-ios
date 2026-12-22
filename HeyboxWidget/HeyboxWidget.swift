@@ -12,6 +12,15 @@ struct HeyboxWidgetBundle: WidgetBundle {
 /// 锁屏 / 灵动岛上的「未签到」实时活动。
 struct MissedLiveActivity: Widget {
 
+    /// 没有未完成项时也要给一行文案，避免锁屏一片空白。
+    private func lines(_ context: ActivityViewContext<MissedActivityAttributes>, limit: Int) -> [String] {
+        context.state.items.isEmpty ? ["全部签到完成"] : Array(context.state.items.prefix(limit))
+    }
+
+    private func compactLines(_ context: ActivityViewContext<MissedActivityAttributes>) -> [String] {
+        lines(context, limit: 2)
+    }
+
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: MissedActivityAttributes.self) { context in
             // MARK: 锁屏样式
@@ -28,17 +37,11 @@ struct MissedLiveActivity: Widget {
                         .foregroundStyle(Color(red: 0.94, green: 0.55, blue: 0.20))
                 }
 
-                if context.state.items.isEmpty {
-                    Text("全部签到完成")
-                        .font(.caption)
+                ForEach(Array(lines(context, limit: 3).enumerated()), id: \.offset) { _, item in
+                    Text(item)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
-                } else {
-                    ForEach(Array(context.state.items.prefix(3).enumerated()), id: \.offset) { _, item in
-                        Text(item)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                        .lineLimit(1)
                 }
 
                 Text(context.state.updatedAt, style: .time)
@@ -65,19 +68,14 @@ struct MissedLiveActivity: Widget {
                         .foregroundStyle(Color(red: 0.94, green: 0.55, blue: 0.20))
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if context.state.items.isEmpty {
-                            Text("全部签到完成").font(.caption2).foregroundStyle(.secondary)
-                        } else {
-                            ForEach(Array(context.state.items.prefix(2).enumerated()), id: \.offset) { _, item in
-                                Text(item)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
+                    // DynamicIsland 的 builder 不支持多分支，这里统一走 ForEach 一个表达式。
+                    ForEach(Array(compactLines(context).enumerated()), id: \.offset) { _, item in
+                        Text(item)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } compactLeading: {
                 Image(systemName: "checkmark.seal.fill")

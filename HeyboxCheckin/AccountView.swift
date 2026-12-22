@@ -36,18 +36,6 @@ struct AccountView: View {
                         Text("绿点＝登录正常，灰点＝登录已失效或未确认。左滑可以「停用」，停用的账号不参与一键执行和快捷指令自动化，本地登录态仍然保留。")
                     }
 
-                    Section {
-                        Button {
-                            Task { await checkAll(force: true) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                if checking { ProgressView().controlSize(.mini) }
-                                Text(checking ? "正在检测…" : "重新检测登录状态")
-                                    .foregroundStyle(.orange)
-                            }
-                        }
-                        .disabled(checking)
-                    }
                 }
 
                 ForEach(otherPlatforms, id: \.self) { kind in
@@ -88,7 +76,21 @@ struct AccountView: View {
             }
             .navigationTitle("账号")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                // 刷新 + 加号放一组，系统会把相邻的工具栏按钮收进同一个胶囊里。
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        Task { await checkAll(force: true) }
+                    } label: {
+                        if checking {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                    }
+                    .disabled(checking)
+                    .accessibilityLabel("重新检测登录状态")
+
                     Button {
                         showAdd = true
                     } label: {
