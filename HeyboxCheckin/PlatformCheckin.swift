@@ -69,6 +69,26 @@ enum PlatformCheckinService {
         return result
     }
 
+    /// 只读探测：登录态 + 能从服务端确认的任务（B 站有经验流水可对账）。
+    /// 没有只读接口的平台只能返回登录态，完成度回退到本地记录。
+    static func inspect(_ account: PlatformAccount) async -> (status: AccountStatus, done: Set<String>) {
+        switch account.platform {
+        case .bilibili:
+            guard let nav = try? await BilibiliDriver.nav(cookies: account.cookies) else {
+                return (.failed("网络异常"), [])
+            }
+            guard nav.isLogin else { return (.expired, []) }
+            var done: Set<String> = []
+            if let progress = await BilibiliDriver.todayProgress(account.cookies) {
+                if progress.watched { done.insert("watch") }
+                if progress.shared { done.insert("share") }
+            }
+            return (.ok, done)
+        default:
+            return (.unknown, [])
+        }
+    }
+
     /// 探测登录态（B 站直接打 nav，代价很小）。
     static func status(_ account: PlatformAccount) async -> AccountStatus {
         switch account.platform {

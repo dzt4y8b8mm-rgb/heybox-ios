@@ -80,11 +80,20 @@ struct TodayView: View {
             .toolbar(.hidden, for: .navigationBar)
             .onAppear {
                 reload()
-                Task { await TodayRefresher.refreshAll(state) }
+                // 每次打开首页都重新检测，不吃 60 秒节流。
+                Task {
+                    await TodayRefresher.refreshAll(state, force: true)
+                    await refreshPlatforms()
+                    reload()
+                }
             }
             .onChange(of: state.accountVersion) { _ in
                 reload()
-                Task { await TodayRefresher.refreshAll(state, force: true) }
+                Task {
+                    await TodayRefresher.refreshAll(state, force: true)
+                    await refreshPlatforms()
+                    reload()
+                }
             }
             .onChange(of: state.recordVersion) { _ in
                 records = RecordStore.all()
@@ -121,6 +130,7 @@ struct TodayView: View {
             let total = platformTotal(account)
             return total > 0 && platformDone(account) >= total
         }.count
+
         return heybox + others
     }
 
@@ -249,7 +259,21 @@ struct TodayView: View {
 
     private func platformDone(_ account: PlatformAccount) -> Int {
         let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
-        return platformRecords[account.id]?.doneCount(in: slots) ?? 0
+        var done = Set<String>()
+        if let record = platformRecords[account.id] {
+            done.formUnion(record.tasks.filter { $0.value == PlatformTaskState.finish.rawValue }.keys)
+        }
+        done.formUnion(state.platformDone[account.id] ?? [])
+        return done.intersection(slots).count
+    }
+
+    /// 平台账号也每次打开都探一遍：登录态 + 服务端能确认的完成项。
+    private func refreshPlatforms() async {
+        for account in PlatformAccountStore.all() {
+            let result = await PlatformCheckinService.inspect(account)
+            state.platformStatus[account.id] = result.status
+            state.platformDone[account.id] = result.done
+        }
     }
 
     private func platformTime(_ id: String) -> String? {

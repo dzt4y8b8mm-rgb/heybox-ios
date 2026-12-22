@@ -25,6 +25,8 @@ final class AppState: ObservableObject {
     @Published var accountStatus: [String: AccountStatus] = [:]
     /// 其它平台账号的在线状态，key 是 "平台:ID"
     @Published var platformStatus: [String: AccountStatus] = [:]
+    /// 其它平台账号今天能由服务端确认完成的任务槽，key 是 "平台:ID"
+    @Published var platformDone: [String: Set<String>] = [:]
     /// 各账号今天四个任务里已完成的那些，key 是 heybox_id。
     /// 来源是服务端任务列表，不是本地记录，所以官网签过也能认。
     @Published var taskDone: [String: Set<TaskKind>] = [:]
