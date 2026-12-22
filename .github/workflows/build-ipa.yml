@@ -1,0 +1,52 @@
+name: build-ipa
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 查看 Xcode 版本
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: 安装 xcodegen
+        run: brew install xcodegen
+
+      - name: 生成 Xcode 工程
+        run: xcodegen generate
+
+      - name: 编译（禁用签名）
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project HeyboxCheckin.xcodeproj \
+            -scheme HeyboxCheckin \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tail -60
+
+      - name: 打包未签名 IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/HeyboxCheckin.app Payload/
+          zip -qr HeyboxCheckin-unsigned.ipa Payload
+          unzip -l HeyboxCheckin-unsigned.ipa | head -20
+          ls -lh HeyboxCheckin-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HeyboxCheckin-ipa
+          path: HeyboxCheckin-unsigned.ipa
+          retention-days: 30
