@@ -19,7 +19,7 @@ struct CheckinStep: Sendable {
 /// 一次完整执行的结果，界面与快捷指令共用。
 struct CheckinOutcome {
     let ok: Bool
-    let message: String
+    var message: String
     var coin: Int64 = 0
     var exp: Int64 = 0
     var streak: Int64 = 0
