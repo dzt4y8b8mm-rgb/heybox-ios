@@ -65,9 +65,9 @@ enum ReportCrypto {
         var output = [UInt8](repeating: 0, count: capacity)
         var moved = 0
         let status = output.withUnsafeMutableBytes { outBuffer -> CCCryptorStatus in
-            guard let outBase = outBuffer.baseAddress else { return kCCMemoryFailure }
+            guard let outBase = outBuffer.baseAddress else { return CCCryptorStatus(-1) }
             return data.withUnsafeBytes { inBuffer -> CCCryptorStatus in
-                guard let inBase = inBuffer.baseAddress else { return kCCMemoryFailure }
+                guard let inBase = inBuffer.baseAddress else { return CCCryptorStatus(-1) }
                 return CCCrypt(
                     CCOperation(kCCEncrypt),
                     CCAlgorithm(kCCAlgorithmAES),
@@ -80,7 +80,7 @@ enum ReportCrypto {
                 )
             }
         }
-        guard status == kCCSuccess else { return nil }
+        guard status == 0 else { return nil } // 0 == kCCSuccess
         return Array(output[0..<moved])
     }
 
