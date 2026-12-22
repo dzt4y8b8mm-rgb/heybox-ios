@@ -1,322 +1,271 @@
 import SwiftUI
 
-/// 「今天」页：当前账号的一键执行 + 四个任务的完成状态。
+/// 「今天」页：总进度 + 已登录账号列表。点账号进二级页看明细。
+/// 每次打开 App 都会自动刷一遍每个账号的今日完成情况；完成的打勾，没完成的画圈。
 struct TodayView: View {
 
-    @StateObject private var login = LoginFlow()
     @EnvironmentObject private var state: AppState
 
-    @State private var account: StoredAccount?
-    @State private var phone = ""
-    @State private var code = ""
-    @State private var busy = false
-    @State private var showRemoveConfirm = false
+    @State private var accounts: [StoredAccount] = []
+    @State private var records: [DayRecord] = []
+    @State private var running = false
+    @State private var showAdd = false
+    @State private var message: String?
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
                     header
+                    progressCard
 
-                    if account != nil {
-                        signedInSection
+                    if accounts.isEmpty {
+                        emptyCard
                     } else {
-                        loginSection
+                        ForEach(accounts) { account in
+                            NavigationLink {
+                                AccountDetailView(accountId: account.id)
+                            } label: {
+                                AccountRowCard(
+                                    account: account,
+                                    done: state.taskDone[account.id]?.count ?? 0,
+                                    time: recordTime(account.id),
+                                    refreshing: state.refreshing.contains(account.id)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
 
-                    if let message = state.message {
+                    if let message {
                         Text(message)
                             .font(.footnote)
-                            .foregroundStyle(state.isError ? .red : .green)
+                            .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .background(Color(.secondarySystemBackground))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .padding(14)
+                            .background(CardStyle.background)
                     }
 
-                    Text("每日定时请在「快捷指令 → 自动化」里加一条个人自动化，动作选「小黑盒签到」；有多个账号时会全部执行。")
+                    Text("每日定时请在「快捷指令 → 自动化」里加一条个人自动化，动作选「小黑盒签到」；只执行启用的账号。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 2)
                 }
                 .padding(20)
             }
-            .navigationTitle("今天")
+            .toolbar(.hidden, for: .navigationBar)
             .onAppear {
-                refreshAccount()
-                Task { await probeCurrentIfNeeded() }
+                reload()
+                Task { await TodayRefresher.refreshAll(state) }
             }
             .onChange(of: state.accountVersion) { _ in
-                refreshAccount()
-                Task { await probeCurrentIfNeeded() }
+                reload()
+                Task { await TodayRefresher.refreshAll(state, force: true) }
             }
-            .alert("移除当前账号？", isPresented: $showRemoveConfirm) {
-                Button("移除", role: .destructive) { removeCurrent() }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("只删除本机保存的登录态，不影响小黑盒账号；其他账号会保留。")
+            .onChange(of: state.recordVersion) { _ in
+                records = RecordStore.all()
+            }
+            .sheet(isPresented: $showAdd) {
+                AddAccountView {
+                    reload()
+                    state.accountVersion += 1
+                }
             }
         }
     }
 
-    private func refreshAccount() {
-        account = AccountStore.active()
-    }
-
-    // MARK: - 区块
+    // MARK: - 头部
 
     private var header: some View {
-        VStack(spacing: 6) {
-            Image(systemName: "checkmark.seal.fill")
-                .font(.system(size: 44))
-                .foregroundStyle(.orange)
-            Text(account?.displayName ?? "小黑盒每日任务")
-                .font(.headline)
-            if let account {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(statusColor.stateOnline ? Color.green : Color.gray)
-                        .frame(width: 7, height: 7)
-                    Text(account.subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("·").font(.caption).foregroundStyle(.secondary)
-                    Text(statusColor.label)
-                        .font(.caption)
-                        .foregroundStyle(statusColor.stateOnline ? .green : .secondary)
-                }
-                if !account.enabled {
-                    Text("已停用：自动签到会跳过这个账号，手动点按钮仍可执行")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-            } else {
-                Text("未登录")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 2) {
+            Text("今天")
+                .font(.largeTitle.bold())
+            Text(TodayFormat.dateLine())
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
-        .padding(.top, 4)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
     }
 
-    private var loginSection: some View {
-        VStack(spacing: 12) {
-            TextField("手机号", text: $phone)
-                .keyboardType(.numberPad)
-                .textContentType(.telephoneNumber)
-                .padding(12)
-                .background(Color(.secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-
-            Button {
-                Task { await requestCode() }
-            } label: {
-                actionLabel("获取验证码")
-            }
-            .disabled(busy)
-
-            TextField("短信验证码", text: $code)
-                .keyboardType(.numberPad)
-                .textContentType(.oneTimeCode)
-                .padding(12)
-                .background(Color(.secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-
-            Button {
-                Task { await verify() }
-            } label: {
-                actionLabel("登录")
-            }
-            .disabled(busy)
-        }
+    private var doneAccounts: Int {
+        accounts.filter { (state.taskDone[$0.id]?.count ?? 0) == TaskKind.allCases.count }.count
     }
 
-    private var signedInSection: some View {
+    // MARK: - 进度卡
+
+    private var progressCard: some View {
         VStack(spacing: 14) {
-            Button {
-                Task { await runCheckin() }
-            } label: {
-                actionLabel(state.running ? "执行中…" : "一键签到")
-            }
-            .disabled(busy || state.running)
+            HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(doneAccounts)")
+                        .font(.system(size: 40, weight: .bold))
+                        .foregroundStyle(doneAccounts > 0 ? Color.green : Color.primary)
+                    Text("/ \(accounts.count)")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("已完成")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
 
-            // 一键签到下面就是四个任务的实时状态。
-            VStack(spacing: 0) {
-                ForEach(Array(TaskKind.allCases.enumerated()), id: \.element.id) { index, kind in
-                    taskRow(kind)
-                    if index < TaskKind.allCases.count - 1 {
-                        Divider().padding(.leading, 44)
+                Spacer(minLength: 6)
+
+                Button {
+                    runAll()
+                } label: {
+                    Text(running ? "执行中…" : "一键执行")
+                        .font(.subheadline.bold())
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(Color(.label))
+                        .foregroundStyle(Color(.systemBackground))
+                        .clipShape(Capsule())
+                }
+                .disabled(running || accounts.isEmpty)
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color(.tertiarySystemFill))
+                    if !accounts.isEmpty {
+                        Capsule()
+                            .fill(Color.green)
+                            .frame(width: geo.size.width * CGFloat(doneAccounts) / CGFloat(accounts.count))
                     }
                 }
             }
-            .padding(.vertical, 4)
-            .background(Color(.secondarySystemBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .frame(height: 6)
+        }
+        .padding(18)
+        .background(CardStyle.background)
+    }
 
-            Button(role: .destructive) {
-                showRemoveConfirm = true
+    // MARK: - 空态
+
+    private var emptyCard: some View {
+        VStack(spacing: 12) {
+            PlatformIcon(size: 44)
+            Text("还没有账号").font(.headline)
+            Text("用手机号收验证码登录小黑盒，登录后这里会显示今天四个任务的进度。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            Button {
+                showAdd = true
             } label: {
-                Text("移除当前账号")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                Text("登录账号")
+                    .font(.subheadline.bold())
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(Color.orange)
+                    .foregroundStyle(.white)
+                    .clipShape(Capsule())
             }
-        }
-    }
-
-    private func taskRow(_ kind: TaskKind) -> some View {
-        let status = state.statuses[kind] ?? .pending
-        return HStack(alignment: .top, spacing: 12) {
-            statusIcon(status)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(kind.title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(status == .done ? .secondary : .primary)
-                if let note = state.notes[kind], !note.isEmpty {
-                    Text(note)
-                        .font(.caption2)
-                        .foregroundStyle(status == .failed ? .red : .secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 11)
-    }
-
-    @ViewBuilder
-    private func statusIcon(_ status: TaskStatus) -> some View {
-        ZStack {
-            Circle()
-                .fill(iconColor(status).opacity(0.14))
-                .frame(width: 28, height: 28)
-            switch status {
-            case .done:
-                Image(systemName: "checkmark")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.green)
-            case .failed:
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.red)
-            case .running:
-                ProgressView().controlSize(.mini)
-            case .pending, .skipped:
-                Image(systemName: "circle.dashed")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func iconColor(_ status: TaskStatus) -> Color {
-        switch status {
-        case .done: return .green
-        case .failed: return .red
-        case .running: return .orange
-        default: return .secondary
-        }
-    }
-
-    private func actionLabel(_ title: String) -> some View {
-        HStack(spacing: 8) {
-            if busy || state.running { ProgressView().tint(.white) }
-            Text(title).bold()
+            .padding(.top, 2)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 13)
-        .background(Color.orange)
-        .foregroundStyle(.white)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .padding(.vertical, 30)
+        .padding(.horizontal, 18)
+        .background(CardStyle.background)
     }
 
     // MARK: - 动作
 
-    private func requestCode() async {
-        busy = true
-        state.message = "正在准备设备指纹，首次需要十几秒…"
-        state.isError = false
-        defer { busy = false }
-        do {
-            state.message = try await login.requestCode(rawPhone: phone)
-        } catch {
-            state.message = error.localizedDescription
-            state.isError = true
-        }
+    private func reload() {
+        accounts = AccountStore.all()
+        records = RecordStore.all()
     }
 
-    private func verify() async {
-        busy = true
-        defer { busy = false }
-        do {
-            _ = try await login.verify(code: code)
-            refreshAccount()
-            state.accountVersion += 1
-            state.message = "登录成功"
-            state.isError = false
-            code = ""
-        } catch {
-            state.message = error.localizedDescription
-            state.isError = true
-        }
+    private func recordTime(_ id: String) -> String? {
+        guard let record = RecordStats.todayRecord(id, records: records) else { return nil }
+        return TodayFormat.time(record.updatedAt)
     }
 
-    private func removeCurrent() {
-        guard let account else { return }
-        AccountStore.remove(account.id)
-        refreshAccount()
-        state.reset()
-        state.statuses = [:]
-        state.accountVersion += 1
-        state.recordVersion += 1
-        state.message = "已移除 \(account.displayName)"
-        state.isError = false
+    private func runAll() {
+        running = true
+        message = nil
+        Task {
+            let text = await CheckinService.runAll()
+            records = RecordStore.all()
+            state.recordVersion += 1
+            await TodayRefresher.refreshAll(state, force: true)
+            message = text
+            running = false
+        }
+    }
+}
+
+/// 今天页的账号行：左边竖条表示完成度，右边是勾或圈 + 今日执行时间。
+struct AccountRowCard: View {
+
+    let account: StoredAccount
+    let done: Int
+    let time: String?
+    let refreshing: Bool
+
+    private let total = TaskKind.allCases.count
+
+    private var barColor: Color {
+        if done == total { return .green }
+        if done > 0 { return .orange }
+        return Color(.tertiaryLabel)
     }
 
-    private func runCheckin() async {
-        guard let account else {
-            state.message = "还没有账号，请先登录"
-            state.isError = true
-            return
-        }
-        state.running = true
-        state.statuses = [:]
-        state.notes = [:]
-        state.message = "开始执行四个任务…"
-        state.isError = false
-        defer { state.running = false }
+    var body: some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(barColor)
+                .frame(width: 3, height: 34)
 
-        let outcome = await CheckinService.run(accountId: account.id) { step in
-            Task { @MainActor in
-                state.apply(step)
+            PlatformIcon(size: 34)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(account.displayName)
+                        .font(.subheadline.weight(.semibold))
+                    if !account.enabled {
+                        Text("已停用")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.gray.opacity(0.15))
+                            .clipShape(Capsule())
+                    }
+                }
+                HStack(spacing: 4) {
+                    Text("小黑盒").font(.caption2).foregroundStyle(.secondary)
+                    Text("·").font(.caption2).foregroundStyle(.secondary)
+                    Text("\(done)/\(total)").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer(minLength: 6)
+
+            if refreshing {
+                ProgressView().controlSize(.mini)
+            } else if done == total {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.green)
+                    .padding(6)
+                    .background(Circle().fill(Color.green.opacity(0.15)))
+            } else {
+                Circle()
+                    .stroke(Color(.tertiaryLabel), lineWidth: 1.5)
+                    .frame(width: 18, height: 18)
+            }
+
+            if let time {
+                Text(time)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
-
-        // 无论成败都落一条记录：失败也有价值，能看出卡在哪一步。
-        RecordStore.merge(outcome: outcome, account: account.id)
-        state.recordVersion += 1
-
-        state.message = outcome.message
-        state.isError = !outcome.ok
-
-        if !outcome.ok, outcome.message.contains("登录已过期") || outcome.message.contains("设备令牌失效") {
-            state.accountStatus[account.id] = .expired
-        } else if outcome.ok {
-            state.accountStatus[account.id] = .ok
-        }
-    }
-
-    private func probeCurrentIfNeeded() async {
-        guard let picked = AccountStore.active() else { return }
-        if state.accountStatus[picked.id] == .ok { return }
-        state.accountStatus[picked.id] = .checking
-        state.accountStatus[picked.id] = await AccountProbe.check(picked.config)
-    }
-
-    private var statusColor: (stateOnline: Bool, label: String) {
-        guard let account else { return (false, "未登录") }
-        let status = state.accountStatus[account.id] ?? .unknown
-        return (status.isOnline, status.label)
+        .padding(.vertical, 14)
+        .padding(.horizontal, 14)
+        .background(CardStyle.background)
     }
 }

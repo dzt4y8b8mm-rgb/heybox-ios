@@ -21,23 +21,47 @@ enum AccountStatus: Equatable {
     }
 }
 
-/// 用最贴近实际执行的一步请求判断账号还能不能用。
-/// get_sign_state 是签到前必调的接口：能正常返回就说明 pkey 和登录态都还在。
+/// 一次刷新的结果：登录是否有效 + 今天四个任务的完成情况 + H 币余额快照。
+struct ProbeResult {
+    let status: AccountStatus
+    let snapshot: TaskSnapshot?
+    let done: Set<TaskKind>
+    let at: Date
+
+    static func failed(_ status: AccountStatus) -> ProbeResult {
+        ProbeResult(status: status, snapshot: nil, done: [], at: Date())
+    }
+}
+
+/// 用「任务列表」这一个请求同时拿到三样东西：登录是否还有效、今天哪几件做完了、
+/// 当前 H 币余额与经验。比单独再打一次 get_sign_state 更省请求。
 enum AccountProbe {
 
     static func check(_ config: HeyboxConfig) async -> AccountStatus {
+        await refresh(config).status
+    }
+
+    static func refresh(_ config: HeyboxConfig) async -> ProbeResult {
         let client = HeyboxClient(config: config)
-        let status: AccountStatus
+        let masked = LogStore.maskId(config.session.heyboxId)
         do {
-            _ = try await client.signState()
-            status = .ok
+            let root = try await client.tasks()
+            let snapshot = try TaskParser.snapshot(root, account: config.session.heyboxId)
+            var done: Set<TaskKind> = []
+            for kind in TaskKind.allCases where snapshot.isFinished(kind.taskId) {
+                done.insert(kind)
+            }
+            LogStore.info("probe", "\(masked) → 正常，已完成 \(done.count)/4")
+            return ProbeResult(status: .ok, snapshot: snapshot, done: done, at: Date())
         } catch let error as HeyboxError {
-            status = classify(error)
+            let status = classify(error)
+            LogStore.warn("probe", "\(masked) → \(status.label)：\(error.localizedDescription)")
+            return .failed(status)
         } catch {
-            status = .failed(error.localizedDescription)
+            let status = AccountStatus.failed(error.localizedDescription)
+            LogStore.warn("probe", "\(masked) → \(status.label)：\(error.localizedDescription)")
+            return .failed(status)
         }
-        LogStore.info("probe", "\(LogStore.maskId(config.session.heyboxId)) → \(status.label)")
-        return status
     }
 
     private static func classify(_ error: HeyboxError) -> AccountStatus {

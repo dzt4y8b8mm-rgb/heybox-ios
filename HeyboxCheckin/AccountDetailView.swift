@@ -1,0 +1,239 @@
+import SwiftUI
+
+/// 账号二级页：H 币与经验、每日四件开关、最近七天、暂停 / 删除。
+/// 「记录」页点账号进去的页面也是这一套视觉（见 AccountRecordView）。
+struct AccountDetailView: View {
+
+    let accountId: String
+
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var account: StoredAccount?
+    @State private var records: [DayRecord] = []
+    @State private var running = false
+    @State private var message: String?
+    @State private var showDelete = false
+
+    private var snapshot: TaskSnapshot? { state.snapshots[accountId] }
+
+    private var todayRecord: DayRecord? {
+        RecordStats.todayRecord(accountId, records: records)
+    }
+
+    private func isDone(_ kind: TaskKind) -> Bool {
+        if let done = state.taskDone[accountId] {
+            return done.contains(kind)
+        }
+        return todayRecord?.done(kind) ?? false
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Text(account?.displayName ?? "账号")
+                    .font(.system(size: 38, weight: .bold))
+                    .padding(.top, 4)
+
+                coinCard
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("每日四件").font(.footnote).foregroundStyle(.secondary)
+                    tasksCard
+                }
+
+                if let message {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .background(CardStyle.background)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("最近七天").font(.footnote).foregroundStyle(.secondary)
+                    WeekStrip(accountId: accountId, records: records)
+                }
+
+                settingsCard
+            }
+            .padding(20)
+        }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 7) {
+                    PlatformIcon(size: 26)
+                    Text("小黑盒").font(.subheadline.weight(.medium))
+                }
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    run()
+                } label: {
+                    Text(running ? "执行中" : "执行")
+                        .font(.subheadline.bold())
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
+                        .background(Color(.label))
+                        .foregroundStyle(Color(.systemBackground))
+                        .clipShape(Capsule())
+                }
+                .disabled(running)
+            }
+        }
+        .onAppear {
+            load()
+            Task {
+                if let account { await TodayRefresher.refresh(state, account: account) }
+            }
+        }
+        .onChange(of: state.recordVersion) { _ in records = RecordStore.all() }
+        .alert("删除这个账号？", isPresented: $showDelete) {
+            Button("删除", role: .destructive) { removeAccount() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("只删除本机保存的登录态，不影响小黑盒账号；历史记录会保留。")
+        }
+    }
+
+    // MARK: - H 币
+
+    private var coinCard: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text("H币")
+                .font(.title2.bold())
+
+            Text("+\(todayRecord?.coin ?? 0)")
+                .font(.system(size: 34, weight: .bold))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("余额 \(snapshot.map { "\($0.coin)" } ?? "—")")
+                Text("经验 \(snapshot.map { "\($0.exp)" } ?? "—")")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .background(CardStyle.background)
+    }
+
+    // MARK: - 每日四件
+
+    private var tasksCard: some View {
+        VStack(spacing: 0) {
+            ForEach(TaskKind.allCases) { kind in
+                HStack(spacing: 8) {
+                    Text(kind.title)
+
+                    if isDone(kind) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.green)
+                    }
+
+                    Spacer()
+
+                    if kind == .sign {
+                        Text(isDone(kind) ? "已完成" : "未完成")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Toggle("", isOn: binding(for: kind))
+                            .labelsHidden()
+                            .tint(.orange)
+                    }
+                }
+                .padding(.vertical, 13)
+
+                if kind != TaskKind.allCases.last {
+                    Divider().opacity(0.4)
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .background(CardStyle.background)
+    }
+
+    private func binding(for kind: TaskKind) -> Binding<Bool> {
+        Binding(
+            get: { TaskPrefs.isEnabled(kind, account: accountId) },
+            set: { TaskPrefs.setEnabled(kind, account: accountId, $0) }
+        )
+    }
+
+    // MARK: - 底部设置
+
+    private var settingsCard: some View {
+        VStack(spacing: 0) {
+            Toggle(isOn: Binding(
+                get: { !(account?.enabled ?? true) },
+                set: { paused in
+                    AccountStore.setEnabled(accountId, !paused)
+                    load()
+                    state.accountVersion += 1
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("暂停此账号")
+                    Text("暂停后一键执行和快捷指令都会跳过，登录态保留")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 14)
+
+            Divider().opacity(0.4)
+
+            Button(role: .destructive) {
+                showDelete = true
+            } label: {
+                HStack {
+                    Text("删除账号")
+                    Spacer()
+                }
+                .foregroundStyle(.red)
+                .padding(.vertical, 14)
+            }
+        }
+        .padding(.horizontal, 18)
+        .background(CardStyle.background)
+    }
+
+    // MARK: - 动作
+
+    private func load() {
+        account = AccountStore.find(accountId)
+        records = RecordStore.all()
+    }
+
+    private func run() {
+        guard let account else { return }
+        running = true
+        message = nil
+        Task {
+            let outcome = await CheckinService.run(accountId: account.id)
+            RecordStore.merge(outcome: outcome, account: account.id)
+            records = RecordStore.all()
+            state.recordVersion += 1
+            await TodayRefresher.refresh(state, account: account)
+            message = outcome.message
+            running = false
+        }
+    }
+
+    private func removeAccount() {
+        AccountStore.remove(accountId)
+        TaskPrefs.remove(account: accountId)
+        state.accountStatus.removeValue(forKey: accountId)
+        state.taskDone.removeValue(forKey: accountId)
+        state.snapshots.removeValue(forKey: accountId)
+        state.accountVersion += 1
+        dismiss()
+    }
+}

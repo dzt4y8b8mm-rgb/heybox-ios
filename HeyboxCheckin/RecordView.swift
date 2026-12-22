@@ -1,116 +1,297 @@
 import SwiftUI
 
-/// 「记录」页：按天列出每个账号四个任务的完成情况。
+/// 「记录」页：顶部按账号筛选，下面是每个账号一张卡片（连续天数）。
+/// 点卡片进二级页，视觉与「今天」页的账号二级页一致。
 struct RecordView: View {
 
     @EnvironmentObject private var state: AppState
     @Environment(\.scenePhase) private var scenePhase
+
+    @State private var accounts: [StoredAccount] = []
     @State private var records: [DayRecord] = []
+    @State private var selected: String?
+
+    private var visibleAccounts: [StoredAccount] {
+        guard let selected else { return accounts }
+        return accounts.filter { $0.id == selected }
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                if records.isEmpty {
-                    emptyState
-                } else {
-                    Section {
-                        ForEach(records) { record in
-                            row(record)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("记录")
+                        .font(.largeTitle.bold())
+                        .padding(.top, 6)
+
+                    chips
+
+                    if accounts.isEmpty {
+                        emptyCard
+                    } else {
+                        ForEach(visibleAccounts) { account in
+                            NavigationLink {
+                                AccountRecordView(accountId: account.id)
+                            } label: {
+                                RecordAccountCard(
+                                    account: account,
+                                    streak: RecordStats.streak(account.id, records: records),
+                                    subtitle: subtitle(account.id)
+                                )
+                            }
+                            .buttonStyle(.plain)
                         }
-                    } header: {
-                        Text("最近 \(records.count) 天")
-                    } footer: {
-                        Text("同一天多次执行会合并成一条，只记完成情况，不记录账号密码。")
                     }
                 }
+                .padding(20)
             }
-            .navigationTitle("记录")
-            .onAppear { records = RecordStore.all() }
-            .onChange(of: state.recordVersion) { _ in
-                records = RecordStore.all()
-            }
+            .toolbar(.hidden, for: .navigationBar)
+            .onAppear { reload() }
+            .onChange(of: state.recordVersion) { _ in reload() }
+            .onChange(of: state.accountVersion) { _ in reload() }
             .onChange(of: scenePhase) { phase in
                 // 快捷指令在后台跑完也会落记录，回到前台时重新读一次。
-                if phase == .active { records = RecordStore.all() }
+                if phase == .active { reload() }
             }
         }
     }
 
-    private var emptyState: some View {
+    // MARK: - 筛选
+
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip("全部账号", isOn: selected == nil) { selected = nil }
+                ForEach(accounts) { account in
+                    chip(account.displayName, isOn: selected == account.id) {
+                        selected = account.id
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func chip(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(isOn ? .semibold : .regular))
+                .foregroundStyle(isOn ? Color.primary : Color.secondary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(isOn ? Color(.tertiarySystemFill) : Color.clear)
+                .clipShape(Capsule())
+        }
+    }
+
+    // MARK: - 空态
+
+    private var emptyCard: some View {
         VStack(spacing: 10) {
             Image(systemName: "tray")
-                .font(.system(size: 34))
+                .font(.system(size: 30))
                 .foregroundStyle(.secondary)
-            Text("还没有记录").font(.headline)
-            Text("回到「今天」页点一次一键签到，这里就会有当天四个任务的结果。")
+            Text("还没有账号").font(.headline)
+            Text("到「今天」页登录一个账号，执行一次后这里就有记录了。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 40)
-        .listRowBackground(Color.clear)
+        .padding(.vertical, 36)
+        .background(CardStyle.background)
     }
 
-    private func row(_ record: DayRecord) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(record.day)
-                    .font(.subheadline.weight(.semibold))
-                Text(record.account == "-1" ? "未登录" : "ID \(record.account)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("\(record.doneCount)/\(TaskKind.allCases.count)")
-                    .font(.caption.bold())
-                    .foregroundStyle(record.allDone ? .green : .orange)
-            }
+    // MARK: - 数据
 
-            HStack(spacing: 6) {
-                ForEach(TaskKind.allCases) { kind in
-                    badge(kind.title, done: record.done(kind))
+    private func reload() {
+        accounts = AccountStore.all()
+        records = RecordStore.all()
+        if let selected, !accounts.contains(where: { $0.id == selected }) {
+            self.selected = nil
+        }
+    }
+
+    private func subtitle(_ id: String) -> String {
+        guard let today = RecordStats.todayRecord(id, records: records) else {
+            return "还没有记录"
+        }
+        return today.allDone ? "最近一次已完成" : "今天完成 \(today.doneCount)/4"
+    }
+}
+
+/// 记录页的账号卡片：图标 + 名字 + 最近状态 + 连续天数。
+struct RecordAccountCard: View {
+
+    let account: StoredAccount
+    let streak: Int
+    let subtitle: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            PlatformIcon(size: 36)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Text(account.displayName)
+                        .font(.headline)
+                    if !account.enabled {
+                        Text("已停用")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.gray.opacity(0.15))
+                            .clipShape(Capsule())
+                    }
                 }
-            }
-
-            if record.coin != 0 || record.exp != 0 || record.streak != 0 {
-                HStack(spacing: 10) {
-                    if record.coin != 0 { tag("+\(record.coin) H 币", .orange) }
-                    if record.exp != 0 { tag("+\(record.exp) 经验", .blue) }
-                    if record.streak != 0 { tag("连签 \(record.streak) 天", .green) }
-                }
-            }
-
-            if !record.message.isEmpty {
-                Text(record.message)
-                    .font(.caption2)
+                Text(subtitle)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 6)
+
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text("\(streak)")
+                    .font(.title2.weight(.semibold))
+                Text("天")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
-        .padding(.vertical, 4)
+        .padding(16)
+        .background(CardStyle.background)
+    }
+}
+
+/// 记录的二级页：和账号详情页同一套视觉（大标题 + 卡片 + 最近七天），
+/// 内容换成历史统计与每日明细。
+struct AccountRecordView: View {
+
+    let accountId: String
+
+    @State private var account: StoredAccount?
+    @State private var records: [DayRecord] = []
+
+    private var mine: [DayRecord] {
+        records.filter { $0.account == accountId }.sorted { $0.day > $1.day }
     }
 
-    private func badge(_ title: String, done: Bool) -> some View {
-        HStack(spacing: 3) {
-            Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 10, weight: .bold))
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Text(account?.displayName ?? "账号")
+                    .font(.system(size: 38, weight: .bold))
+                    .padding(.top, 4)
+
+                statsCard
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("最近七天").font(.footnote).foregroundStyle(.secondary)
+                    WeekStrip(accountId: accountId, records: records)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("每日明细").font(.footnote).foregroundStyle(.secondary)
+                    if mine.isEmpty {
+                        Text("还没有记录")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(18)
+                            .background(CardStyle.background)
+                    } else {
+                        dayList
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 7) {
+                    PlatformIcon(size: 26)
+                    Text("小黑盒").font(.subheadline.weight(.medium))
+                }
+            }
+        }
+        .onAppear {
+            account = AccountStore.find(accountId)
+            records = RecordStore.all()
+        }
+    }
+
+    // MARK: - 统计
+
+    private var statsCard: some View {
+        HStack(spacing: 0) {
+            stat("连续", "\(RecordStats.streak(accountId, records: records)) 天")
+            divider
+            stat("本月", "\(RecordStats.monthDone(accountId, records: records)) 天")
+            divider
+            stat("今日", "\(RecordStats.todayRecord(accountId, records: records)?.doneCount ?? 0)/\(TaskKind.allCases.count)")
+        }
+        .padding(.vertical, 18)
+        .background(CardStyle.background)
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(Color(.separator).opacity(0.5))
+            .frame(width: 1, height: 32)
+    }
+
+    private func stat(_ title: String, _ value: String) -> some View {
+        VStack(spacing: 5) {
+            Text(value)
+                .font(.title3.weight(.semibold))
             Text(title)
-                .font(.system(size: 10))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
-        .foregroundStyle(done ? .green : .secondary)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background((done ? Color.green : Color.secondary).opacity(0.12))
-        .clipShape(Capsule())
+        .frame(maxWidth: .infinity)
     }
 
-    private func tag(_ text: String, _ color: Color) -> some View {
-        Text(text)
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(color.opacity(0.12))
-            .clipShape(Capsule())
+    // MARK: - 每日明细
+
+    private var dayList: some View {
+        VStack(spacing: 0) {
+            ForEach(mine.prefix(30)) { record in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(record.day)
+                            .font(.subheadline.weight(.medium))
+                        Text("\(record.doneCount)/\(TaskKind.allCases.count) 已完成")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 6)
+
+                    HStack(spacing: 6) {
+                        ForEach(TaskKind.allCases) { kind in
+                            TaskMark(done: record.done(kind), size: 13)
+                        }
+                    }
+
+                    if record.coin != 0 {
+                        Text("+\(record.coin)")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .padding(.vertical, 12)
+
+                if record.id != mine.prefix(30).last?.id {
+                    Divider().opacity(0.4)
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .background(CardStyle.background)
     }
 }

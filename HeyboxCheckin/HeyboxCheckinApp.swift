@@ -23,12 +23,28 @@ final class AppState: ObservableObject {
     @Published var accountVersion = 0
     /// 各账号的在线状态，key 是 heybox_id
     @Published var accountStatus: [String: AccountStatus] = [:]
+    /// 各账号今天四个任务里已完成的那些，key 是 heybox_id。
+    /// 来源是服务端任务列表，不是本地记录，所以官网签过也能认。
+    @Published var taskDone: [String: Set<TaskKind>] = [:]
+    /// 各账号的任务列表快照（H 币余额、经验、等级）
+    @Published var snapshots: [String: TaskSnapshot] = [:]
+    /// 正在刷新的账号
+    @Published var refreshing: Set<String> = []
 
     func reset() {
         statuses = [:]
         notes = [:]
         message = nil
         isError = false
+    }
+
+    /// 某个账号今天完成了几件。
+    func doneCount(_ id: String) -> Int {
+        taskDone[id]?.count ?? 0
+    }
+
+    func isDone(_ kind: TaskKind, account id: String) -> Bool {
+        taskDone[id]?.contains(kind) ?? false
     }
 
     func apply(_ step: CheckinStep) {

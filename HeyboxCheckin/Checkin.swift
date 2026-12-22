@@ -92,6 +92,13 @@ enum CheckinService {
                     emit(kind, .done, "之前已完成")
                     continue
                 }
+                // 账号二级页里关掉的任务直接跳过，不占请求。
+                if !TaskPrefs.isEnabled(kind, account: account) {
+                    outcome.results[kind] = .skipped
+                    outcome.notes[kind] = "已关闭"
+                    emit(kind, .skipped, "已关闭")
+                    continue
+                }
                 emit(kind, .running, "正在准备素材")
                 do {
                     let content = try await selectShare(kind, client: client, cache: cache)
