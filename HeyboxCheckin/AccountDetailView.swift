@@ -133,14 +133,14 @@ struct AccountDetailView: View {
 
                     if phase == .running {
                         ProgressView().controlSize(.mini)
-                    } else if phase == .failed {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.red)
                     } else if isDone(kind) || phase == .done {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 12))
                             .foregroundStyle(.green)
+                    } else if phase == .failed {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.red)
                     }
 
                     Spacer()

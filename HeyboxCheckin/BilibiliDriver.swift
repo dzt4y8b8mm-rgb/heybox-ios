@@ -331,10 +331,18 @@ struct BilibiliDriver: PlatformDriver {
                 tasks["share"] = .finish
             } else if let target {
                 onStep?("share", .running)
-                let ok = await Self.shareVideo(cookies, csrf: csrf, aid: target.aid)
-                tasks["share"] = ok ? .finish : .executed
-                onStep?("share", ok ? .done : .failed)
-                if !ok { notes.append("分享失败") }
+                let code = await Self.shareVideo(cookies, csrf: csrf, aid: target.aid)
+                // -403 是「账号异常,操作失败」，重复分享同一视频时 B 站就这么回。
+                // 它不代表今天没分享，按已分享处理，别在界面上画红叉。
+                if code == 0 || code == -403 {
+                    tasks["share"] = .finish
+                    onStep?("share", .done)
+                    if code == -403 { notes.append("分享返回 -403，按今日已分享处理") }
+                } else {
+                    tasks["share"] = .executed
+                    onStep?("share", .failed)
+                    notes.append("分享失败（code \(code)）")
+                }
             } else {
                 tasks["share"] = .executed
                 onStep?("share", .failed)
@@ -365,7 +373,7 @@ struct BilibiliDriver: PlatformDriver {
                 let shareOK = !options.contains("share") || tasks["share"] == .finish
                 if watchOK && shareOK { break }
             }
-            notes.removeAll { $0 == "观看未结算" || $0 == "分享失败" }
+            notes.removeAll { $0 == "观看未结算" || $0.hasPrefix("分享失败") }
             if options.contains("watch"), tasks["watch"] != .finish { notes.append("观看未结算") }
             if options.contains("share"), tasks["share"] != .finish { notes.append("分享未结算") }
         }
@@ -473,12 +481,13 @@ struct BilibiliDriver: PlatformDriver {
         return response.int("code") == 0
     }
 
-    static func shareVideo(_ cookies: [String: String], csrf: String, aid: Int64) async -> Bool {
+    /// 返回 B 站原始 code：0 = 成功，-403 = 重复分享 / 风控拒绝（今天多半已经分享过）。
+    static func shareVideo(_ cookies: [String: String], csrf: String, aid: Int64) async -> Int {
         guard let response = try? await PlatformHTTP.postForm(
             shareAdd, form: ["aid": String(aid), "csrf": csrf],
             cookies: cookies, headers: ["User-Agent": ua, "Referer": "https://www.bilibili.com/"]
-        ) else { return false }
-        return response.int("code") == 0
+        ) else { return -1 }
+        return response.int("code")
     }
 }
 

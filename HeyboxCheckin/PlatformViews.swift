@@ -452,14 +452,16 @@ struct PlatformDetailView: View {
                 // 这项今天不参与，不加勾也不加叉，避免和上面的 2/3 打架。
             } else if phase == .running {
                 ProgressView().controlSize(.mini)
+            } else if done || phase == .done {
+                // 今天已经确认完成就画勾：重跑时某一项失败不该把已完成翻成红叉，
+                // 否则会跟上面的「3/3」自相矛盾。
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.green)
             } else if phase == .failed {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 13))
                     .foregroundStyle(.red)
-            } else if done || phase == .done {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.green)
             }
 
             Spacer()
