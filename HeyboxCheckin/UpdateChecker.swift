@@ -7,13 +7,15 @@ enum UpdateChecker {
     enum Status {
         /// 已经是最新（或本地比远端还新，比如自己编译的开发版）。
         case upToDate
-        /// 远端有更新的版本。
-        case newer(version: String, url: URL)
+        /// 远端有更新的版本。`ipa` 是 Release 里那个 .ipa 资产的直链，可能没有。
+        case newer(version: String, url: URL, ipa: URL?)
         case failed(String)
     }
 
     private static let repo = "dzt4y8b8mm-rgb/heybox-ios"
     private static let lastCheckKey = "update-last-check"
+    /// 下次进设置时先拿这个显示，不用等网络。
+    private static let latestIPAVersionKey = "update-latest-ipa-url"
     private static let latestKey = "update-latest-version"
     private static let cacheSeconds: TimeInterval = 24 * 60 * 60
 
@@ -70,14 +72,40 @@ enum UpdateChecker {
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastCheckKey)
             UserDefaults.standard.set(tag, forKey: latestKey)
 
+            // 顺手把 .ipa 的直链抓出来，交给 SideStore 安装时要它，不用自己下载。
+            let ipa = ipaAsset(in: root)
+            UserDefaults.standard.set(ipa?.absoluteString, forKey: latestIPAVersionKey)
+
             let remote = normalized(tag)
             if isNewer(remote, than: currentVersion) {
-                return .newer(version: remote, url: pageURL)
+                return .newer(version: remote, url: pageURL, ipa: ipa)
             }
             return .upToDate
         } catch {
             return .failed(error.localizedDescription)
         }
+    }
+
+    private static func ipaAsset(in root: [String: Any]) -> URL? {
+        guard let assets = root["assets"] as? [[String: Any]] else { return nil }
+        for asset in assets {
+            guard let name = asset["name"] as? String, name.lowercased().hasSuffix(".ipa"),
+                  let link = asset["browser_download_url"] as? String,
+                  let url = URL(string: link) else { continue }
+            return url
+        }
+        return nil
+    }
+
+    // MARK: 交给 SideStore 安装
+
+    /// `sidestore://install?url=<ipa 直链>`，SideStore 会自己下载、签名、装上去。
+    static func installerURL(ipa: URL, scheme: String) -> URL? {
+        var comps = URLComponents()
+        comps.scheme = scheme
+        comps.host = "install"
+        comps.queryItems = [URLQueryItem(name: "url", value: ipa.absoluteString)]
+        return comps.url
     }
 
     /// `v0.12.6` → `0.12.6`

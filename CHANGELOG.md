@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-23
+
+### 新增
+
+- 检查更新发现新版本后，可以直接在弹窗里点「用 SideStore 安装」：App 把 Release 里的 `.ipa` 直链交给
+  `sidestore://install?url=`（没装 SideStore 时试 `altstore://install?url=`），由 SideStore 自己下载、签名、安装，
+  不用再去 GitHub 手动下包。没装侧载工具则退回下载页。
+- `Info.plist` 增加 `LSApplicationQueriesSchemes`（sidestore / altstore），用于判断哪个侧载工具在。
+- 已经知道有新版本时，点「检查更新」那一行直接弹出安装选项，不再等一次网络请求。
+
+### 说明
+
+- 未签名的侧载 App 不能自己给自己签名，所以做不到完全在应用内静默更新；这一步必然要转交给 SideStore。
+
 ## [0.12.9] - 2026-12-23
 
 ### 修复

@@ -30,8 +30,8 @@ targets:
       path: HeyboxCheckin/Info.plist
       properties:
         CFBundleDisplayName: 盒签
-        CFBundleShortVersionString: "0.12.9"
-        CFBundleVersion: "30"
+        CFBundleShortVersionString: "0.13.0"
+        CFBundleVersion: "31"
         CFBundleName: HeyboxCheckin
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
@@ -40,6 +40,9 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSSupportsLiveActivities: true
+        LSApplicationQueriesSchemes:
+          - sidestore
+          - altstore
         NSSupportsLiveActivitiesFrequentUpdates: false
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var checkingUpdate = false
     @State private var newVersion: String?
     @State private var newVersionURL: URL?
+    @State private var newIPAURL: URL?
     @State private var showUpdateAlert = false
 
     private var versionText: String {
@@ -39,12 +40,15 @@ struct SettingsView: View {
                 Task { await runUpdateCheck(manual: false) }
             }
             .alert("发现新版本", isPresented: $showUpdateAlert) {
-                Button("去看看") {
+                Button("用 SideStore 安装") {
+                    installUpdate()
+                }
+                Button("打开下载页") {
                     if let newVersionURL { openURL(newVersionURL) }
                 }
                 Button("稍后", role: .cancel) {}
             } message: {
-                Text("最新版本 \(newVersion ?? "")，当前 \(UpdateChecker.currentDisplay)。")
+                Text("最新版本 \(newVersion ?? "")，当前 \(UpdateChecker.currentDisplay)。\n\n点「用 SideStore 安装」会交给 SideStore 自己下载并签名安装，不用手动去下包；没装 SideStore 就点「打开下载页」。")
             }
             .overlay(alignment: .bottom) {
                 if let toast {
@@ -160,7 +164,12 @@ struct SettingsView: View {
     private var updateSection: some View {
         Section {
             Button {
-                Task { await runUpdateCheck(manual: true) }
+                // 已经知道有新版本就直接弹安装选项，不用再等一次网络。
+                if newVersion != nil {
+                    showUpdateAlert = true
+                } else {
+                    Task { await runUpdateCheck(manual: true) }
+                }
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "arrow.triangle.2.circlepath")
@@ -187,7 +196,7 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
         } footer: {
-            Text("从 GitHub Releases 查最新版本。打开设置时自动查一次，一天最多一次；点上面前往手动查。")
+            Text("从 GitHub Releases 查最新版本。打开设置时自动查一次，一天最多一次。有新版本时点这里可以直接交给 SideStore 下载安装，不用自己去下包。")
         }
     }
 
@@ -203,16 +212,40 @@ struct SettingsView: View {
         case .upToDate:
             newVersion = nil
             newVersionURL = nil
+            newIPAURL = nil
             if manual { flash("已是最新版本 \(UpdateChecker.currentDisplay)") }
-        case .newer(let version, let url):
+        case .newer(let version, let url, let ipa):
             newVersion = version
             newVersionURL = url
+            newIPAURL = ipa
             LogStore.info("update", "发现新版本 \(version)，当前 \(UpdateChecker.currentDisplay)")
             if manual { showUpdateAlert = true }
         case .failed(let message):
             LogStore.warn("update", "检查更新失败：\(message)")
             if manual { flash("检查失败：\(message)") }
         }
+    }
+
+    /// 把 IPA 直链丢给 SideStore（或 AltStore）去下载签名安装。
+    /// 未签名 App 没法自己签自己，所以这一步一定是转交给侧载工具，做不到完全在应用内静默更新。
+    private func installUpdate() {
+        guard let ipa = newIPAURL else {
+            if let newVersionURL { openURL(newVersionURL) }
+            flash("这个版本没找到 IPA，已打开下载页")
+            return
+        }
+        for scheme in ["sidestore", "altstore"] {
+            if let url = UpdateChecker.installerURL(ipa: ipa, scheme: scheme),
+               UIApplication.shared.canOpenURL(url) {
+                LogStore.info("update", "交给 \(scheme) 安装 \(ipa.lastPathComponent)")
+                openURL(url)
+                flash("已交给 \(scheme)，如果没跳过去就再点一次")
+                return
+            }
+        }
+        LogStore.warn("update", "没装 SideStore/AltStore，退回下载页")
+        if let newVersionURL { openURL(newVersionURL) }
+        flash("没装 SideStore，已打开下载页")
     }
 
     private func flash(_ text: String) {
