@@ -30,8 +30,8 @@ targets:
       path: HeyboxCheckin/Info.plist
       properties:
         CFBundleDisplayName: 盒签
-        CFBundleShortVersionString: "0.15.0"
-        CFBundleVersion: "38"
+        CFBundleShortVersionString: "0.15.1"
+        CFBundleVersion: "39"
         CFBundleName: HeyboxCheckin
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
