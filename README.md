@@ -1,6 +1,6 @@
 # 盒签 · HeyboxCheckin iOS
 
-小黑盒、哔哩哔哩的每日签到，做成一个原生 iOS App。
+小黑盒、哔哩哔哩、米游社的每日签到，做成一个原生 iOS App。
 
 纯本地运行：没有服务器、没有云端账号、没有埋点。登录凭据只存在你自己的钥匙串里。
 
@@ -34,6 +34,7 @@
 | --- | --- | --- |
 | 小黑盒 | 手机号 + 短信验证码 | 签到、看帖、看视频、分享（4 项，可单独开关） |
 | 哔哩哔哩 | 扫码登录 | 观看、漫画、大会员权益、分享（4 项，默认关分享） |
+| 米游社 | 扫码 / 网页登录 | 社区打卡、原神、崩铁、绝区零、崩坏3（5 项，默认关崩坏3） |
 
 - **多账号**：每个平台可以加多个账号，分别设任务开关、单独暂停。
 - **一键执行**：首页一个按钮跑完所有启用账号；账号之间**并发**，互不拖累。
@@ -103,6 +104,8 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 | `DeviceToken.swift` | WKWebView 跑数美设备指纹 SDK，取 `x_xhh_tokenid` |
 | `Checkin.swift` | 签到状态查询、签到提交、分享任务 |
 | `BilibiliDriver.swift` | B 站扫码登录、任务执行、结果对账 |
+| `MiHoYoDriver.swift` | 米游社扫码 / stoken 换 ltoken / 社区打卡 / 四游戏签到 / DS 签名 |
+| `WebLoginSheet.swift` | 通用网页登录：WKWebView + 每秒读 cookie，凑齐凭据自动回写 |
 | `PlatformKit.swift` | 平台抽象、账号存储、HTTP 层（超时 / 日志 / 脱敏） |
 | `Pacing.swift` | 等待节奏：快捷指令走快档，App 内走原速 |
 | `QuickCheckin.swift` | 快捷指令入口：并发 + 单账号 20 秒兜底 |
@@ -131,7 +134,16 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 - 任务完成判定不只看「上报成功」，还要**回读经验流水**（`x/member/web/exp/log`），`reason` 里出现「观看」「分享」才算真到账。
 - 早期版本只在执行**前**读一次进度，B 站经验是异步入账的，刚做完的项会被记成「已执行但未完成」，表现为「按一次只完成一个任务」。现在 `runDaily` 末尾会按轮询计划**回读对账**，把结果覆盖成已完成。
 
-### 3. 一键执行为什么不会超时
+### 3. 米游社：两种登录互补
+
+米游社的凭据分两套，谁都替不了谁：
+
+- **扫码（米游社 App）**：走 `passport-api.mihoyo.com` 的 `createQRLogin` / `queryQRLoginStatus`。App 扫码经常只回 `stoken`（`token_type=1`），这已经够跑**社区打卡**（`bbs-api.miyoushe.com/apihub/app/api/signIn`，DS 签名）。拿到 stoken 后再调 `getLTokenBySToken` 尝试换 `ltoken`，换到就顺带能签游戏。
+- **网页登录（`user.mihoyo.com`）**：直接给 `ltoken_v2` / `cookie_token_v2`，**游戏签到必需**。滑块和短信验证都在官方页面里过，App 只在旁边每秒读一次 `WKWebsiteDataStore` 的 cookie，凑齐就写进 Keychain。
+
+游戏签到三步：`getUserGameRolesByCookie` 取角色 → `event/luna/{path}/info` 看 `is_sign` → `event/luna/{path}/sign` 提交。绝区零的 `act_id` / `region` / `uid` 要放 JSON body，其余三个放 query。请求带 `DS` 签名（`md5(salt=..&t=..&r=..&b=..&q=..)`）。
+
+### 4. 一键执行为什么不会超时
 
 iOS 给快捷指令（AppIntent）的执行时间有上限，上游 Android 版跑在常驻服务里可以慢慢等，一个账号几十秒，串行跑必然被系统掐断——表现就是报 `timeout`。
 
@@ -190,7 +202,8 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 
 - **设备指纹**依赖数美网页 SDK 在 WKWebView 里的运行结果，iOS 的指纹特征和 Android 不同。拿不到令牌会明确报错，不会静默失败。
 - **没有人机验证**：服务端要求 `show_captcha` 时只能提示去网页端登录。
-- **只有小黑盒、哔哩哔哩两个平台**。`PlatformKind` 里预留了贴吧、网易云、米游社、森空岛、库街区、杉果、微博、天翼云盘，但驱动没写，界面上显示「即将支持」。
+- **只有小黑盒、哔哩哔哩、米游社三个平台**。`PlatformKind` 里还预留了贴吧、网易云、森空岛、库街区、杉果、微博、天翼云盘，驱动没写，界面上显示「即将支持」。
+- 米游社扫码拿不到 `ltoken` 时，游戏签到会明确提示「要网页登录补一次」，不会假装成功。
 - **灵动岛尺寸改不了**，系统固定。
 - 未签名 IPA，必须自签安装；证书过期需要重签。
 
@@ -210,6 +223,7 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 
 - 全部 iOS 端代码：SwiftUI 界面、AppIntents、ActivityKit 实时活动、WidgetKit 锁屏卡片；
 - 哔哩哔哩驱动（扫码登录、四项任务、经验流水对账）；
+- 米游社驱动（扫码 / 网页登录、社区打卡、四游戏签到、DS 签名）；
 - 并发执行与超时兜底、预约式本地通知、按天日志清理与脱敏。
 
 原项目的版权声明与许可详见 [NOTICE](NOTICE)，本项目同样以 MIT 发布。

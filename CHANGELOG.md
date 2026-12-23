@@ -5,6 +5,24 @@
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+
+### 新增
+
+- **米游社（米游社 / 原神 / 崩铁 / 绝区零 / 崩坏3）**，从上游 Android 版 `MihoyoClient` 移植：
+  - 扫码登录：`createQRLogin` / `queryQRLoginStatus`，扫完自动补齐 cookie；只拿到 stoken 时再试一次换 ltoken。
+  - 网页登录：新增通用 `WebLoginSheet`（WKWebView 打开 `user.mihoyo.com`，每秒读 cookie），拿到 ltoken 才算成功，游戏签到靠它。
+  - 社区打卡：`bbs-api.miyoushe.com` 的 `signIn`，带 DS 签名；已打卡（1008）算成功，人机验证（1034）明确提示去 App 手动打。
+  - 游戏签到：绑定角色 → 查 `is_sign` → 提交，多角色逐个签、间隔 0.8 秒；绝区零按 JSON body 传参。
+  - 账号页在线检测接上米游社：用绑定角色接口判断凭据是否还有效。
+  - 任务开关默认：社区打卡、原神、崩铁、绝区零开，崩坏3 关（没玩的话会白占完成度）。
+- `PlatformHTTP.postJSON`：发原始 JSON body，供扫码与签到接口用。
+
+### 变更
+
+- 添加账号页新增米游社分组，两个登录入口分别写明能干什么、缺什么。
+- 「即将支持」提示改为「现在支持小黑盒、哔哩哔哩、米游社」。
+
 ## [0.14.5] - 2026-12-23
 
 ### 说明

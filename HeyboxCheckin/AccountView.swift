@@ -374,6 +374,8 @@ struct AddAccountView: View {
 
     @State private var platform: PlatformKind = .heybox
     @State private var showQR = false
+    @State private var qrPlatform: PlatformKind = .bilibili
+    @State private var showWebLogin = false
     @State private var phone = ""
     @State private var code = ""
     @State private var busy = false
@@ -390,6 +392,8 @@ struct AddAccountView: View {
                         heyboxPanel
                     } else if platform == .bilibili {
                         bilibiliPanel
+                    } else if platform == .mihoyo {
+                        mihoyoPanel
                     }
 
                     if let message {
@@ -413,8 +417,19 @@ struct AddAccountView: View {
                 }
             }
             .sheet(isPresented: $showQR) {
-                QRLoginSheet(platform: .bilibili) {
+                QRLoginSheet(platform: qrPlatform) {
                     onAdded()
+                }
+            }
+            .sheet(isPresented: $showWebLogin) {
+                WebLoginSheet(
+                    platform: .mihoyo,
+                    startURL: URL(string: "https://user.mihoyo.com/#/login/captcha")!,
+                    requiredCookieKeys: ["ltoken_v2", "ltoken"],
+                    accountIdKeys: ["ltuid_v2", "ltuid", "account_id_v2", "account_id", "stuid"],
+                    cookieDomains: ["mihoyo.com", "miyoushe.com"]
+                ) { cookies, accountId in
+                    addMihoyo(cookies: cookies, accountId: accountId)
                 }
             }
         }
@@ -432,6 +447,8 @@ struct AddAccountView: View {
                 pickerRow(.heybox)
                 Divider().padding(.leading, 44)
                 pickerRow(.bilibili)
+                Divider().padding(.leading, 44)
+                pickerRow(.mihoyo)
             }
             .background(Color(.secondarySystemBackground))
             .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -442,7 +459,7 @@ struct AddAccountView: View {
     private func pickerRow(_ kind: PlatformKind) -> some View {
         Button {
             guard kind.available else {
-                message = "\(kind.label) 还在移植中，先支持小黑盒和哔哩哔哩。"
+                message = "\(kind.label) 还在移植中，现在支持小黑盒、哔哩哔哩、米游社。"
                 isError = true
                 return
             }
@@ -539,6 +556,69 @@ struct AddAccountView: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    // MARK: - 米游社
+
+    private var mihoyoPanel: some View {
+        VStack(spacing: 14) {
+            Text("两种登录方式：\n· 扫码：用米游社 App 扫，能跑社区打卡；游戏签到还需要 ltoken。\n· 网页登录：在下面的页面登录一次，拿全凭据，游戏签到才能跑。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                qrPlatform = .mihoyo
+                showQR = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "qrcode")
+                    Text("扫码登录").bold()
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(Color(red: 0.29, green: 0.56, blue: 0.89))
+                .foregroundStyle(.white)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+
+            Button {
+                showWebLogin = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "safari")
+                    Text("网页登录（推荐，游戏签到要用）").bold()
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(Color(.secondarySystemBackground))
+                .foregroundStyle(.primary)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+
+            Text("登录后默认执行：社区打卡、原神、崩铁、绝区零。崩坏3 默认关，没玩就别开，免得占完成度。没绑定的游戏可以在账号详情里关掉。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func addMihoyo(cookies: [String: String], accountId: String) {
+        let normalized = MiHoYoDriver.normalize(cookies)
+        let account = PlatformAccount(
+            platform: .mihoyo,
+            accountId: accountId,
+            displayName: "米游社 \(accountId)",
+            cookies: normalized,
+            addedAt: Date(),
+            enabled: true
+        )
+        let saved = PlatformAccountStore.upsert(account)
+        PlatformAccountStore.setCookies(saved.id, normalized)
+        LogStore.info("mihoyo", "网页登录写入账号 \(accountId) 有 ltoken=\(normalized["ltoken"] != nil)")
+        message = "已添加：米游社 \(accountId)"
+        isError = false
+        onAdded()
     }
 
     private func label(_ title: String) -> some View {

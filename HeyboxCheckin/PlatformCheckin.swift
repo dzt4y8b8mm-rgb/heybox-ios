@@ -11,7 +11,7 @@ enum PlatformTaskPrefs {
         if let saved = UserDefaults.standard.array(forKey: key(account)) as? [String] {
             return Set(saved)
         }
-        return Set(platform.taskSlots.filter { $0 != "share" })
+        return Set(platform.taskSlots.filter { !platform.defaultOffSlots.contains($0) })
     }
 
     static func isEnabled(_ platform: PlatformKind, account: String, slot: String) -> Bool {
@@ -87,6 +87,9 @@ enum PlatformCheckinService {
     /// 没有只读接口的平台只能返回登录态，完成度回退到本地记录。
     static func inspect(_ account: PlatformAccount) async -> (status: AccountStatus, done: Set<String>) {
         switch account.platform {
+        case .mihoyo:
+            let probe = await MiHoYoDriver.probe(account.cookies)
+            return (probe, [])
         case .bilibili:
             guard let nav = try? await BilibiliDriver.nav(cookies: account.cookies) else {
                 return (.failed("网络异常"), [])
@@ -106,6 +109,8 @@ enum PlatformCheckinService {
     /// 探测登录态（B 站直接打 nav，代价很小）。
     static func status(_ account: PlatformAccount) async -> AccountStatus {
         switch account.platform {
+        case .mihoyo:
+            return await MiHoYoDriver.probe(account.cookies)
         case .bilibili:
             guard let nav = try? await BilibiliDriver.nav(cookies: account.cookies) else {
                 return .failed("网络异常")

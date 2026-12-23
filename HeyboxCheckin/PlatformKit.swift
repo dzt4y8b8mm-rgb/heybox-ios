@@ -40,7 +40,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
     /// 这个平台在 iOS 版里是否已经能登录 + 跑日常。
     var available: Bool {
         switch self {
-        case .heybox, .bilibili: return true
+        case .heybox, .bilibili, .mihoyo: return true
         default: return false
         }
     }
@@ -80,6 +80,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .heybox: return ["sign", "1", "31", "19"]
         case .bilibili: return ["watch", "manga", "vip", "share"]
+        case .mihoyo: return ["bbs", "genshin", "hkrpg", "zzz", "bh3"]
         default: return []
         }
     }
@@ -90,8 +91,22 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
             return ["sign": "每日签到", "1": "分享帖子", "31": "分享评论", "19": "分享游戏"]
         case .bilibili:
             return ["watch": "观看视频", "manga": "漫画签到", "vip": "大会员权益", "share": "分享视频"]
+        case .mihoyo:
+            return [
+                "bbs": "社区打卡", "genshin": "原神", "hkrpg": "崩铁",
+                "zzz": "绝区零", "bh3": "崩坏3"
+            ]
         default:
             return [:]
+        }
+    }
+
+    /// 默认关掉的任务（风险高或用户少）。任务开关的初始值按这个算。
+    var defaultOffSlots: Set<String> {
+        switch self {
+        case .bilibili: return ["share"]
+        case .mihoyo: return ["bh3"]
+        default: return []
         }
     }
 
@@ -100,6 +115,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .heybox: return "H 币"
         case .bilibili: return "B 币"
+        case .mihoyo: return "米游币"
         default: return "余额"
         }
     }
@@ -247,6 +263,7 @@ enum PlatformRegistry {
     static func driver(for platform: PlatformKind) -> PlatformDriver? {
         switch platform {
         case .bilibili: return BilibiliDriver()
+        case .mihoyo: return MiHoYoDriver()
         default: return nil
         }
     }
@@ -349,7 +366,63 @@ enum PlatformHTTP {
                 parsedCookies[cookie.name] = cookie.value
             }
         }
-        return Response(status: status, body: text, headers: http?.allHeaderFields ?? [:], cookies: parsedCookies)
+        let responseHeaders: [AnyHashable: Any] = http?.allHeaderFields ?? [:]
+        return Response(status: status, body: text, headers: responseHeaders, cookies: parsedCookies)
+    }
+
+    /// 原始 JSON 体：米游社的扫码、社区打卡、游戏签到都吃这个。
+    static func postJSON(
+        _ url: String,
+        body: String,
+        cookies: [String: String] = [:],
+        headers: [String: String] = [:]
+    ) async throws -> Response {
+        guard let target = URL(string: url) else { throw PlatformError.message("地址无效") }
+        var request = URLRequest(url: target)
+        request.httpMethod = "POST"
+        for (key, value) in headers {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        if let cookie = cookieHeader(cookies) {
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
+        request.httpBody = body.data(using: .utf8)
+        if request.value(forHTTPHeaderField: "Content-Type") == nil {
+            request.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+        }
+
+        let startedAt = Date()
+        let label = "POST \(LogStore.safePath(url))"
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            let ms = Int(Date().timeIntervalSince(startedAt) * 1000)
+            LogStore.error("http", "\(label) ✗ \(ms)ms \(error.localizedDescription)")
+            throw error
+        }
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        let text = String(data: data, encoding: .utf8) ?? ""
+        let ms = Int(Date().timeIntervalSince(startedAt) * 1000)
+        let snippet = LogStore.redact(String(text.prefix(240)))
+        if status >= 400 || status == 0 {
+            LogStore.warn("http", "\(label) → \(status) \(ms)ms \(snippet)")
+        } else {
+            LogStore.info("http", "\(label) → \(status) \(ms)ms \(snippet)")
+        }
+        var parsedCookies: [String: String] = [:]
+        if let http {
+            for cookie in HTTPCookie.cookies(
+                withResponseHeaderFields: http.allHeaderFields as? [String: String] ?? [:],
+                for: target
+            ) {
+                parsedCookies[cookie.name] = cookie.value
+            }
+        }
+        let responseHeaders: [AnyHashable: Any] = http?.allHeaderFields ?? [:]
+        return Response(status: status, body: text, headers: responseHeaders, cookies: parsedCookies)
     }
 
     static func get(_ url: String, cookies: [String: String] = [:], headers: [String: String] = [:]) async throws -> Response {
