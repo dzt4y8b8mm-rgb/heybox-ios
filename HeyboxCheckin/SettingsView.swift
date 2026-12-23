@@ -370,19 +370,44 @@ struct ShareTextView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var copied = false
 
-    private var shown: String {
-        if text.isEmpty { return "（空）" }
-        return String(text.prefix(20000))
+    /// 单行上限：日志动辄十几万字符，塞进一个 Text 在 iOS 26 上会渲染成一片空白。
+    /// 拆成逐行 LazyVStack，既不会整体空白，也不会一次性排版几万字符。
+    private static let maxLines = 800
+
+    private var rows: [String] {
+        guard !text.isEmpty else { return [] }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        return lines.count > Self.maxLines ? Array(lines.suffix(Self.maxLines)) : lines
+    }
+
+    private var totalLines: Int {
+        text.split(separator: "\n", omittingEmptySubsequences: false).count
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                Text(shown)
-                    .font(.system(.caption2, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    if rows.isEmpty {
+                        Text("（空）")
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        if totalLines > Self.maxLines {
+                            Text("只显示最近 \(Self.maxLines) 行，共 \(totalLines) 行；完整内容用右上角「复制」或「分享」文件。")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .padding(.bottom, 6)
+                        }
+                        ForEach(Array(rows.enumerated()), id: \.offset) { _, line in
+                            Text(line.isEmpty ? " " : line)
+                                .font(.system(.caption2, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .padding(14)
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
