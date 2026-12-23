@@ -75,8 +75,22 @@ struct RootView: View {
 
     @StateObject private var state = AppState()
     @Environment(\.scenePhase) private var scenePhase
+    /// 首次启动的免责声明没同意之前，盖住整个界面。
+    @State private var disclaimerAccepted = FirstLaunchView.hasAccepted
 
     var body: some View {
+        ZStack {
+            mainTabs
+            if !disclaimerAccepted {
+                FirstLaunchView(accepted: $disclaimerAccepted)
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: disclaimerAccepted)
+    }
+
+    private var mainTabs: some View {
         TabView {
             TodayView()
                 .tabItem { Label("今天", systemImage: "checkmark.seal.fill") }
@@ -93,27 +107,37 @@ struct RootView: View {
         .environmentObject(state)
         .tint(.orange)
         .onAppear {
-            // 每次启动落一条版本头，看日志就能确认装的是哪一版、什么系统。
-            let info = Bundle.main.infoDictionary
-            let version = info?["CFBundleShortVersionString"] as? String ?? "?"
-            let build = info?["CFBundleVersion"] as? String ?? "?"
-            let system = UIDevice.current.systemVersion
-            let model = UIDevice.current.model
-            LogStore.info("app", "启动 v\(version)(\(build)) · iOS \(system) · \(model)")
-            // 顺手按「日志保留时间」清一次超期日志（每天最多一次）。
-            _ = LogStore.prune()
-            // 重排未来一个月的提醒：今天签完了就不排今天那条。
-            Task { await ReminderScheduler.reschedule(completedToday: ReminderScheduler.completedTodayLocally()) }
+            // 免责声明没同意之前不启动任何后台动作。
+            guard disclaimerAccepted else { return }
+            bootstrap()
+        }
+        .onChange(of: disclaimerAccepted) { value in
+            // 刚同意：补跑一次启动动作（写版本头、排提醒）。
+            if value { bootstrap() }
         }
         .onChange(of: scenePhase) { phase in
             // 回到前台时补一次「到点还没签完」的检查，同一天只提醒一次。
-            if phase == .active {
-                Task {
-                    // 先按本地状态把今天的提醒对齐（签完了就撤掉），再补一次网络判定。
-                    await ReminderScheduler.reschedule(completedToday: ReminderScheduler.completedTodayLocally())
-                    await MissedReminder.autoCheckIfDue()
-                }
+            guard disclaimerAccepted, phase == .active else { return }
+            Task {
+                // 先按本地状态把今天的提醒对齐（签完了就撤掉），再补一次网络判定。
+                await ReminderScheduler.reschedule(completedToday: ReminderScheduler.completedTodayLocally())
+                await MissedReminder.autoCheckIfDue()
             }
         }
+    }
+
+    /// 启动/同意之后要跑的一次性动作。
+    private func bootstrap() {
+        // 每次启动落一条版本头，看日志就能确认装的是哪一版、什么系统。
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        let system = UIDevice.current.systemVersion
+        let model = UIDevice.current.model
+        LogStore.info("app", "启动 v\(version)(\(build)) · iOS \(system) · \(model)")
+        // 顺手按「日志保留时间」清一次超期日志（每天最多一次）。
+        _ = LogStore.prune()
+        // 重排未来一个月的提醒：今天签完了就不排今天那条。
+        Task { await ReminderScheduler.reschedule(completedToday: ReminderScheduler.completedTodayLocally()) }
     }
 }
