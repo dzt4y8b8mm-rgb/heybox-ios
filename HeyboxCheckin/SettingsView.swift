@@ -44,15 +44,18 @@ struct SettingsView: View {
                 Task { await runUpdateCheck(manual: false) }
             }
             .alert("发现新版本", isPresented: $showUpdateAlert) {
-                Button("下载更新") {
+                Button("下载到本地") {
                     startUpdateDownload()
                 }
-                Button("直接交给 SideStore") {
+                Button("用 SideStore 安装") {
                     installUpdate()
+                }
+                Button("打开下载页") {
+                    if let newVersionURL { openURL(newVersionURL) }
                 }
                 Button("稍后", role: .cancel) {}
             } message: {
-                Text("最新版本 \(newVersion ?? "")，当前 \(UpdateChecker.currentDisplay)。\n\n「下载更新」先把包下到本机，下完弹出分享面板，可以存到文件 App，也可以直接用 SideStore 打开安装；「直接交给 SideStore」则由 SideStore 自己下载并签名安装。")
+                Text("最新版本 \(newVersion ?? "")，当前 \(UpdateChecker.currentDisplay)。\n\n下载到本地：先存到本机，下完弹分享面板，可以存进「文件」App，也能直接交给 SideStore 装。用 SideStore 安装：由 SideStore 自己下载签名安装。")
             }
             .sheet(item: $shareFile) { target in
                 ShareSheet(items: [target.url])
