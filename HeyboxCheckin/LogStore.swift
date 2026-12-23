@@ -104,11 +104,15 @@ enum LogStore {
 
     // MARK: - 保留时间
 
-    /// 保留几天。0 = 不自动清理。
+    /// 可选的保留天数，0 = 永久（不自动清理）。
+    static let retentionOptions = [1, 7, 15, 30, 0]
+
+    /// 保留几天。0 = 不自动清理。旧版本存过 3 / 14 这类值，读的时候归一成 7。
     static var retentionDays: Int {
         get {
             if UserDefaults.standard.object(forKey: retentionKey) == nil { return 7 }
-            return UserDefaults.standard.integer(forKey: retentionKey)
+            let value = UserDefaults.standard.integer(forKey: retentionKey)
+            return retentionOptions.contains(value) ? value : 7
         }
         set {
             UserDefaults.standard.set(newValue, forKey: retentionKey)

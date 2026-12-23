@@ -171,17 +171,17 @@ struct DiagnosticsDetailView: View {
             }
 
             Picker("日志保留时间", selection: $retention) {
-                Text("3 天").tag(3)
+                Text("1 天").tag(1)
                 Text("7 天").tag(7)
-                Text("14 天").tag(14)
+                Text("15 天").tag(15)
                 Text("30 天").tag(30)
-                Text("不自动清理").tag(0)
+                Text("永久").tag(0)
             }
             .pickerStyle(.menu)
             .onChange(of: retention) { value in
                 LogStore.retentionDays = value
                 logLines = LogStore.lineCount
-                flash(value == 0 ? "已改为不自动清理" : "只保留最近 \(value) 天")
+                flash(value == 0 ? "已改为永久保留" : "只保留最近 \(value) 天")
             }
 
             Button(role: .destructive) {
@@ -194,7 +194,7 @@ struct DiagnosticsDetailView: View {
         } header: {
             Text("运行日志")
         } footer: {
-            Text("当前 \(logLines) 行。日志只记接口路径、状态码和错误摘要，pkey、手机号、SESSDATA 这类凭证都打码了。超过保留时间的行会在每天第一次运行时自动删掉。")
+            Text("当前 \(logLines) 行。日志只记接口路径、状态码和错误摘要，pkey、手机号、SESSDATA 这类凭证都打码了。超过保留时间的行会在每天第一次运行时自动删掉，选「永久」就不清理。")
         }
     }
 
