@@ -306,6 +306,8 @@ struct TodayView: View {
             let missed = await MissedReminder.check()
             if missed.isEmpty {
                 await MissedActivityController.end()
+                await ReminderScheduler.cancelToday()
+                await ReminderScheduler.reschedule(completedToday: true)
             } else if MissedReminder.enabled {
                 let total = AccountStore.enabled().count + PlatformAccountStore.enabled().count
                 await MissedActivityController.show(

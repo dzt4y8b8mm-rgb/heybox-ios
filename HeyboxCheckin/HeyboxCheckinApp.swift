@@ -100,11 +100,17 @@ struct RootView: View {
             let system = UIDevice.current.systemVersion
             let model = UIDevice.current.model
             LogStore.info("app", "启动 v\(version)(\(build)) · iOS \(system) · \(model)")
+            // 重排未来一个月的提醒：今天签完了就不排今天那条。
+            Task { await ReminderScheduler.reschedule(completedToday: ReminderScheduler.completedTodayLocally()) }
         }
         .onChange(of: scenePhase) { phase in
             // 回到前台时补一次「到点还没签完」的检查，同一天只提醒一次。
             if phase == .active {
-                Task { await MissedReminder.autoCheckIfDue() }
+                Task {
+                    // 先按本地状态把今天的提醒对齐（签完了就撤掉），再补一次网络判定。
+                    await ReminderScheduler.reschedule(completedToday: ReminderScheduler.completedTodayLocally())
+                    await MissedReminder.autoCheckIfDue()
+                }
             }
         }
     }

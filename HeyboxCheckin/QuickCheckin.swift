@@ -49,6 +49,7 @@ enum QuickCheckin {
 
         if ordered.isEmpty {
             await MissedActivityController.end()
+            await ReminderScheduler.cancelToday()
             return "全部签到完成"
         }
 

@@ -81,10 +81,16 @@ struct SettingsView: View {
                 .onChange(of: reminderEnabled) { value in
                     MissedReminder.enabled = value
                     if value {
-                        Task { _ = await MissedReminder.requestAuthorizationIfNeeded() }
+                        Task {
+                            _ = await MissedReminder.requestAuthorizationIfNeeded()
+                            await ReminderScheduler.reschedule(completedToday: ReminderScheduler.completedTodayLocally())
+                        }
                     } else {
-                        // 关掉提醒就别把「还差几个」一直挂在锁屏上。
-                        Task { await MissedActivityController.end() }
+                        // 关掉提醒就把预约全撤了，也别把「还差几个」挂在锁屏上。
+                        Task {
+                            await ReminderScheduler.cancelScheduled()
+                            await MissedActivityController.end()
+                        }
                     }
                 }
 
@@ -92,6 +98,7 @@ struct SettingsView: View {
                 DatePicker("提醒时间", selection: $reminderTime, displayedComponents: .hourAndMinute)
                     .onChange(of: reminderTime) { value in
                         MissedReminder.timeDate = value
+                        Task { await ReminderScheduler.reschedule(completedToday: ReminderScheduler.completedTodayLocally()) }
                     }
 
                 Toggle("锁屏实时活动", isOn: $liveActivityEnabled)
@@ -116,7 +123,7 @@ struct SettingsView: View {
         } header: {
             Text("签到提醒")
         } footer: {
-            Text("到点后检查所有启用账号：小黑盒看服务端任务列表，其它平台看今天的执行记录。有没完成的就发一条通知，同时挂一条锁屏实时活动（灵动岛也会显示「还差几个」）。全部签完会自动收掉。\n\niOS 不允许 App 自己在后台准点醒来，所以真正按时的触发要在「快捷指令 → 自动化」里加一条：每天 \(reminderTime.formatted(date: .omitted, time: .shortened)) 运行「检查未完成签到」。打开 App 时也会补查一次，同一天只提醒一次。")
+            Text("到点提醒不需要快捷指令：App 每次打开都会把未来一个月的提醒提前预约好，到点由系统自己弹，App 不用在运行。今天全部签完会撤掉今天那条；没签完就按时响。\n\n打开过 App 会记住当天状态；跨过零点自动按新的一天算，默认是未签到。\n\n想额外要「还差几个账号」这种具体内容，可以在「快捷指令 → 自动化」里加一条每天 \(reminderTime.formatted(date: .omitted, time: .shortened)) 运行「检查未完成签到」，它会在通知里列出未完成的账号。")
         }
     }
 

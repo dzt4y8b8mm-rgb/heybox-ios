@@ -100,8 +100,11 @@ enum MissedReminder {
         markCheckedToday()
         if items.isEmpty {
             await MissedActivityController.end()
+            await ReminderScheduler.cancelToday()
             return "全部签到完成"
         }
+        // 还有没签完的，把今天的预约补回去（万一之前被撤掉了）。
+        await ReminderScheduler.reschedule(completedToday: false)
         await showActivity(items)
         await post(items)
         return "还有 \(items.count) 个账号未完成，已提醒：\n"
@@ -120,10 +123,12 @@ enum MissedReminder {
         markCheckedToday()
         guard !items.isEmpty else {
             await MissedActivityController.end()
+            await ReminderScheduler.cancelToday()
             return
         }
         await showActivity(items)
-        await post(items)
+        // 准点那条已经由系统预约弹过，这里不再补发通知，避免同一天响两次。
+        await ReminderScheduler.reschedule(completedToday: false)
     }
 
     /// 把未完成项推到锁屏 / 灵动岛的实时活动上（通知权限没开也能显示）。
