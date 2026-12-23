@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var newIPAURL: URL?
     @State private var shareFile: ShareTarget?
     @State private var showUpdateAlert = false
+    @State private var showInterruptAlert = false
 
     @ObservedObject private var downloads = DownloadCenter.shared
 
@@ -44,15 +45,23 @@ struct SettingsView: View {
                 Task { await runUpdateCheck(manual: false) }
             }
             .alert("发现新版本", isPresented: $showUpdateAlert) {
-                Button("下载到本地") {
-                    startUpdateDownload()
+                Button(downloads.isDownloading ? "重新下载（会中断当前）" : "下载到本地") {
+                    beginUpdateDownload()
                 }
                 Button("打开下载页") {
                     if let newVersionURL { openURL(newVersionURL) }
                 }
                 Button("稍后", role: .cancel) {}
             } message: {
-                Text("最新版本 \(newVersion ?? "")，当前 \(UpdateChecker.currentDisplay)。\n\n下载到本地：包存进本机，下完弹分享面板，选「SideStore」就能装上。直接跳 SideStore 下载那条路在 SideStore 0.7 上会报 bundle id 不符，已经不走了。")
+                Text(updateAlertMessage)
+            }
+            .alert("正在下载", isPresented: $showInterruptAlert) {
+                Button("中断并重新下载", role: .destructive) {
+                    interruptAndDownload()
+                }
+                Button("继续当前下载", role: .cancel) {}
+            } message: {
+                Text("现在正在下 \(downloads.active?.name ?? "另一个包")（\(activePercentText)）。\n\n重新下载会先把这一个丢掉，已经下好的部分不会保留。")
             }
             .sheet(item: $shareFile) { target in
                 ShareSheet(items: [target.url])
@@ -242,6 +251,44 @@ struct SettingsView: View {
         }
     }
 
+    private var activePercentText: String {
+        guard let active = downloads.active else { return "刚开始" }
+        return active.progress >= 0 ? "\(Int(active.progress * 100))%" : "正在连接"
+    }
+
+    private var updateAlertMessage: String {
+        let head = "最新版本 \(newVersion ?? "")，当前 \(UpdateChecker.currentDisplay)。"
+        let busy = downloads.isDownloading
+            ? "\n\n注意：现在正在下 \(downloads.active?.name ?? "另一个包")（\(activePercentText)），点下载会先问你要不要打断它。"
+            : ""
+        return head + busy + "\n\n下载到本地：包存进本机，下完弹分享面板，选「SideStore」就能装上。直接跳 SideStore 下载那条路在 SideStore 0.7 上会报 bundle id 不符，已经不走了。"
+    }
+
+    /// 下载入口：正在下载就先问一句，别把没下完的包默默顶掉。
+    private func beginUpdateDownload() {
+        if downloads.isDownloading {
+            showInterruptAlert = true
+        } else {
+            startUpdateDownload()
+        }
+    }
+
+    /// 用户确认打断：先取消，等旧任务的回调把 active 清掉再开始新的。
+    private func interruptAndDownload(retry: Int = 0) {
+        guard retry < 6 else {
+            flash("上一个下载没停下来，稍后再试")
+            return
+        }
+        if downloads.isDownloading {
+            if retry == 0 { downloads.cancel() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                interruptAndDownload(retry: retry + 1)
+            }
+        } else {
+            startUpdateDownload()
+        }
+    }
+
     private func runUpdateCheck(manual: Bool) async {
         guard !checkingUpdate else { return }
         checkingUpdate = true
@@ -270,6 +317,10 @@ struct SettingsView: View {
 
     /// 先把包下到本机，下完弹分享面板，让用户自己选存哪儿或用什么装。
     private func startUpdateDownload() {
+        guard !downloads.isDownloading else {
+            showInterruptAlert = true
+            return
+        }
         guard let ipa = newIPAURL else {
             if let newVersionURL { openURL(newVersionURL) }
             flash("这个版本没找到 IPA，已打开下载页")
