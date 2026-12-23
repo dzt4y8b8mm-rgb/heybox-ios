@@ -43,6 +43,7 @@ enum PlatformCheckinService {
     /// 跑所有启用的平台账号，返回一行一条的摘要（没有账号时返回空串）。
     static func runAll(
         onAccount: ((String) -> Void)? = nil,
+        onAccountEnd: ((String) -> Void)? = nil,
         onStep: (@Sendable (String, String, TaskStatus) -> Void)? = nil
     ) async -> String {
         let accounts = PlatformAccountStore.enabled()
@@ -67,6 +68,7 @@ enum PlatformCheckinService {
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             LogStore.info("平台", "结束 \(account.platform.label)｜\(account.display) \(ms)ms success=\(result.success) tasks=\(Self.describe(result.tasks)) 摘要=\(result.summary.replacingOccurrences(of: "\n", with: " / "))")
             lines.append("\(account.platform.label)｜\(account.display)：\(result.summary)")
+            onAccountEnd?(account.id)
         }
         return lines.joined(separator: "\n")
     }

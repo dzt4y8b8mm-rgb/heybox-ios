@@ -37,7 +37,8 @@ struct TodayView: View {
                                         done: heyboxDone(account),
                                         total: heyboxTotal(account),
                                         time: recordTime(account.id),
-                                        refreshing: state.refreshing.contains(account.id)
+                                        refreshing: state.refreshing.contains(account.id),
+                                        phase: rowPhase(account.id)
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -56,7 +57,8 @@ struct TodayView: View {
                                         done: platformDone(account),
                                         total: platformTotal(account),
                                         time: platformTime(account.id),
-                                        refreshing: false
+                                        refreshing: state.refreshing.contains(account.id),
+                                        phase: rowPhase(account.id)
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -312,6 +314,13 @@ struct TodayView: View {
         return TodayFormat.time(record.updatedAt)
     }
 
+    /// 一眼看账号此刻在干什么：正在跑 / 排队 / 空闲。
+    private func rowPhase(_ id: String) -> AccountRunPhase {
+        if state.executingAccounts.contains(id) { return .running }
+        if state.waitingAccounts.contains(id) { return .waiting }
+        return .idle
+    }
+
     private func runAll() {
         running = true
         message = nil
@@ -328,17 +337,38 @@ struct TodayView: View {
         }
 
         let appState = state
+        let allIds = heyboxAccounts.map(\.id) + platformAccounts.map(\.id)
+        state.beginQueue(allIds)
+
         Task {
-            let heyboxText = await CheckinService.runAll { accountId, step in
-                Task { @MainActor in
-                    appState.setStep(accountId, slot: step.kind.rawValue, status: step.status)
+            let heyboxText = await CheckinService.runAll(
+                onAccountStart: { accountId in
+                    Task { @MainActor in appState.markRunning(accountId) }
+                },
+                onAccountEnd: { accountId in
+                    Task { @MainActor in
+                        appState.markFinished(accountId)
+                    }
+                },
+                onStep: { accountId, step in
+                    Task { @MainActor in
+                        appState.setStep(accountId, slot: step.kind.rawValue, status: step.status)
+                    }
                 }
-            }
-            let platformText = await PlatformCheckinService.runAll { accountId, slot, status in
-                Task { @MainActor in
-                    appState.setStep(accountId, slot: slot, status: status)
+            )
+            let platformText = await PlatformCheckinService.runAll(
+                onAccount: { accountId in
+                    Task { @MainActor in appState.markRunning(accountId) }
+                },
+                onAccountEnd: { accountId in
+                    Task { @MainActor in appState.markFinished(accountId) }
+                },
+                onStep: { accountId, slot, status in
+                    Task { @MainActor in
+                        appState.setStep(accountId, slot: slot, status: status)
+                    }
                 }
-            }
+            )
             records = RecordStore.all()
             state.recordVersion += 1
             reload()
@@ -361,12 +391,18 @@ struct TodayView: View {
                     items: missed.map { "\($0.label)：\($0.detail)" }
                 )
             }
+            state.endQueue()
             running = false
         }
     }
 }
 
 /// 今天页的账号行：左边竖条表示完成度，右边是勾或圈 + 今日执行时间。
+/// 一键执行时账号行的状态：排队 / 正在跑 / 空闲。
+enum AccountRunPhase {
+    case idle, waiting, running
+}
+
 struct AccountRowCard: View {
 
     let account: StoredAccount
@@ -375,6 +411,7 @@ struct AccountRowCard: View {
     let total: Int
     let time: String?
     let refreshing: Bool
+    var phase: AccountRunPhase = .idle
 
     private var barColor: Color {
         if total > 0 && done >= total { return .green }
@@ -413,8 +450,12 @@ struct AccountRowCard: View {
 
             Spacer(minLength: 6)
 
-            if refreshing {
+            if refreshing || phase == .running {
                 ProgressView().controlSize(.mini)
+            } else if phase == .waiting {
+                Text("等待")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             } else if total > 0 && done >= total {
                 Image(systemName: "checkmark")
                     .font(.system(size: 11, weight: .bold))

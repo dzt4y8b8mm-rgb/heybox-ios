@@ -166,24 +166,31 @@ struct RecordView: View {
         }
     }
 
+    /// 卡片副标题：今天有记录就说今天；今天还没跑就说最近一次是哪天，别把有历史写成「还没有记录」。
     private func platformSubtitle(_ account: PlatformAccount) -> String {
-        guard let today = PlatformRecordStore.today(account: account.id) else {
+        let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+        if let today = PlatformRecordStore.today(account: account.id) {
+            let p = today.progress(in: slots)
+            return (p.total > 0 && p.done >= p.total) ? "今天已完成 \(p.done)/\(p.total)" : "今天完成 \(p.done)/\(p.total)"
+        }
+        guard let latest = PlatformRecordStore.records(account: account.id).first else {
             return "还没有记录"
         }
-        let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
-        let total = slots.count
-        let done = today.doneCount(in: slots)
-        if total > 0 && done >= total { return "最近一次已完成" }
-        return "今天完成 \(done)/\(total)"
+        let p = latest.progress(in: slots)
+        return "\(latest.day.suffix(5)) 完成 \(p.done)/\(p.total)"
     }
 
     private func subtitle(_ id: String) -> String {
-        guard let today = RecordStats.todayRecord(id, records: records) else {
+        let total = TaskPrefs.taskTotal(account: id)
+        if let today = RecordStats.todayRecord(id, records: records) {
+            let done = TaskPrefs.doneCount(today, account: id)
+            return (total > 0 && done >= total) ? "今天已完成 \(done)/\(total)" : "今天完成 \(done)/\(total)"
+        }
+        guard let latest = records.filter({ $0.account == id }).max(by: { $0.day < $1.day }) else {
             return "还没有记录"
         }
-        let total = TaskPrefs.taskTotal(account: id)
-        let done = TaskPrefs.doneCount(today, account: id)
-        return (total > 0 && done >= total) ? "最近一次已完成" : "今天完成 \(done)/\(total)"
+        let done = TaskPrefs.doneCount(latest, account: id)
+        return "\(latest.day.suffix(5)) 完成 \(done)/\(total)"
     }
 }
 

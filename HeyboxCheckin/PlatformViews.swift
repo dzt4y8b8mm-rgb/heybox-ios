@@ -216,6 +216,7 @@ struct PlatformAccountRow: View {
     let total: Int
     let time: String?
     let refreshing: Bool
+    var phase: AccountRunPhase = .idle
 
     private var barColor: Color {
         if total > 0 && done >= total { return .green }
@@ -256,8 +257,12 @@ struct PlatformAccountRow: View {
 
             Spacer(minLength: 6)
 
-            if refreshing {
+            if refreshing || phase == .running {
                 ProgressView().controlSize(.mini)
+            } else if phase == .waiting {
+                Text("等待")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             } else if total > 0 && done >= total {
                 Image(systemName: "checkmark")
                     .font(.system(size: 11, weight: .bold))

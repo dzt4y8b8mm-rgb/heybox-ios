@@ -16,6 +16,42 @@ struct DayRecord: Codable, Identifiable {
 
     var id: String { "\(account)-\(day)" }
 
+    /// 旧版本写下的记录可能少字段，缺的按默认值补上，别让整批历史因为一条解码失败全丢掉。
+    init(account: String, day: String, signDone: Bool, postDone: Bool, commentDone: Bool,
+         gameDone: Bool, coin: Int64, exp: Int64, streak: Int64, message: String, updatedAt: Date) {
+        self.account = account
+        self.day = day
+        self.signDone = signDone
+        self.postDone = postDone
+        self.commentDone = commentDone
+        self.gameDone = gameDone
+        self.coin = coin
+        self.exp = exp
+        self.streak = streak
+        self.message = message
+        self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case account, day, signDone, postDone, commentDone, gameDone
+        case coin, exp, streak, message, updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        account = try c.decodeIfPresent(String.self, forKey: .account) ?? ""
+        day = try c.decodeIfPresent(String.self, forKey: .day) ?? ""
+        signDone = try c.decodeIfPresent(Bool.self, forKey: .signDone) ?? false
+        postDone = try c.decodeIfPresent(Bool.self, forKey: .postDone) ?? false
+        commentDone = try c.decodeIfPresent(Bool.self, forKey: .commentDone) ?? false
+        gameDone = try c.decodeIfPresent(Bool.self, forKey: .gameDone) ?? false
+        coin = try c.decodeIfPresent(Int64.self, forKey: .coin) ?? 0
+        exp = try c.decodeIfPresent(Int64.self, forKey: .exp) ?? 0
+        streak = try c.decodeIfPresent(Int64.self, forKey: .streak) ?? 0
+        message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
+        updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)).flatMap { $0 } ?? Date()
+    }
+
     func done(_ kind: TaskKind) -> Bool {
         switch kind {
         case .sign: return signDone
@@ -55,7 +91,8 @@ enum RecordStore {
               let list = try? JSONDecoder().decode([DayRecord].self, from: data) else {
             return []
         }
-        return list.sorted { $0.day > $1.day }
+        // 账号或日期为空的记录是坏数据，留着会干扰排序和统计。
+        return list.filter { !$0.account.isEmpty && !$0.day.isEmpty }.sorted { $0.day > $1.day }
     }
 
     /// 把一次执行结果合并进当天的记录。

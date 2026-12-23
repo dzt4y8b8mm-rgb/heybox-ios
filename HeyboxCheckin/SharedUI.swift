@@ -91,7 +91,9 @@ enum RecordStats {
 
     /// 连续「四件全完成」的天数。今天还没完成时从昨天往前数，不打断连击。
     static func streak(_ account: String, records: [DayRecord]) -> Int {
-        let doneDays = Set(records.filter { $0.account == account && $0.allDone }.map { $0.day })
+        let doneDays = Set(records
+            .filter { $0.account == account && TaskPrefs.isComplete($0, account: account) }
+            .map { $0.day })
         guard !doneDays.isEmpty else { return 0 }
 
         var count = 0
@@ -115,7 +117,9 @@ enum RecordStats {
     /// 本月四件全完成的天数。
     static func monthDone(_ account: String, records: [DayRecord]) -> Int {
         let prefix = RecordStore.todayKey().prefix(7)   // yyyy-MM
-        return records.filter { $0.account == account && $0.allDone && $0.day.hasPrefix(prefix) }.count
+        return records.filter {
+            $0.account == account && $0.day.hasPrefix(prefix) && TaskPrefs.isComplete($0, account: account)
+        }.count
     }
 }
 
@@ -133,7 +137,9 @@ struct WeekStrip: View {
         HStack(spacing: 6) {
             ForEach(days, id: \.self) { day in
                 let key = RecordStore.todayKey(day)
-                let done = records.first { $0.account == accountId && $0.day == key }?.allDone ?? false
+                let done = records
+                    .first { $0.account == accountId && $0.day == key }
+                    .map { TaskPrefs.isComplete($0, account: accountId) } ?? false
                 let isToday = Calendar.current.isDateInToday(day)
 
                 VStack(spacing: 7) {

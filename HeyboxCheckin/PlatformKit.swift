@@ -472,6 +472,31 @@ struct PlatformDailyRecord: Codable, Identifiable {
 
     var id: String { "\(account)-\(day)" }
 
+    init(account: String, day: String, tasks: [String: String], summary: String,
+         balance: Int64?, updatedAt: Date) {
+        self.account = account
+        self.day = day
+        self.tasks = tasks
+        self.summary = summary
+        self.balance = balance
+        self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case account, day, tasks, summary, balance, updatedAt
+    }
+
+    /// 缺字段按默认值补，避免旧记录整批解码失败被当成「没有记录」。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        account = try c.decodeIfPresent(String.self, forKey: .account) ?? ""
+        day = try c.decodeIfPresent(String.self, forKey: .day) ?? ""
+        tasks = try c.decodeIfPresent([String: String].self, forKey: .tasks) ?? [:]
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        balance = try c.decodeIfPresent(Int64.self, forKey: .balance)
+        updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)).flatMap { $0 } ?? Date()
+    }
+
     var doneCount: Int { tasks.values.filter { $0 == PlatformTaskState.finish.rawValue }.count }
 
     /// 只看启用的任务槽：关掉的任务不该拖累分母。
@@ -520,7 +545,7 @@ enum PlatformRecordStore {
               let list = try? JSONDecoder().decode([PlatformDailyRecord].self, from: data) else {
             return []
         }
-        return list.sorted { $0.day > $1.day }
+        return list.filter { !$0.account.isEmpty && !$0.day.isEmpty }.sorted { $0.day > $1.day }
     }
 
     static func records(account: String) -> [PlatformDailyRecord] {

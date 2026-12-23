@@ -40,6 +40,31 @@ final class AppState: ObservableObject {
     /// 一键执行开始时先把要跑的槽全置成 pending（界面显示「等待」），跑到哪一项就改哪一项。
     @Published var stepPhases: [String: [String: TaskStatus]] = [:]
 
+    /// 一键执行时「正在跑」的账号（右侧转圈）。
+    @Published var executingAccounts: Set<String> = []
+    /// 一键执行时还在排队、没轮到的账号（右侧显示「等待」）。
+    @Published var waitingAccounts: Set<String> = []
+
+    func beginQueue(_ ids: [String]) {
+        waitingAccounts = Set(ids)
+        executingAccounts = []
+    }
+
+    func markRunning(_ id: String) {
+        waitingAccounts.remove(id)
+        executingAccounts.insert(id)
+    }
+
+    func markFinished(_ id: String) {
+        executingAccounts.remove(id)
+        waitingAccounts.remove(id)
+    }
+
+    func endQueue() {
+        executingAccounts = []
+        waitingAccounts = []
+    }
+
     func prepareSteps(_ accountId: String, slots: [String]) {
         var map = stepPhases[accountId] ?? [:]
         for slot in slots { map[slot] = .pending }

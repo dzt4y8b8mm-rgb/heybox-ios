@@ -38,11 +38,18 @@ enum TaskPrefs {
         1 + TaskKind.allCases.filter { $0 != .sign && isEnabled($0, account: account) }.count
     }
 
-    /// 一条记录里的完成数。
+    /// 一条记录里的完成数：签到做了算 1，分享任务只算开着的。
     static func doneCount(_ record: DayRecord, account: String) -> Int {
-        1 + TaskKind.allCases.filter {
+        let sign = record.signDone ? 1 : 0
+        return sign + TaskKind.allCases.filter {
             $0 != .sign && isEnabled($0, account: account) && record.done($0)
         }.count
+    }
+
+    /// 那天是否「开着的任务全做完了」。关掉的任务不算欠账。
+    static func isComplete(_ record: DayRecord, account: String) -> Bool {
+        let total = taskTotal(account: account)
+        return total > 0 && doneCount(record, account: account) >= total
     }
 
     static func remove(account: String) {
