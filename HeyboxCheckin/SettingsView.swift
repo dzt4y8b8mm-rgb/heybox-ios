@@ -4,10 +4,17 @@ import UIKit
 /// 「设置」页：签到提醒 + 两个二级入口（诊断 / 关于）。
 struct SettingsView: View {
 
+    @Environment(\.openURL) private var openURL
+
     @State private var reminderEnabled = false
     @State private var reminderTime = Date()
     @State private var liveActivityEnabled = true
     @State private var toast: String?
+
+    @State private var checkingUpdate = false
+    @State private var newVersion: String?
+    @State private var newVersionURL: URL?
+    @State private var showUpdateAlert = false
 
     private var versionText: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -20,6 +27,7 @@ struct SettingsView: View {
             Form {
                 reminderSection
                 entrySection
+                updateSection
                 footerSection
             }
             .navigationTitle("设置")
@@ -27,6 +35,16 @@ struct SettingsView: View {
                 reminderEnabled = MissedReminder.enabled
                 reminderTime = MissedReminder.timeDate
                 liveActivityEnabled = MissedActivityController.enabled
+                // 一天最多查一次；有新版本就把状态亮出来，不弹窗。
+                Task { await runUpdateCheck(manual: false) }
+            }
+            .alert("发现新版本", isPresented: $showUpdateAlert) {
+                Button("去看看") {
+                    if let newVersionURL { openURL(newVersionURL) }
+                }
+                Button("稍后", role: .cancel) {}
+            } message: {
+                Text("最新版本 \(newVersion ?? "")，当前 \(UpdateChecker.currentDisplay)。")
             }
             .overlay(alignment: .bottom) {
                 if let toast {
@@ -135,6 +153,73 @@ struct SettingsView: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    // MARK: - 检查更新
+
+    private var updateSection: some View {
+        Section {
+            Button {
+                Task { await runUpdateCheck(manual: true) }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.orange)
+                        .frame(width: 22)
+                    Text("检查更新")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    if checkingUpdate {
+                        ProgressView().controlSize(.mini)
+                    } else if let newVersion {
+                        Text("有新版本 \(newVersion)")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text(UpdateChecker.currentDisplay)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } footer: {
+            Text("从 GitHub Releases 查最新版本。打开设置时自动查一次，一天最多一次；点上面前往手动查。")
+        }
+    }
+
+    private func runUpdateCheck(manual: Bool) async {
+        guard !checkingUpdate else { return }
+        checkingUpdate = true
+        defer { checkingUpdate = false }
+
+        let status = manual ? await UpdateChecker.check() : await UpdateChecker.checkIfStale()
+        guard let status else { return }
+
+        switch status {
+        case .upToDate:
+            newVersion = nil
+            newVersionURL = nil
+            if manual { flash("已是最新版本 \(UpdateChecker.currentDisplay)") }
+        case .newer(let version, let url):
+            newVersion = version
+            newVersionURL = url
+            LogStore.info("update", "发现新版本 \(version)，当前 \(UpdateChecker.currentDisplay)")
+            if manual { showUpdateAlert = true }
+        case .failed(let message):
+            LogStore.warn("update", "检查更新失败：\(message)")
+            if manual { flash("检查失败：\(message)") }
+        }
+    }
+
+    private func flash(_ text: String) {
+        toast = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            if toast == text { toast = nil }
+        }
     }
 
     private var footerSection: some View {
