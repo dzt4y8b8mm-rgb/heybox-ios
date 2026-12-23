@@ -99,7 +99,7 @@ struct PlatformRecordView: View {
     }
 
     private var todayStat: String {
-        let p = PlatformRecordStore.today(account: accountId)?.progress(in: slots) ?? (0, total)
+        let p = PlatformRecordStore.today(account: accountId)?.progress(in: slots) ?? (done: 0, total: total)
         return "\(p.done)/\(p.total)"
     }
 

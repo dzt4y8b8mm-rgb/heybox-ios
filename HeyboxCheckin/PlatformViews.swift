@@ -611,7 +611,7 @@ struct PlatformWeekStrip: View {
             ForEach(days, id: \.self) { day in
                 let key = PlatformRecordStore.todayKey(day)
                 let record = records.first { $0.account == account && $0.day == key }
-                let p = record?.progress(in: slots) ?? (0, total)
+                let p = record?.progress(in: slots) ?? (done: 0, total: total)
                 let done = p.total > 0 && p.done >= p.total
                 let isToday = Calendar.current.isDateInToday(day)
 
