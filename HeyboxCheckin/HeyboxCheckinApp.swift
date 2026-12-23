@@ -125,6 +125,10 @@ struct RootView: View {
             guard stage == .done else { return }
             bootstrap()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .replayOnboarding)) { _ in
+            // 诊断页里点了「重看首次开屏提示」：标记已被清掉，这里直接把流程拉回第一步。
+            withAnimation(.easeInOut(duration: 0.25)) { stage = .disclaimer }
+        }
         .onChange(of: stage) { value in
             // 引导流程刚走完：补跑一次启动动作（写版本头、排提醒）。
             if value == .done { bootstrap() }

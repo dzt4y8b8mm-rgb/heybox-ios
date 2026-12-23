@@ -143,10 +143,18 @@ struct DiagnosticsDetailView: View {
             } label: {
                 Label("关闭实时活动", systemImage: "rectangle.slash")
             }
+
+            Button {
+                FirstLaunchView.reset()
+                PermissionOnboardingView.reset()
+                NotificationCenter.default.post(name: .replayOnboarding, object: nil)
+            } label: {
+                Label("重看首次开屏提示", systemImage: "arrow.counterclockwise")
+            }
         } header: {
             Text("调试")
         } footer: {
-            Text("模拟通知 5 秒后弹出，用来确认通知通道没被系统掐掉；实时活动按钮会无视「锁屏实时活动」开关，直接拉一条测试卡片。")
+            Text("模拟通知 5 秒后弹出，用来确认通知通道没被系统掐掉；实时活动按钮会无视「锁屏实时活动」开关，直接拉一条测试卡片。\n\n「重看首次开屏提示」会清掉已同意标记，立刻重播免责声明和权限引导；走完流程还会重新写回标记，不会每次启动都弹。")
         }
     }
 

@@ -28,6 +28,10 @@ struct PermissionOnboardingView: View {
         UserDefaults.standard.bool(forKey: seenKey)
     }
 
+    static func reset() {
+        UserDefaults.standard.removeObject(forKey: seenKey)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {

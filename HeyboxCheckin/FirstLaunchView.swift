@@ -1,5 +1,10 @@
 import SwiftUI
 
+extension Notification.Name {
+    /// 诊断页触发：重看首次开屏的两步引导（免责声明 → 权限）。
+    static let replayOnboarding = Notification.Name("cn.heybox.checkin.replay-onboarding")
+}
+
 /// 首次启动的免责声明：倒计时 5 秒，读完了才能点「同意」。
 /// 顺序按需求排：先说是豆包 AI 写的，再说完全开源免费，最后才是免责条款。
 struct FirstLaunchView: View {
@@ -115,6 +120,12 @@ struct FirstLaunchView: View {
 
     static var hasAccepted: Bool {
         UserDefaults.standard.bool(forKey: acceptedKey)
+    }
+
+    /// 清掉「已同意」的标记，下次进 App 会重新弹。
+    static func reset() {
+        UserDefaults.standard.removeObject(forKey: acceptedKey)
+        LogStore.info("app", "重置免责声明标记（重看开屏提示）")
     }
 
     // MARK: 组件
