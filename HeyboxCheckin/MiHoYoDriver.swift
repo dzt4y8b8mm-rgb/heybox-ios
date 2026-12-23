@@ -341,7 +341,7 @@ struct MiHoYoDriver: PlatformDriver {
 
         if !games.isEmpty, !hasLToken {
             for game in games {
-                tasks[game.rawValue] = .executed
+                tasks[game.rawValue] = .skip
                 onStep?(game.rawValue, .skipped)
             }
             notes.append("游戏签到要 ltoken，用网页登录补一次")
@@ -351,7 +351,7 @@ struct MiHoYoDriver: PlatformDriver {
                 do {
                     let bound = try await Self.fetchRoles(game, cookies: cookies)
                     if bound.isEmpty {
-                        tasks[game.rawValue] = .executed
+                        tasks[game.rawValue] = .skip
                         onStep?(game.rawValue, .skipped)
                         notes.append("\(game.label) 没有绑定角色")
                         continue

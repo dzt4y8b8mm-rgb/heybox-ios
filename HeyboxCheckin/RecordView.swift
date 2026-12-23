@@ -77,9 +77,9 @@ struct RecordView: View {
                                         account: account,
                                         streak: PlatformRecordStore.streak(
                                             account: account.id,
-                                            total: PlatformTaskPrefs.enabledSlots(
+                                            slots: PlatformTaskPrefs.enabledSlots(
                                                 account.platform, account: account.id
-                                            ).count
+                                            )
                                         ),
                                         subtitle: platformSubtitle(account)
                                     )

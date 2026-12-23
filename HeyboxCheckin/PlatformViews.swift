@@ -367,9 +367,15 @@ struct PlatformDetailView: View {
         PlatformTaskPrefs.enabledSlots(platform, account: accountId)
     }
 
-    private var totalSlots: Int { enabledSlots.count }
+    /// 分母按今天的记录算：没开通大会员、没绑角色这类跳过的项要剔掉。
+    private var progressNow: (done: Int, total: Int) {
+        guard let record else { return (0, enabledSlots.count) }
+        return record.progress(in: enabledSlots)
+    }
 
-    private var doneSlots: Int { record?.doneCount(in: enabledSlots) ?? 0 }
+    private var totalSlots: Int { progressNow.total }
+
+    private var doneSlots: Int { progressNow.done }
 
     private func header(_ account: PlatformAccount) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -425,8 +431,9 @@ struct PlatformDetailView: View {
     }
 
     private func taskRow(_ account: PlatformAccount, slot: String) -> some View {
-        let done = record?.isDone(slot) ?? false
-        let enabled = PlatformTaskPrefs.isEnabled(account.platform, account: account.id, slot: slot)
+        let enabled = enabledSlots.contains(slot)
+        let skipped = record?.isSkipped(slot) ?? false
+        let done = enabled && !skipped && (record?.isDone(slot) ?? false)
         let phase = state.stepPhase(account.id, slot: slot)
 
         return HStack(spacing: 8) {
@@ -434,7 +441,9 @@ struct PlatformDetailView: View {
                 .font(.subheadline)
                 .foregroundStyle(enabled ? .primary : .secondary)
 
-            if phase == .running {
+            if !enabled || skipped {
+                // 这项今天不参与，不加勾也不加叉，避免和上面的 2/3 打架。
+            } else if phase == .running {
                 ProgressView().controlSize(.mini)
             } else if phase == .failed {
                 Image(systemName: "xmark.circle.fill")
@@ -448,13 +457,27 @@ struct PlatformDetailView: View {
 
             Spacer()
 
-            // 详情页只读：显示任务状态。开关到账号页左滑的「任务」或设置里改。
-            Text(phaseLabel(phase, done: done))
+            // 详情页只读：显示任务状态。
+            Text(rowLabel(enabled: enabled, skipped: skipped, phase: phase, done: done))
                 .font(.footnote)
-                .foregroundStyle(phaseColor(phase, done: done))
+                .foregroundStyle(rowColor(enabled: enabled, skipped: skipped, phase: phase, done: done))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
+    }
+
+    /// 未参与 / 跳过 / 已完成 / 未完成。
+    /// 未启用和跳过都不进分母，所以这里单独给文案，别让用户以为漏了一项。
+    private func rowLabel(enabled: Bool, skipped: Bool, phase: TaskStatus?, done: Bool) -> String {
+        if !enabled { return "未开启" }
+        if skipped || phase == .skipped { return "不适用" }
+        return phaseLabel(phase, done: done)
+    }
+
+    private func rowColor(enabled: Bool, skipped: Bool, phase: TaskStatus?, done: Bool) -> Color {
+        if !enabled { return .secondary }
+        if skipped || phase == .skipped { return .secondary }
+        return phaseColor(phase, done: done)
     }
 
     /// 一项任务此刻的文案：执行中的转圈、已完成打勾、还没轮到就是「等待」。
@@ -588,7 +611,8 @@ struct PlatformWeekStrip: View {
             ForEach(days, id: \.self) { day in
                 let key = PlatformRecordStore.todayKey(day)
                 let record = records.first { $0.account == account && $0.day == key }
-                let done = total > 0 && (record?.doneCount(in: slots) ?? 0) >= total
+                let p = record?.progress(in: slots) ?? (0, total)
+                let done = p.total > 0 && p.done >= p.total
                 let isToday = Calendar.current.isDateInToday(day)
 
                 VStack(spacing: 7) {

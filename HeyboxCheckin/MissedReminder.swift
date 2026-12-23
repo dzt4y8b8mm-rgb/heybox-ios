@@ -79,10 +79,12 @@ enum MissedReminder {
         for account in PlatformAccountStore.enabled() {
             let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
             guard !slots.isEmpty else { continue }
-            let done = PlatformRecordStore.today(account: account.id)?.doneCount(in: slots) ?? 0
-            if done < slots.count {
+            // 分母剔除今天标记跳过的项（没开通大会员、没绑角色），否则永远提示差一项。
+            let p = PlatformRecordStore.today(account: account.id)?.progress(in: slots)
+                ?? (done: 0, total: slots.count)
+            if p.done < p.total {
                 let label = "\(account.platform.label)｜\(account.display)"
-                let detail = done == 0 ? "今天还没执行" : "还差 \(slots.count - done) 项"
+                let detail = p.done == 0 ? "今天还没执行" : "还差 \(p.total - p.done) 项"
                 missed.append(Missed(label: label, detail: detail))
             }
         }

@@ -222,6 +222,9 @@ enum PlatformTaskState: String, Codable {
     case waiting
     case executed
     case finish
+    /// 这一项今天跑不了（没开通大会员、没绑角色、任务被默认关掉）。
+    /// 不算失败，也不该算进完成度的分母。
+    case skip
 
     var isDone: Bool { self == .finish }
 }
@@ -478,6 +481,22 @@ struct PlatformDailyRecord: Codable, Identifiable {
         tasks.filter { slots.contains($0.key) && $0.value == PlatformTaskState.finish.rawValue }.count
     }
 
+    /// 今天不适用（跳过）的槽，分母里要剔掉，否则没开通大会员的账号永远差一项。
+    func isSkipped(_ slot: String) -> Bool {
+        tasks[slot] == PlatformTaskState.skip.rawValue
+    }
+
+    /// 真正计入分母的槽：启用且今天没有标记跳过。
+    func countedSlots(_ slots: Set<String>) -> Set<String> {
+        Set(slots.filter { !isSkipped($0) })
+    }
+
+    /// 今日进度（分子/分母）。分母已经剔掉跳过的项。
+    func progress(in slots: Set<String>) -> (done: Int, total: Int) {
+        let counted = countedSlots(slots)
+        return (doneCount(in: counted), counted.count)
+    }
+
     func isDone(_ slot: String) -> Bool { tasks[slot] == PlatformTaskState.finish.rawValue }
 }
 
@@ -527,6 +546,11 @@ enum PlatformRecordStore {
         for (slot, state) in result.tasks where state == .finish {
             record.tasks[slot] = PlatformTaskState.finish.rawValue
         }
+        for (slot, state) in result.tasks where state == .skip {
+            if record.tasks[slot] != PlatformTaskState.finish.rawValue {
+                record.tasks[slot] = PlatformTaskState.skip.rawValue
+            }
+        }
         for (slot, state) in result.tasks where state == .executed {
             if record.tasks[slot] != PlatformTaskState.finish.rawValue {
                 record.tasks[slot] = PlatformTaskState.executed.rawValue
@@ -547,10 +571,18 @@ enum PlatformRecordStore {
         return record
     }
 
-    /// 连续「全部任务完成」的天数，今天没完成不算断。
-    static func streak(account: String, total: Int) -> Int {
-        guard total > 0 else { return 0 }
-        let doneDays = Set(records(account: account).filter { $0.doneCount >= total }.map { $0.day })
+    /// 连续「今天该做的都做完」的天数，今天没完成不算断。
+    /// 分母按每个记录自己的口径算（跳过的项剔除），所以没开通大会员的账号也能连上。
+    static func streak(account: String, slots: Set<String>) -> Int {
+        guard !slots.isEmpty else { return 0 }
+        let doneDays = Set(
+            records(account: account)
+                .filter { record in
+                    let p = record.progress(in: slots)
+                    return p.total > 0 && p.done >= p.total
+                }
+                .map { $0.day }
+        )
         guard !doneDays.isEmpty else { return 0 }
 
         var count = 0

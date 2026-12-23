@@ -308,7 +308,9 @@ struct BilibiliDriver: PlatformDriver {
         // 大会员
         if options.contains("vip") {
             if !nav.isVip {
-                tasks["vip"] = .waiting
+                // 没开通大会员：这一项今天不存在，标成 skip 好让完成度分母把它剔掉，
+                // 否则账号永远显示差一项、七天格永远不点亮。
+                tasks["vip"] = .skip
                 onStep?("vip", .skipped)
                 notes.append("大会员权益未生效")
             } else {
@@ -319,7 +321,7 @@ struct BilibiliDriver: PlatformDriver {
                 if !ok { notes.append("大会员权益失败") }
             }
         } else {
-            tasks["vip"] = .waiting
+            tasks["vip"] = .skip
         }
 
         // 分享
@@ -339,7 +341,7 @@ struct BilibiliDriver: PlatformDriver {
                 notes.append("没取到视频，分享已跳过")
             }
         } else {
-            tasks["share"] = .waiting
+            tasks["share"] = .skip
         }
 
         // 执行后回读服务端：B 站的经验流水是异步入账的，上报成功不代表立刻能查到。

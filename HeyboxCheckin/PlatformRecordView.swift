@@ -78,7 +78,7 @@ struct PlatformRecordView: View {
 
     private var statsCard: some View {
         HStack(spacing: 0) {
-            stat("连续", "\(PlatformRecordStore.streak(account: accountId, total: total)) 天")
+            stat("连续", "\(PlatformRecordStore.streak(account: accountId, slots: slots)) 天")
             divider
             stat("本月", "\(monthDone) 天")
             divider
@@ -92,12 +92,20 @@ struct PlatformRecordView: View {
     private var monthDone: Int {
         let prefix = String(PlatformRecordStore.todayKey().prefix(7))
         guard total > 0 else { return 0 }
-        return mine.filter { $0.day.hasPrefix(prefix) && $0.doneCount(in: slots) >= total }.count
+        return mine.filter { record in
+            let p = record.progress(in: slots)
+            return record.day.hasPrefix(prefix) && p.total > 0 && p.done >= p.total
+        }.count
     }
 
     private var todayStat: String {
-        let done = PlatformRecordStore.today(account: accountId)?.doneCount(in: slots) ?? 0
-        return "\(done)/\(total)"
+        let p = PlatformRecordStore.today(account: accountId)?.progress(in: slots) ?? (0, total)
+        return "\(p.done)/\(p.total)"
+    }
+
+    private func dayProgressText(_ record: PlatformDailyRecord) -> String {
+        let p = record.progress(in: slots)
+        return "\(p.done)/\(p.total) 已完成"
     }
 
     private var divider: some View {
@@ -129,7 +137,7 @@ struct PlatformRecordView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(record.day)
                             .font(.subheadline.weight(.medium))
-                        Text("\(record.doneCount(in: slots))/\(total) 已完成")
+                        Text(dayProgressText(record))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -139,7 +147,7 @@ struct PlatformRecordView: View {
                     HStack(spacing: 5) {
                         ForEach(slotList, id: \.self) { slot in
                             Circle()
-                                .fill(record.isDone(slot)
+                                .fill(record.isDone(slot) && !record.isSkipped(slot)
                                       ? Color.green
                                       : Color(.tertiaryLabel).opacity(0.45))
                                 .frame(width: 7, height: 7)
