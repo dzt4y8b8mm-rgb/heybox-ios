@@ -285,32 +285,99 @@ struct DiagnosticsDetailView: View {
 
 // MARK: - 关于（二级页）
 
-/// 设置 → 关于：权限状态、作者与项目、参考项目、免责声明。
+/// 设置 → 关于：权限状态、本项目、上游项目（原作）、参考项目、免责声明。
 struct AboutDetailView: View {
 
     @Environment(\.openURL) private var openURL
 
-    private let authorURL = URL(string: "https://github.com/huututu939")!
-    private let repoURL = URL(string: "https://github.com/huututu939/heybox-checkin")!
+    // 本项目
+    private let myProfileURL = URL(string: "https://github.com/dzt4y8b8mm-rgb")!
+    private let myRepoURL = URL(string: "https://github.com/dzt4y8b8mm-rgb/heybox-ios")!
+    private let licenseURL = URL(string: "https://github.com/dzt4y8b8mm-rgb/heybox-ios/blob/main/LICENSE")!
+    private let noticeURL = URL(string: "https://github.com/dzt4y8b8mm-rgb/heybox-ios/blob/main/NOTICE")!
+
+    // 上游（原作）
+    private let upstreamAuthorURL = URL(string: "https://github.com/huututu939")!
+    private let upstreamRepoURL = URL(string: "https://github.com/huututu939/heybox-checkin")!
+
+    // 参考项目
     private let dailyURL = URL(string: "https://github.com/Cansiny0320/heybox-daily")!
     private let coreURL = URL(string: "https://github.com/XiaHouSheng/heybox-core")!
+
+    private var versionText: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return "\(short)（\(build)）"
+    }
 
     var body: some View {
         Form {
             PermissionsSection()
 
-            Section("作者与项目") {
+            Section {
                 Button {
-                    openURL(authorURL)
+                    openURL(myProfileURL)
                 } label: {
-                    linkRow(icon: "person.crop.circle", title: "作者", value: "胡图图（huututu939）")
+                    linkRow(icon: "person.crop.circle.fill", title: "维护者", value: "dzt4y8b8mm-rgb")
                 }
 
                 Button {
-                    openURL(repoURL)
+                    openURL(myRepoURL)
                 } label: {
-                    linkRow(icon: "chevron.left.forwardslash.chevron.right", title: "项目", value: "heybox-checkin")
+                    linkRow(icon: "chevron.left.forwardslash.chevron.right", title: "项目地址", value: "heybox-ios")
                 }
+
+                Button {
+                    openURL(licenseURL)
+                } label: {
+                    linkRow(icon: "doc.text", title: "开源许可", value: "MIT")
+                }
+
+                Button {
+                    openURL(noticeURL)
+                } label: {
+                    linkRow(icon: "doc.plaintext", title: "衍生声明", value: "NOTICE")
+                }
+
+                HStack {
+                    Text("版本")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(versionText)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("本项目")
+            } footer: {
+                Text("iOS 端由 dzt4y8b8mm-rgb 用 Swift + SwiftUI 编写（界面、快捷指令、实时活动、Widget），以 MIT 许可开源。每一版的改动都记在仓库的 CHANGELOG.md 里；上游协议与算法不是原创，见下一栏。")
+            }
+
+            Section {
+                Button {
+                    openURL(upstreamAuthorURL)
+                } label: {
+                    linkRow(icon: "person.crop.circle", title: "原作者", value: "胡图图（huututu939）")
+                }
+
+                Button {
+                    openURL(upstreamRepoURL)
+                } label: {
+                    linkRow(icon: "chevron.left.forwardslash.chevron.right", title: "原项目", value: "heybox-checkin")
+                }
+
+                HStack {
+                    Text("原项目许可")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text("MIT")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("上游项目（原作）")
+            } footer: {
+                Text("小黑盒的请求签名、双多项式 CRC32、设备指纹流程、任务顺序和 24 组黄金向量都移植自这个 Android 项目（Kotlin + Compose）。移植到哪个文件、改了什么都逐条写在 NOTICE 里。")
             }
 
             Section {
