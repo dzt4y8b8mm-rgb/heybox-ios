@@ -140,9 +140,6 @@ struct SettingsView: View {
     private var footerSection: some View {
         Section {
             VStack(spacing: 6) {
-                Text("豆包 AI 生成")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
                 Text(versionText)
                     .font(.caption2)
                     .foregroundStyle(.tertiary)

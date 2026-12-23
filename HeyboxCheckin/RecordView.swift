@@ -91,6 +91,7 @@ struct RecordView: View {
                 }
                 .padding(20)
             }
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .onAppear { reload() }
             .onChange(of: state.recordVersion) { _ in reload() }
@@ -274,6 +275,7 @@ struct AccountRecordView: View {
             }
             .padding(20)
         }
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)

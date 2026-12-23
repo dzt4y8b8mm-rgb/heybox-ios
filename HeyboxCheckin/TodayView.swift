@@ -77,6 +77,7 @@ struct TodayView: View {
                         .padding(.top, 2)                }
                 .padding(20)
             }
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .refreshable {
                 await fullRefresh()

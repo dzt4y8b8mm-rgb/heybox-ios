@@ -60,6 +60,7 @@ struct AccountDetailView: View {
             }
             .padding(20)
         }
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)

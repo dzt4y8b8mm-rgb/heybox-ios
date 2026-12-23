@@ -398,6 +398,22 @@ struct AboutDetailView: View {
                 Text("小黑盒的签到、分享流程与请求签名实现，参考并移植自上面两个开源项目（均为 MIT 许可）。")
             }
 
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("豆包 AI 生成")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("这个 App 的全部代码都是豆包（Doubao）AI 写的、也是它编译出包的：SwiftUI 界面、小黑盒签名算法与签到流程、哔哩哔哩驱动、快捷指令动作、实时活动与锁屏 / 灵动岛组件、日志系统，一行行都由 AI 生成。\n\n分工是这样的：需求由 dzt4y8b8mm-rgb 提，豆包负责写代码、改 bug、跑云端编译出未签名 IPA；真机安装、签到实测、反馈问题由 dzt4y8b8mm-rgb 做，再把现象贴回来继续改。\n\n协议与算法不是原创，移植自 huututu939/heybox-checkin 等上游项目，具体范围见上方「上游项目」。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+            } footer: {
+                Text("代码非人工手写，使用前请自行评估。")
+            }
+
             Section("免责声明") {
                 Text("盒签是非官方工具，与小黑盒及其运营方无任何关联，也未获得任何授权。\n\n签到与分享由程序模拟官方客户端的请求完成，可能不符合平台的用户协议。账号被限制、封禁或数据异常的风险由使用者自行承担。\n\n本项目仅限个人学习与自用，不得用于代签、售卖等盈利行为，请勿传播或分发。因使用本工具产生的任何后果，与作者及本 App 的开发者无关。")
                     .font(.caption)

@@ -404,6 +404,7 @@ struct AddAccountView: View {
                 }
                 .padding(20)
             }
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationTitle("添加账号")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

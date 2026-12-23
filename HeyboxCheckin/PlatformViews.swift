@@ -322,6 +322,7 @@ struct PlatformDetailView: View {
             }
             .padding(20)
         }
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
