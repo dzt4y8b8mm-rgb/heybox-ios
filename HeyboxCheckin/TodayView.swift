@@ -383,13 +383,9 @@ struct TodayView: View {
                 await MissedActivityController.end()
                 await ReminderScheduler.cancelToday()
                 await ReminderScheduler.reschedule(completedToday: true)
-            } else if MissedReminder.enabled {
-                let total = AccountStore.enabled().count + PlatformAccountStore.enabled().count
-                await MissedActivityController.show(
-                    remaining: missed.count,
-                    total: total,
-                    items: missed.map { "\($0.label)：\($0.detail)" }
-                )
+            } else {
+                // 没到设定时间就不挂实时活动，交给到点那条通知；到点了才在锁屏留「还差几个」。
+                await MissedReminder.showActivity(missed)
             }
             state.endQueue()
             running = false

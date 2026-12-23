@@ -55,7 +55,8 @@ enum QuickCheckin {
 
         // 有漏的：只列没完成的账号和原因；提醒开关开着就同时在锁屏挂一条实时活动。
         let lines = ordered.map { "· \($0.label)：\($0.reason)" }
-        if MissedReminder.enabled {
+        // 到点才在锁屏挂实时活动；白天跑完没完成只是记一笔，不打扰。
+        if MissedReminder.isDueNow {
             await MissedActivityController.show(
                 remaining: ordered.count,
                 total: total,

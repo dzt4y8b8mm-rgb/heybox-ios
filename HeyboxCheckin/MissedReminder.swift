@@ -133,8 +133,19 @@ enum MissedReminder {
         await ReminderScheduler.reschedule(completedToday: false)
     }
 
+    /// 现在是不是「到了或过了设定的提醒时间」。
+    /// 实时活动只在到点之后才挂：白天随手进一次 App 不该在锁屏弹「还差几个」。
+    static var isDueNow: Bool {
+        guard enabled else { return false }
+        let now = Calendar.current.dateComponents([.hour, .minute], from: Date())
+        let nowMinutes = (now.hour ?? 0) * 60 + (now.minute ?? 0)
+        return nowMinutes >= hour * 60 + minute
+    }
+
     /// 把未完成项推到锁屏 / 灵动岛的实时活动上（通知权限没开也能显示）。
-    private static func showActivity(_ items: [Missed]) async {
+    /// 没到设定时间就不挂，避免随时打开 App 都在锁屏留一条。
+    static func showActivity(_ items: [Missed], force: Bool = false) async {
+        guard force || isDueNow else { return }
         let total = AccountStore.enabled().count + PlatformAccountStore.enabled().count
         let lines = items.map { "\($0.label)：\($0.detail)" }
         await MissedActivityController.show(remaining: items.count, total: total, items: lines)
