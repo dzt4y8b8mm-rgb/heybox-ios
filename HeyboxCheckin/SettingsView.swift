@@ -37,6 +37,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 reminderSection
+                PermissionsSection()
                 diagnosticSection
                 taskDebugSection
                 troubleSection
