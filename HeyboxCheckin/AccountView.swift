@@ -34,7 +34,7 @@ struct AccountView: View {
                                 .foregroundStyle(.secondary)
                         }
                     } footer: {
-                        Text("绿点＝登录正常，灰点＝登录已失效或未确认。左滑可以「停用」，停用的账号不参与一键执行和快捷指令自动化，本地登录态仍然保留。")
+                        Text("点一行进账号详情；左滑可以改名、停用、移除，或把某个账号设为「当前账号」（快捷指令和通知默认用它）。停用的账号不参与一键执行和快捷指令自动化，本地登录态仍然保留。")
                     }
 
                 }
@@ -77,7 +77,7 @@ struct AccountView: View {
                         PlatformSectionTitle(platform: kind)
                     } footer: {
                         if kind == otherPlatforms.first {
-                            Text("这些账号走各自平台的官方接口签到，与小黑盒互不影响。绿点＝登录正常，灰点＝登录失效或未检测。左滑可以改名、停用或移除。")
+                            Text("这些账号走各自平台的官方接口签到，与小黑盒互不影响。点一行进账号详情。绿点＝登录正常，灰点＝登录失效或未检测。左滑可以改名、停用或移除。")
                         }
                     }
                 }
@@ -290,12 +290,8 @@ struct AccountView: View {
         let isActive = account.id == activeId
         let status = state.accountStatus[account.id] ?? .unknown
 
-        return Button {
-            AccountStore.setActive(account.id)
-            reload()
-            state.accountVersion += 1
-            state.message = "已切换到 \(account.displayName)"
-            state.isError = false
+        return NavigationLink {
+            AccountDetailView(accountId: account.id)
         } label: {
             HStack(spacing: 12) {
                 statusDot(status)
@@ -352,7 +348,6 @@ struct AccountView: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
                 deleteTarget = account
@@ -373,6 +368,16 @@ struct AccountView: View {
                       systemImage: account.enabled ? "pause.circle" : "play.circle")
             }
             .tint(account.enabled ? .gray : .green)
+            if isActive == false {
+                Button {
+                    AccountStore.setActive(account.id)
+                    reload()
+                    state.accountVersion += 1
+                } label: {
+                    Label("设为当前", systemImage: "checkmark.circle")
+                }
+                .tint(.orange)
+            }
         }
     }
 

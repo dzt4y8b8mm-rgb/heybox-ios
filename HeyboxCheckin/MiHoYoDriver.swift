@@ -440,6 +440,15 @@ struct MiHoYoDriver: PlatformDriver {
         return out
     }
 
+    /// 老账号补一次登录：新凭据逐项覆盖旧的，再补齐别名。
+    static func merge(_ old: [String: String], with new: [String: String]) -> [String: String] {
+        var out = normalize(old)
+        for (key, value) in new where !value.isEmpty {
+            out[key] = value
+        }
+        return normalize(out)
+    }
+
     // MARK: 社区打卡
 
     enum BbsOutcome {

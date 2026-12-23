@@ -295,6 +295,7 @@ struct PlatformDetailView: View {
     @State private var message: String?
     @State private var confirmDelete = false
     @State private var tick = 0
+    @State private var showQR = false
 
     private var platform: PlatformKind { account?.platform ?? .bilibili }
 
@@ -307,6 +308,10 @@ struct PlatformDetailView: View {
                     tasksCard(account)
                     weekCard(account)
                     actionCard(account)
+
+                    if account.platform == .mihoyo {
+                        mihoyoLoginCard(account)
+                    }
 
                     if let message {
                         Text(message)
@@ -349,6 +354,11 @@ struct PlatformDetailView: View {
             }
         }
         .onAppear(perform: reload)
+        .sheet(isPresented: $showQR) {
+            QRLoginSheet(platform: .mihoyo) {
+                mergeScannedLogin()
+            }
+        }
         .alert("删除账号？", isPresented: $confirmDelete) {
             Button("删除", role: .destructive) {
                 PlatformAccountStore.remove(accountId)
@@ -477,6 +487,65 @@ struct PlatformDetailView: View {
         }
         .padding(16)
         .background(CardStyle.background)
+    }
+
+    /// 米游社补登录：stoken 会过期，过期后社区打卡就废了，扫一次码换新的。
+    private func mihoyoLoginCard(_ account: PlatformAccount) -> some View {
+        let cookies = MiHoYoDriver.normalize(account.cookies)
+        let hasLToken = !(cookies["ltoken"] ?? cookies["ltoken_v2"] ?? "").isEmpty
+        let hasStoken = !(cookies["stoken"] ?? cookies["stoken_v2"] ?? "").isEmpty
+
+        return Button {
+            showQR = true
+        } label: {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("扫码补 stoken").font(.subheadline)
+                    Text(hasStoken
+                         ? (hasLToken
+                            ? "社区打卡掉线就扫一次，会覆盖旧的 stoken，备注名不动"
+                            : "现在缺 ltoken，扫完能换到就一起补；换不到要网页登录")
+                         : "当前没有 stoken，社区打卡跑不了，扫一次补上")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "qrcode")
+                    .font(.system(size: 18))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(CardStyle.background)
+    }
+
+    /// 扫码页已经把账号写进存储了：同一个账号就把凭据合过来并还原备注名，不同账号就撤销那条新记录。
+    private func mergeScannedLogin() {
+        guard let before = account else { return }
+        let scoped = PlatformAccountStore.all().filter { $0.platform == .mihoyo }
+        if let fresh = scoped.first(where: { $0.id == before.id }) {
+            var merged = before
+            merged.cookies = MiHoYoDriver.merge(before.cookies, with: fresh.cookies)
+            PlatformAccountStore.upsert(merged)
+            PlatformAccountStore.setCookies(merged.id, merged.cookies)
+            reload()
+            let hasLToken = !((merged.cookies["ltoken"] ?? merged.cookies["ltoken_v2"]) ?? "").isEmpty
+            message = hasLToken
+                ? "已补上 stoken 和 ltoken，游戏签到可以直接跑"
+                : "已补上 stoken；没换到 ltoken，游戏签到还得网页登录"
+            LogStore.info("mihoyo", "补登录成功 \(before.accountId) 有 ltoken=\(hasLToken)")
+        } else {
+            // 扫的是另一个号：把刚被扫码页自动加的那条撤掉，别在列表里留个重复账号
+            let strays = scoped.filter { $0.id != before.id && $0.addedAt > Date().addingTimeInterval(-120) }
+            for stray in strays {
+                PlatformAccountStore.remove(stray.id)
+                PlatformTaskPrefs.remove(stray.id)
+            }
+            message = "扫的是另一个米游社账号，和当前账号不一样，这次没改。要新增请回账号页点「+」。"
+            LogStore.warn("mihoyo", "补登录扫到别的账号，撤掉 \(strays.count) 条临时记录")
+        }
     }
 
     private func actionCard(_ account: PlatformAccount) -> some View {

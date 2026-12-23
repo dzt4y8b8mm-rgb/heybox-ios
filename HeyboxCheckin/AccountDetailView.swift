@@ -175,7 +175,35 @@ struct AccountDetailView: View {
     // MARK: - 底部设置
 
     private var settingsCard: some View {
-        VStack(spacing: 0) {
+        let isActive = AccountStore.active()?.id == accountId
+
+        return VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(isActive ? "当前账号" : "设为当前账号")
+                    Text(isActive
+                         ? "快捷指令和通知默认用这个账号"
+                         : "切换只影响快捷指令和通知，签到照旧各跑各的")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if isActive {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.orange)
+                }
+            }
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard !isActive else { return }
+                AccountStore.setActive(accountId)
+                load()
+                state.accountVersion += 1
+            }
+
+            Divider().opacity(0.4)
+
             Toggle(isOn: Binding(
                 get: { !(account?.enabled ?? true) },
                 set: { paused in
