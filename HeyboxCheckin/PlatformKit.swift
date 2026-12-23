@@ -101,14 +101,12 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    /// 默认关掉的任务（风险高或用户少）。任务开关的初始值按这个算。
-    var defaultOffSlots: Set<String> {
-        switch self {
-        case .bilibili: return ["share"]
-        case .mihoyo: return ["bh3"]
-        default: return []
-        }
-    }
+    /// 默认不跑的任务。
+    ///
+    /// 以前这里给 B 站分享、米游社崩坏3 设了默认关，配合详情页的开关用。开关取消之后
+    /// 就变成了「这几项永远不算」：明明完成了也不进分母，界面看着就是少一项。
+    /// 现在全部跑，真跑不了的（没开通大会员、没绑角色）由驱动标成 skip，分母自动剔除。
+    var defaultOffSlots: Set<String> { [] }
 
     /// 收益单位（余额卡上的那行小字）。
     var balanceUnit: String {

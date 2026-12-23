@@ -13,6 +13,9 @@ enum PlatformTaskPrefs {
         Set(platform.taskSlots.filter { !platform.defaultOffSlots.contains($0) })
     }
 
+    /// 这个平台一共有几项任务（界面列表用，和是否参与无关）。
+    static func allSlots(_ platform: PlatformKind) -> [String] { platform.taskSlots }
+
     static func isEnabled(_ platform: PlatformKind, account: String, slot: String) -> Bool {
         enabledSlots(platform, account: account).contains(slot)
     }
