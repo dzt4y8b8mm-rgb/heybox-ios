@@ -47,15 +47,12 @@ struct SettingsView: View {
                 Button("下载到本地") {
                     startUpdateDownload()
                 }
-                Button("用 SideStore 安装") {
-                    installUpdate()
-                }
                 Button("打开下载页") {
                     if let newVersionURL { openURL(newVersionURL) }
                 }
                 Button("稍后", role: .cancel) {}
             } message: {
-                Text("最新版本 \(newVersion ?? "")，当前 \(UpdateChecker.currentDisplay)。\n\n下载到本地：先存到本机，下完弹分享面板，可以存进「文件」App，也能直接交给 SideStore 装。用 SideStore 安装：由 SideStore 自己下载签名安装。")
+                Text("最新版本 \(newVersion ?? "")，当前 \(UpdateChecker.currentDisplay)。\n\n下载到本地：包存进本机，下完弹分享面板，选「SideStore」就能装上。直接跳 SideStore 下载那条路在 SideStore 0.7 上会报 bundle id 不符，已经不走了。")
             }
             .sheet(item: $shareFile) { target in
                 ShareSheet(items: [target.url])
@@ -174,12 +171,8 @@ struct SettingsView: View {
     private var updateSection: some View {
         Section {
             Button {
-                // 已经知道有新版本就直接弹安装选项，不用再等一次网络。
-                if newVersion != nil {
-                    showUpdateAlert = true
-                } else {
-                    Task { await runUpdateCheck(manual: true) }
-                }
+                // 这一行永远代表「去查一次」，所以有更新时再点也是重新检查。
+                Task { await runUpdateCheck(manual: true) }
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "arrow.triangle.2.circlepath")
@@ -221,7 +214,7 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
         } footer: {
-            Text("从 GitHub Releases 查最新版本。打开设置时自动查一次，一天最多一次。有新版本时点这里可以直接下载，下完自己选用什么打开。")
+            Text("从 GitHub Releases 查最新版本。打开设置时自动查一次，一天最多一次；点这一行随时都能再查一遍。有新版本就下载到本机，再从分享面板交给 SideStore。")
         }
     }
 
@@ -293,28 +286,6 @@ struct SettingsView: View {
                 flash("下载失败：\(error.localizedDescription)")
             }
         }
-    }
-
-    /// 把 IPA 直链丢给 SideStore（或 AltStore）去下载签名安装。
-    /// 未签名 App 没法自己签自己，所以这一步一定是转交给侧载工具，做不到完全在应用内静默更新。
-    private func installUpdate() {
-        guard let ipa = newIPAURL else {
-            if let newVersionURL { openURL(newVersionURL) }
-            flash("这个版本没找到 IPA，已打开下载页")
-            return
-        }
-        for scheme in ["sidestore", "altstore"] {
-            if let url = UpdateChecker.installerURL(ipa: ipa, scheme: scheme),
-               UIApplication.shared.canOpenURL(url) {
-                LogStore.info("update", "交给 \(scheme) 安装 \(ipa.lastPathComponent)")
-                openURL(url)
-                flash("已交给 \(scheme)，如果没跳过去就再点一次")
-                return
-            }
-        }
-        LogStore.warn("update", "没装 SideStore/AltStore，退回下载页")
-        if let newVersionURL { openURL(newVersionURL) }
-        flash("没装 SideStore，已打开下载页")
     }
 
     private func flash(_ text: String) {

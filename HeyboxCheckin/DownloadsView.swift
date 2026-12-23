@@ -104,7 +104,7 @@ struct DownloadsView: View {
                         }
                     }
                 } footer: {
-                    Text("左滑可以删除，或者点一下选择用哪个 App 打开（存储到文件 / SideStore / AltStore）。")
+                    Text("左滑可以删除，或者点一下选择用哪个 App 打开（存储到文件 / SideStore / AltStore）。装包选 SideStore 就行，别用那种直接跳转的链接，SideStore 会认错 bundle id。")
                 }
             }
         }
