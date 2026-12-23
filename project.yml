@@ -13,7 +13,7 @@ settings:
     # 版本号只在这里改一处，主 App 与 Widget 扩展都引用这两个值。
     # 之前扩展写死 1，构建日志一直报 CFBundleVersion 不一致的警告。
     MARKETING_VERSION: "0.16.4"
-    CURRENT_PROJECT_VERSION: "52"
+    CURRENT_PROJECT_VERSION: "53"
 
 targets:
   HeyboxCheckin:

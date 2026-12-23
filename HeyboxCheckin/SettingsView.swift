@@ -118,16 +118,6 @@ struct SettingsView: View {
                         }
                     }
 
-                Button {
-                    Task {
-                        let text = await MissedReminder.notifyIfNeeded(force: true)
-                        toast = text.split(separator: "\n").first.map(String.init) ?? text
-                        try? await Task.sleep(nanoseconds: 2_000_000_000)
-                        toast = nil
-                    }
-                } label: {
-                    Text("现在检查一次")
-                }
             }
         } header: {
             Text("签到提醒")
