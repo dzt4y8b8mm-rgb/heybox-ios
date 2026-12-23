@@ -38,6 +38,8 @@
 - **多账号**：每个平台可以加多个账号，分别设任务开关、单独暂停。
 - **一键执行**：首页一个按钮跑完所有启用账号；账号之间**并发**，互不拖累。
 - **快捷指令**：暴露 `AppIntent`，可以在「快捷指令 → 自动化」里定时跑，跑完在通知里给结果。
+- **应用内更新**：设置 → 检查更新，发现新版本可以直接把 IPA 下到本机（`Documents/Downloads`），
+  下完弹系统分享面板，存到「文件」或直接交给 SideStore / AltStore 安装；设置 → 已下载 可以查看、左滑删除或用其他 App 打开。
 - **进度按权益算**：没开大会员就只算 3 项，首页显示 `3/3` 而不是 `3/4`。
 
 ### 提醒
@@ -104,6 +106,8 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 | `PlatformKit.swift` | 平台抽象、账号存储、HTTP 层（超时 / 日志 / 脱敏） |
 | `Pacing.swift` | 等待节奏：快捷指令走快档，App 内走原速 |
 | `QuickCheckin.swift` | 快捷指令入口：并发 + 单账号 20 秒兜底 |
+| `UpdateChecker.swift` | 查 GitHub Releases，比对版本号，取出 `.ipa` 直链 |
+| `DownloadCenter.swift` / `DownloadsView.swift` | 应用内下载 IPA 到 `Documents/Downloads`，进度、删除、调系统分享面板 |
 | `ReminderScheduler.swift` | 未来 30 天本地通知的预约与撤销 |
 | `MissedActivityController.swift` | 实时活动的 start / update / end |
 | `HeyboxWidget/` | 锁屏卡片与灵动岛界面 |
