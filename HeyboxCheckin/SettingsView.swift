@@ -1,31 +1,13 @@
 import SwiftUI
 import UIKit
 
-/// 「设置」页：诊断、遇到问题、关于、参考项目、免责声明。
+/// 「设置」页：签到提醒 + 两个二级入口（诊断 / 关于）。
 struct SettingsView: View {
 
-    @Environment(\.openURL) private var openURL
-
-    @State private var showDiagnostics = false
-    @State private var selfCheck: (passed: Int, total: Int, failures: [String])?
-    @State private var showTaskDebug = false
-    @State private var debugText: String?
-    @State private var busy = false
-
-    @State private var toast: String?
-    @State private var logText = ""
-    @State private var showLog = false
-    @State private var packageURL: URL?
-    @State private var packagePreview = ""
-    @State private var showPackage = false
     @State private var reminderEnabled = false
     @State private var reminderTime = Date()
     @State private var liveActivityEnabled = true
-
-    private let authorURL = URL(string: "https://github.com/huututu939")!
-    private let repoURL = URL(string: "https://github.com/huututu939/heybox-checkin")!
-    private let dailyURL = URL(string: "https://github.com/Cansiny0320/heybox-daily")!
-    private let coreURL = URL(string: "https://github.com/XiaHouSheng/heybox-core")!
+    @State private var toast: String?
 
     private var versionText: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -37,13 +19,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 reminderSection
-                PermissionsSection()
-                diagnosticSection
-                taskDebugSection
-                troubleSection
-                aboutSection
-                referenceSection
-                disclaimerSection
+                entrySection
                 footerSection
             }
             .navigationTitle("设置")
@@ -64,12 +40,6 @@ struct SettingsView: View {
                         .padding(.bottom, 24)
                         .transition(.opacity)
                 }
-            }
-            .sheet(isPresented: $showLog) {
-                ShareTextView(title: "运行日志", text: logText, fileURL: LogStore.fileURL)
-            }
-            .sheet(isPresented: $showPackage) {
-                ShareTextView(title: "诊断包", text: packagePreview, fileURL: packageURL)
             }
         }
     }
@@ -128,163 +98,43 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - 诊断
+    // MARK: - 二级入口
 
-    private var diagnosticSection: some View {
+    private var entrySection: some View {
         Section {
-            DisclosureGroup("算法自检", isExpanded: $showDiagnostics) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Button {
-                        runSelfCheck()
-                    } label: {
-                        HStack(spacing: 8) {
-                            if busy { ProgressView().controlSize(.mini) }
-                            Text(busy ? "运行中…" : "运行签名自检")
-                        }
-                    }
-                    .disabled(busy)
-
-                    if let selfCheck {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(selfCheck.passed == selfCheck.total
-                                 ? "签名算法正确：\(selfCheck.passed)/\(selfCheck.total)"
-                                 : "有偏差：\(selfCheck.passed)/\(selfCheck.total)")
-                                .font(.subheadline.bold())
-                                .foregroundStyle(selfCheck.passed == selfCheck.total ? .green : .red)
-                            ForEach(selfCheck.failures.prefix(4), id: \.self) { line in
-                                Text(line).font(.caption2).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-        } header: {
-            Text("诊断")
-        } footer: {
-            Text("用内置向量核对签名算法，24 组全部通过才说明请求签名没跑偏。")
-        }
-    }
-
-    private var taskDebugSection: some View {
-        Section {
-            Button {
-                Task { await loadTaskList() }
+            NavigationLink {
+                DiagnosticsDetailView()
             } label: {
-                HStack(spacing: 8) {
-                    if busy { ProgressView().controlSize(.mini) }
-                    Text("读取当前账号的任务列表")
-                }
+                entryLabel(icon: "waveform.path.ecg",
+                           title: "诊断",
+                           detail: "签名自检、任务列表、模拟通知、运行日志")
             }
-            .disabled(busy)
 
-            if let debugText {
-                Text(debugText)
-                    .font(.system(.caption2, design: .monospaced))
-                    .textSelection(.enabled)
-            }
-        } header: {
-            Text("任务列表（调试）")
-        } footer: {
-            Text("显示服务端返回的 task_id 和 state。分享任务靠这两个字段判断是否完成，对不上时看这里。")
-        }
-    }
-
-    // MARK: - 遇到问题
-
-    private var troubleSection: some View {
-        Section {
-            Button {
-                makePackage()
+            NavigationLink {
+                AboutDetailView()
             } label: {
-                Label("生成诊断包", systemImage: "shippingbox")
-            }
-
-            Button {
-                UIPasteboard.general.string = Diagnostics.summaryText()
-                flash("诊断信息已复制")
-            } label: {
-                Label("复制诊断信息", systemImage: "doc.on.doc")
-            }
-
-            Button {
-                logText = LogStore.capture()
-                showLog = true
-            } label: {
-                Label("查看运行日志（可分享）", systemImage: "text.alignleft")
-            }
-
-            Button {
-                let text = LogStore.capture()
-                logText = text.isEmpty ? "（还没有日志，先用一次一键签到再抓取）" : text
-                UIPasteboard.general.string = logText
-                flash("日志已复制")
-            } label: {
-                Label("复制日志", systemImage: "doc.on.clipboard")
-            }
-
-            Button(role: .destructive) {
-                LogStore.clear()
-                flash("日志已清空")
-            } label: {
-                Label("清空日志", systemImage: "trash")
-            }
-        } header: {
-            Text("遇到问题")
-        } footer: {
-            Text("诊断包＝环境 + 账号概况 + 最近 7 条记录 + 最近 600 行日志，一次打包成 txt，可存文件或直接转给别人。里面不含密码、pkey 和手机号，账号 ID 已打码。")
-        }
-    }
-
-    // MARK: - 关于
-
-    private var aboutSection: some View {
-        Section("关于") {
-            Button {
-                openURL(authorURL)
-            } label: {
-                linkRow(icon: "person.crop.circle", title: "作者", value: "胡图图（huututu939）")
-            }
-
-            Button {
-                openURL(repoURL)
-            } label: {
-                linkRow(icon: "chevron.left.forwardslash.chevron.right", title: "项目", value: "heybox-checkin")
+                entryLabel(icon: "info.circle",
+                           title: "关于",
+                           detail: "权限状态、作者与项目、参考项目、免责声明")
             }
         }
     }
 
-    // MARK: - 参考项目
-
-    private var referenceSection: some View {
-        Section {
-            Button {
-                openURL(dailyURL)
-            } label: {
-                linkRow(icon: "book", title: "签到流程参考", value: "heybox-daily")
+    private func entryLabel(icon: String, title: String, detail: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15))
+                .foregroundStyle(.orange)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .foregroundStyle(.primary)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-
-            Button {
-                openURL(coreURL)
-            } label: {
-                linkRow(icon: "book", title: "协议实现参考", value: "heybox-core")
-            }
-        } header: {
-            Text("参考项目")
-        } footer: {
-            Text("小黑盒的签到、分享流程与请求签名实现，参考并移植自上面两个开源项目（均为 MIT 许可）。本 App 只实现了小黑盒一个平台。")
         }
-    }
-
-    // MARK: - 免责声明
-
-    private var disclaimerSection: some View {
-        Section("免责声明") {
-            Text("盒签是非官方工具，与小黑盒及其运营方无任何关联，也未获得任何授权。\n\n签到与分享由程序模拟官方客户端的请求完成，可能不符合平台的用户协议。账号被限制、封禁或数据异常的风险由使用者自行承担。\n\n本项目仅限个人学习与自用，不得用于代签、售卖等盈利行为，请勿传播或分发。因使用本工具产生的任何后果，与作者及本 App 的开发者无关。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineSpacing(3)
-        }
+        .padding(.vertical, 2)
     }
 
     private var footerSection: some View {
@@ -302,89 +152,9 @@ struct SettingsView: View {
             .listRowBackground(Color.clear)
         }
     }
-
-    // MARK: - 组件
-
-    private func linkRow(icon: String, title: String, value: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 15))
-                .foregroundStyle(.orange)
-                .frame(width: 22)
-            Text(title)
-                .foregroundStyle(.primary)
-            Spacer()
-            Text(value)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Image(systemName: "arrow.up.right")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.tertiary)
-        }
-    }
-
-    private func flash(_ text: String) {
-        toast = text
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-            if toast == text { toast = nil }
-        }
-    }
-
-    // MARK: - 动作
-
-    private func makePackage() {
-        let full = Diagnostics.fullText()
-        packagePreview = String(full.prefix(6000))
-        packageURL = Diagnostics.writePackageFile()
-        LogStore.info("diag", "生成诊断包，\(full.count) 字")
-        showPackage = true
-    }
-
-    private func runSelfCheck() {
-        busy = true
-        DispatchQueue.global().async {
-            let result = SelfCheck.run()
-            DispatchQueue.main.async {
-                selfCheck = result
-                busy = false
-                LogStore.info("selfcheck", "签名自检 \(result.passed)/\(result.total)")
-            }
-        }
-    }
-
-    private func loadTaskList() async {
-        guard let config = AccountStore.activeConfig() else {
-            debugText = "还没有账号，请先在「账号」页登录"
-            return
-        }
-        busy = true
-        defer { busy = false }
-
-        let client = HeyboxClient(config: config)
-        do {
-            let root = try await client.tasks()
-            let snapshot = try TaskParser.snapshot(root, account: config.session.heyboxId)
-            var lines: [String] = [
-                "账号 \(config.session.heyboxId)，每日任务 \(snapshot.tasks.count) 个：",
-            ]
-            for task in snapshot.tasks {
-                lines.append("· \(task.title)  id=\(task.id)  state=\(task.state)")
-            }
-            lines.append("")
-            lines.append("四个任务映射：")
-            for kind in TaskKind.allCases {
-                let mapped = snapshot.stateOf(kind.taskId) ?? "列表里没有"
-                lines.append("\(kind.title) → \(kind.taskId)：\(mapped)")
-            }
-            debugText = lines.joined(separator: "\n")
-        } catch {
-            debugText = "读取失败：\(error.localizedDescription)"
-            LogStore.error("debug", "读取任务列表失败：\(error.localizedDescription)")
-        }
-    }
 }
 
-/// 日志 / 诊断包的预览 + 复制 + 分享。内容长了就滚动看，导出走系统分享。
+/// 日志的预览 + 复制 + 分享。内容长了就滚动看，导出走系统分享。
 struct ShareTextView: View {
 
     let title: String

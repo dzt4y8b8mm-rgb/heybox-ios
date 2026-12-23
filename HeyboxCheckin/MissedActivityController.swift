@@ -18,8 +18,10 @@ enum MissedActivityController {
     }
 
     /// 有未完成就起一条（或就地更新已有的那条）。
-    static func show(remaining: Int, total: Int, items: [String]) async {
-        guard enabled, isSupported else { return }
+    /// force = true 时无视「锁屏实时活动」开关，给设置里的调试按钮用。
+    static func show(remaining: Int, total: Int, items: [String], force: Bool = false) async {
+        guard force || enabled else { return }
+        guard isSupported else { return }
         guard #available(iOS 16.2, *) else { return }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             LogStore.warn("活动", "系统关闭了实时活动，跳过")

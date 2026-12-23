@@ -2,13 +2,17 @@ import Foundation
 
 /// 本机运行日志：内存里留最近若干行，同时往 Documents 里追加一份文本文件。
 /// 只记接口路径、返回状态和错误摘要，**不记** pkey、手机号、验证码、完整 URL 查询串。
-/// 供「设置 → 遇到问题 → 抓取日志 / 生成诊断包」读取。
+/// 供「设置 → 诊断 → 查看运行日志」读取。
 enum LogStore {
 
     private static let lock = NSLock()
     private static let writer = DispatchQueue(label: "cn.heybox.checkin.log")
     private static let maxLines = 2000
     private static let maxFileBytes = 1_500_000
+
+    /// 日志保留天数，0 表示不自动清理。默认 7 天。
+    private static let retentionKey = "log-retention-days"
+    private static let lastPruneKey = "log-last-prune"
 
     private static var lines: [String] = []
 
@@ -43,7 +47,11 @@ enum LogStore {
         if lines.count > maxLines { lines.removeFirst(lines.count - maxLines) }
         lock.unlock()
 
-        writer.async { writeToFile(line) }
+        // 写盘和「按天清理」都丢到后台串行队列，别在主线程读整个日志文件。
+        writer.async {
+            writeToFile(line)
+            prune()
+        }
     }
 
     private static func writeToFile(_ line: String) {
@@ -92,6 +100,99 @@ enum LogStore {
             return "（共 \(all.count) 行，以下是最近 \(limit) 行）\n" + tail
         }
         return tail
+    }
+
+    // MARK: - 保留时间
+
+    /// 保留几天。0 = 不自动清理。
+    static var retentionDays: Int {
+        get {
+            if UserDefaults.standard.object(forKey: retentionKey) == nil { return 7 }
+            return UserDefaults.standard.integer(forKey: retentionKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: retentionKey)
+            _ = prune(force: true)
+        }
+    }
+
+    static var lineCount: Int {
+        guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { return 0 }
+        return text.split(separator: "\n", omittingEmptySubsequences: true).count
+    }
+
+    /// 按保留天数删掉超期行，返回删掉的行数。
+    /// 默认一天最多跑一次（启动时 + 写日志时顺手检查），force 时立即执行。
+    @discardableResult
+    static func prune(force: Bool = false) -> Int {
+        let days = retentionDays
+        guard days > 0 else { return 0 }
+
+        let today = dayKey(Date())
+        if !force, UserDefaults.standard.string(forKey: lastPruneKey) == today { return 0 }
+
+        let url = fileURL
+        guard let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty else {
+            UserDefaults.standard.set(today, forKey: lastPruneKey)
+            return 0
+        }
+
+        let calendar = Calendar.current
+        let cutoff = calendar.date(byAdding: .day, value: -(days - 1),
+                                   to: calendar.startOfDay(for: Date())) ?? Date()
+
+        var kept: [Substring] = []
+        var removed = 0
+        for raw in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            if let date = stampDate(raw), date < cutoff {
+                removed += 1
+            } else {
+                kept.append(raw)
+            }
+        }
+
+        if removed > 0 {
+            let out = kept.isEmpty ? "" : kept.joined(separator: "\n") + "\n"
+            let tmp = url.appendingPathExtension("tmp")
+            if (try? out.write(to: tmp, atomically: true, encoding: .utf8)) != nil {
+                _ = try? FileManager.default.removeItem(at: url)
+                try? FileManager.default.moveItem(at: tmp, to: url)
+            }
+        }
+
+        UserDefaults.standard.set(today, forKey: lastPruneKey)
+        if removed > 0 { info("log", "清理 \(removed) 行超期日志（保留 \(days) 天）") }
+        return removed
+    }
+
+    private static func dayKey(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: date)
+    }
+
+    /// 行首是 `MM-dd HH:mm:ss.SSS`，没写年份，跨年时靠比较今天来倒推。
+    private static func stampDate(_ line: Substring) -> Date? {
+        guard let space = line.firstIndex(of: " ") else { return nil }
+        let parts = line[line.startIndex..<space].split(separator: "-")
+        guard parts.count == 2, let month = Int(parts[0]), let day = Int(parts[1]) else { return nil }
+
+        let calendar = Calendar.current
+        let now = Date()
+        var comps = calendar.dateComponents([.year], from: now)
+        comps.month = month
+        comps.day = day
+        comps.hour = 12
+        comps.minute = 0
+        comps.second = 0
+        guard var date = calendar.date(from: comps) else { return nil }
+        if date > calendar.startOfDay(for: now) {
+            comps.year = (comps.year ?? 2025) - 1
+            date = calendar.date(from: comps) ?? date
+        }
+        return date
     }
 
     static func clear() {

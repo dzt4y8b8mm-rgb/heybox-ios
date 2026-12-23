@@ -100,6 +100,8 @@ struct RootView: View {
             let system = UIDevice.current.systemVersion
             let model = UIDevice.current.model
             LogStore.info("app", "启动 v\(version)(\(build)) · iOS \(system) · \(model)")
+            // 顺手按「日志保留时间」清一次超期日志（每天最多一次）。
+            _ = LogStore.prune()
             // 重排未来一个月的提醒：今天签完了就不排今天那条。
             Task { await ReminderScheduler.reschedule(completedToday: ReminderScheduler.completedTodayLocally()) }
         }

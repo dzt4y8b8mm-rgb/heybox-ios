@@ -1,0 +1,362 @@
+import SwiftUI
+import UIKit
+import UserNotifications
+
+// MARK: - 诊断（二级页）
+
+/// 设置 → 诊断：签名自检、任务列表、调试（模拟通知 / 实时活动）、运行日志。
+struct DiagnosticsDetailView: View {
+
+    @State private var selfCheck: (passed: Int, total: Int, failures: [String])?
+    @State private var checkingSelf = false
+
+    @State private var debugText: String?
+    @State private var loadingTasks = false
+
+    @State private var showLog = false
+    @State private var logText = ""
+
+    @State private var retention = LogStore.retentionDays
+    @State private var logLines = 0
+
+    @State private var toast: String?
+
+    var body: some View {
+        Form {
+            selfCheckSection
+            taskSection
+            debugSection
+            logSection
+        }
+        .navigationTitle("诊断")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { logLines = LogStore.lineCount }
+        .overlay(alignment: .bottom) {
+            if let toast {
+                Text(toast)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Color.black.opacity(0.78))
+                    .clipShape(Capsule())
+                    .padding(.bottom, 24)
+                    .transition(.opacity)
+            }
+        }
+        .sheet(isPresented: $showLog) {
+            ShareTextView(title: "运行日志", text: logText, fileURL: LogStore.fileURL)
+        }
+    }
+
+    // MARK: 算法自检
+
+    private var selfCheckSection: some View {
+        Section {
+            Button {
+                runSelfCheck()
+            } label: {
+                HStack(spacing: 8) {
+                    if checkingSelf { ProgressView().controlSize(.mini) }
+                    Text(checkingSelf ? "运行中…" : "运行签名自检")
+                }
+            }
+            .disabled(checkingSelf)
+
+            if let selfCheck {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(selfCheck.passed == selfCheck.total
+                         ? "签名算法正确：\(selfCheck.passed)/\(selfCheck.total)"
+                         : "有偏差：\(selfCheck.passed)/\(selfCheck.total)")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(selfCheck.passed == selfCheck.total ? .green : .red)
+                    ForEach(selfCheck.failures.prefix(4), id: \.self) { line in
+                        Text(line).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        } header: {
+            Text("算法自检")
+        } footer: {
+            Text("用内置向量核对签名算法，24 组全部通过才说明请求签名没跑偏。")
+        }
+    }
+
+    // MARK: 任务列表
+
+    private var taskSection: some View {
+        Section {
+            Button {
+                Task { await loadTaskList() }
+            } label: {
+                HStack(spacing: 8) {
+                    if loadingTasks { ProgressView().controlSize(.mini) }
+                    Text("读取当前账号的任务列表")
+                }
+            }
+            .disabled(loadingTasks)
+
+            if let debugText {
+                Text(debugText)
+                    .font(.system(.caption2, design: .monospaced))
+                    .textSelection(.enabled)
+            }
+        } header: {
+            Text("任务列表（调试）")
+        } footer: {
+            Text("显示服务端返回的 task_id 和 state。分享任务靠这两个字段判断是否完成，对不上时看这里。")
+        }
+    }
+
+    // MARK: 调试
+
+    private var debugSection: some View {
+        Section {
+            Button {
+                sendTestNotification()
+            } label: {
+                Label("发一条模拟通知", systemImage: "bell.badge")
+            }
+
+            Button {
+                Task {
+                    await MissedActivityController.show(
+                        remaining: 2,
+                        total: 4,
+                        items: ["小黑盒｜测试账号：还差 1 个", "哔哩哔哩｜测试账号：还差 1 个"],
+                        force: true
+                    )
+                    flash(MissedActivityController.isSupported
+                          ? "已拉起，退到桌面看灵动岛 / 锁屏"
+                          : "这台手机 / 系统版本不支持实时活动")
+                }
+            } label: {
+                Label("拉起实时活动", systemImage: "rectangle.on.rectangle")
+            }
+
+            Button(role: .destructive) {
+                Task {
+                    await MissedActivityController.end()
+                    flash("已关闭实时活动")
+                }
+            } label: {
+                Label("关闭实时活动", systemImage: "rectangle.slash")
+            }
+        } header: {
+            Text("调试")
+        } footer: {
+            Text("模拟通知 5 秒后弹出，用来确认通知通道没被系统掐掉；实时活动按钮会无视「锁屏实时活动」开关，直接拉一条测试卡片。")
+        }
+    }
+
+    // MARK: 日志
+
+    private var logSection: some View {
+        Section {
+            Button {
+                logText = LogStore.capture()
+                showLog = true
+            } label: {
+                Label("查看运行日志（可分享）", systemImage: "text.alignleft")
+            }
+
+            Button {
+                let text = LogStore.capture()
+                let body = text.isEmpty ? "（还没有日志，先用一次一键签到再抓取）" : text
+                UIPasteboard.general.string = body
+                flash("日志已复制")
+            } label: {
+                Label("复制日志", systemImage: "doc.on.clipboard")
+            }
+
+            Picker("日志保留时间", selection: $retention) {
+                Text("3 天").tag(3)
+                Text("7 天").tag(7)
+                Text("14 天").tag(14)
+                Text("30 天").tag(30)
+                Text("不自动清理").tag(0)
+            }
+            .pickerStyle(.menu)
+            .onChange(of: retention) { value in
+                LogStore.retentionDays = value
+                logLines = LogStore.lineCount
+                flash(value == 0 ? "已改为不自动清理" : "只保留最近 \(value) 天")
+            }
+
+            Button(role: .destructive) {
+                LogStore.clear()
+                logLines = 0
+                flash("日志已清空")
+            } label: {
+                Label("清空日志", systemImage: "trash")
+            }
+        } header: {
+            Text("运行日志")
+        } footer: {
+            Text("当前 \(logLines) 行。日志只记接口路径、状态码和错误摘要，pkey、手机号、SESSDATA 这类凭证都打码了。超过保留时间的行会在每天第一次运行时自动删掉。")
+        }
+    }
+
+    // MARK: 动作
+
+    private func runSelfCheck() {
+        guard !checkingSelf else { return }
+        checkingSelf = true
+        DispatchQueue.global().async {
+            let result = SelfCheck.run()
+            DispatchQueue.main.async {
+                self.selfCheck = result
+                self.checkingSelf = false
+                LogStore.info("selfcheck", "签名自检 \(result.passed)/\(result.total)")
+            }
+        }
+    }
+
+    private func loadTaskList() async {
+        guard let config = AccountStore.activeConfig() else {
+            debugText = "还没有账号，请先在「账号」页登录"
+            return
+        }
+        loadingTasks = true
+        defer { loadingTasks = false }
+
+        let client = HeyboxClient(config: config)
+        do {
+            let root = try await client.tasks()
+            let snapshot = try TaskParser.snapshot(root, account: config.session.heyboxId)
+            var lines: [String] = [
+                "账号 \(config.session.heyboxId)，每日任务 \(snapshot.tasks.count) 个：",
+            ]
+            for task in snapshot.tasks {
+                lines.append("· \(task.title)  id=\(task.id)  state=\(task.state)")
+            }
+            lines.append("")
+            lines.append("四个任务映射：")
+            for kind in TaskKind.allCases {
+                let mapped = snapshot.stateOf(kind.taskId) ?? "列表里没有"
+                lines.append("\(kind.title) → \(kind.taskId)：\(mapped)")
+            }
+            debugText = lines.joined(separator: "\n")
+        } catch {
+            debugText = "读取失败：\(error.localizedDescription)"
+            LogStore.error("debug", "读取任务列表失败：\(error.localizedDescription)")
+        }
+    }
+
+    /// 5 秒后的本地通知，用来验证通知权限和声音没被系统挡住。
+    private func sendTestNotification() {
+        Task {
+            let granted = await MissedReminder.requestAuthorizationIfNeeded()
+            guard granted else {
+                flash("通知未授权，去「关于 → 权限」里打开")
+                return
+            }
+
+            let content = UNMutableNotificationContent()
+            content.title = "盒签 · 测试通知"
+            content.body = "看到这条说明通知通道正常，到点提醒也能弹出来。"
+            content.sound = .default
+
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 5, repeats: false)
+            let request = UNNotificationRequest(
+                identifier: "test-notification-\(UUID().uuidString)",
+                content: content,
+                trigger: trigger
+            )
+            do {
+                try await UNUserNotificationCenter.current().add(request)
+                LogStore.info("debug", "测试通知已排队，5 秒后弹出")
+                flash("5 秒后弹，先退回桌面看")
+            } catch {
+                LogStore.error("debug", "测试通知失败：\(error.localizedDescription)")
+                flash("发送失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func flash(_ text: String) {
+        toast = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            if toast == text { toast = nil }
+        }
+    }
+}
+
+// MARK: - 关于（二级页）
+
+/// 设置 → 关于：权限状态、作者与项目、参考项目、免责声明。
+struct AboutDetailView: View {
+
+    @Environment(\.openURL) private var openURL
+
+    private let authorURL = URL(string: "https://github.com/huututu939")!
+    private let repoURL = URL(string: "https://github.com/huututu939/heybox-checkin")!
+    private let dailyURL = URL(string: "https://github.com/Cansiny0320/heybox-daily")!
+    private let coreURL = URL(string: "https://github.com/XiaHouSheng/heybox-core")!
+
+    var body: some View {
+        Form {
+            PermissionsSection()
+
+            Section("作者与项目") {
+                Button {
+                    openURL(authorURL)
+                } label: {
+                    linkRow(icon: "person.crop.circle", title: "作者", value: "胡图图（huututu939）")
+                }
+
+                Button {
+                    openURL(repoURL)
+                } label: {
+                    linkRow(icon: "chevron.left.forwardslash.chevron.right", title: "项目", value: "heybox-checkin")
+                }
+            }
+
+            Section {
+                Button {
+                    openURL(dailyURL)
+                } label: {
+                    linkRow(icon: "book", title: "签到流程参考", value: "heybox-daily")
+                }
+
+                Button {
+                    openURL(coreURL)
+                } label: {
+                    linkRow(icon: "book", title: "协议实现参考", value: "heybox-core")
+                }
+            } header: {
+                Text("参考项目")
+            } footer: {
+                Text("小黑盒的签到、分享流程与请求签名实现，参考并移植自上面两个开源项目（均为 MIT 许可）。")
+            }
+
+            Section("免责声明") {
+                Text("盒签是非官方工具，与小黑盒及其运营方无任何关联，也未获得任何授权。\n\n签到与分享由程序模拟官方客户端的请求完成，可能不符合平台的用户协议。账号被限制、封禁或数据异常的风险由使用者自行承担。\n\n本项目仅限个人学习与自用，不得用于代签、售卖等盈利行为，请勿传播或分发。因使用本工具产生的任何后果，与作者及本 App 的开发者无关。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(3)
+            }
+        }
+        .navigationTitle("关于")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func linkRow(icon: String, title: String, value: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15))
+                .foregroundStyle(.orange)
+                .frame(width: 22)
+            Text(title)
+                .foregroundStyle(.primary)
+            Spacer()
+            Text(value)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.tertiary)
+        }
+    }
+}
