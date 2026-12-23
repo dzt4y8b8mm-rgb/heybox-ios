@@ -12,6 +12,8 @@ struct TodayView: View {
     @State private var platformRecords: [String: PlatformDailyRecord] = [:]
     @State private var running = false
     @State private var showAdd = false
+    @State private var pendingAdded: String?
+    @State private var addedName: String?
     @State private var message: String?
 
     var body: some View {
@@ -96,11 +98,25 @@ struct TodayView: View {
             .onChange(of: state.recordVersion) { _ in
                 records = RecordStore.all()
             }
-            .sheet(isPresented: $showAdd) {
-                AddAccountView {
+            .sheet(isPresented: $showAdd, onDismiss: {
+                if let name = pendingAdded {
+                    pendingAdded = nil
+                    addedName = name
+                }
+            }) {
+                AddAccountView { name in
                     reload()
                     state.accountVersion += 1
+                    pendingAdded = name
                 }
+            }
+            .alert("添加成功", isPresented: Binding(
+                get: { addedName != nil },
+                set: { if !$0 { addedName = nil } }
+            )) {
+                Button("好") { addedName = nil }
+            } message: {
+                Text("\(addedName ?? "") 已加入账号列表，默认启用，可以直接在「今天」执行签到。")
             }
         }
     }
