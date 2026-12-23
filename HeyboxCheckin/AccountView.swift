@@ -327,12 +327,6 @@ struct AccountView: View {
                 }
 
                 Spacer(minLength: 0)
-
-                if isActive {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.orange)
-                }
             }
             .contentShape(Rectangle())
         }
