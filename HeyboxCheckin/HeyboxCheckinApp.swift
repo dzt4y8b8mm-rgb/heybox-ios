@@ -75,19 +75,33 @@ struct RootView: View {
 
     @StateObject private var state = AppState()
     @Environment(\.scenePhase) private var scenePhase
-    /// 首次启动的免责声明没同意之前，盖住整个界面。
-    @State private var disclaimerAccepted = FirstLaunchView.hasAccepted
+    /// 首次启动流程：免责声明 → 权限引导 → 主界面。
+    enum LaunchStage { case disclaimer, permissions, done }
+
+    @State private var stage: LaunchStage = {
+        if !FirstLaunchView.hasAccepted { return .disclaimer }
+        if !PermissionOnboardingView.hasSeen { return .permissions }
+        return .done
+    }()
 
     var body: some View {
         ZStack {
             mainTabs
-            if !disclaimerAccepted {
-                FirstLaunchView(accepted: $disclaimerAccepted)
+
+            switch stage {
+            case .disclaimer:
+                FirstLaunchView { withAnimation(.easeInOut(duration: 0.3)) { stage = .permissions } }
                     .transition(.opacity)
                     .zIndex(1)
+            case .permissions:
+                PermissionOnboardingView { withAnimation(.easeInOut(duration: 0.3)) { stage = .done } }
+                    .transition(.opacity)
+                    .zIndex(2)
+            case .done:
+                EmptyView()
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: disclaimerAccepted)
+        .animation(.easeInOut(duration: 0.25), value: stage)
     }
 
     private var mainTabs: some View {
@@ -107,17 +121,17 @@ struct RootView: View {
         .environmentObject(state)
         .tint(.orange)
         .onAppear {
-            // 免责声明没同意之前不启动任何后台动作。
-            guard disclaimerAccepted else { return }
+            // 免责声明 + 权限引导都过完才启动后台动作。
+            guard stage == .done else { return }
             bootstrap()
         }
-        .onChange(of: disclaimerAccepted) { value in
-            // 刚同意：补跑一次启动动作（写版本头、排提醒）。
-            if value { bootstrap() }
+        .onChange(of: stage) { value in
+            // 引导流程刚走完：补跑一次启动动作（写版本头、排提醒）。
+            if value == .done { bootstrap() }
         }
         .onChange(of: scenePhase) { phase in
             // 回到前台时补一次「到点还没签完」的检查，同一天只提醒一次。
-            guard disclaimerAccepted, phase == .active else { return }
+            guard stage == .done, phase == .active else { return }
             Task {
                 // 先按本地状态把今天的提醒对齐（签完了就撤掉），再补一次网络判定。
                 await ReminderScheduler.reschedule(completedToday: ReminderScheduler.completedTodayLocally())

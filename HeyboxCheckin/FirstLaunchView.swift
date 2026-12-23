@@ -4,7 +4,8 @@ import SwiftUI
 /// 顺序按需求排：先说是豆包 AI 写的，再说完全开源免费，最后才是免责条款。
 struct FirstLaunchView: View {
 
-    @Binding var accepted: Bool
+    /// 点「我已阅读并同意」之后回调，由外层切到权限引导。
+    var onAccepted: () -> Void
 
     private let repoURL = URL(string: "https://github.com/dzt4y8b8mm-rgb/heybox-ios")!
 
@@ -85,7 +86,7 @@ struct FirstLaunchView: View {
                 Button {
                     UserDefaults.standard.set(true, forKey: Self.acceptedKey)
                     LogStore.info("app", "已同意首次启动的免责声明")
-                    accepted = true
+                    onAccepted()
                 } label: {
                     Text(remaining > 0 ? "请先阅读（\(remaining) 秒）" : "我已阅读并同意")
                         .font(.headline)
