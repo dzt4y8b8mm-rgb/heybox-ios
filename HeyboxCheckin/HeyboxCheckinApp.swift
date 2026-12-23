@@ -35,6 +35,26 @@ final class AppState: ObservableObject {
     @Published var snapshots: [String: TaskSnapshot] = [:]
     /// 正在刷新的账号
     @Published var refreshing: Set<String> = []
+    /// 每项任务的实时阶段，key 是账号 id（小黑盒是 heybox id，平台账号是「平台:ID」），
+    /// 第二层 key 是任务槽：小黑盒用 TaskKind.rawValue，平台用 slot。
+    /// 一键执行开始时先把要跑的槽全置成 pending（界面显示「等待」），跑到哪一项就改哪一项。
+    @Published var stepPhases: [String: [String: TaskStatus]] = [:]
+
+    func prepareSteps(_ accountId: String, slots: [String]) {
+        var map = stepPhases[accountId] ?? [:]
+        for slot in slots { map[slot] = .pending }
+        stepPhases[accountId] = map
+    }
+
+    func setStep(_ accountId: String, slot: String, status: TaskStatus) {
+        var map = stepPhases[accountId] ?? [:]
+        map[slot] = status
+        stepPhases[accountId] = map
+    }
+
+    func stepPhase(_ accountId: String, slot: String) -> TaskStatus? {
+        stepPhases[accountId]?[slot]
+    }
 
     /// 冷启动时先把「今天已经确认完成」的缓存读进来，
     /// 这样首页不必为了显示勾而每次都打接口。

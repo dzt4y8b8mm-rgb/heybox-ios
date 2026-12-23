@@ -1,0 +1,165 @@
+import SwiftUI
+
+/// 记录页 → 平台账号：和小黑盒的 `AccountRecordView` 一套版式。
+/// 只讲历史：统计、最近七天、每日明细。要动任务开关或执行，去账号页点进去。
+struct PlatformRecordView: View {
+
+    let accountId: String
+
+    @State private var account: PlatformAccount?
+    @State private var records: [PlatformDailyRecord] = []
+
+    private var mine: [PlatformDailyRecord] {
+        records.filter { $0.account == accountId }.sorted { $0.day > $1.day }
+    }
+
+    /// 分母只算启用中的槽，和账号详情页口径一致。
+    private var slots: Set<String> {
+        guard let account else { return [] }
+        return PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+    }
+
+    private var total: Int { slots.count }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Text(account?.display ?? "账号")
+                    .font(.system(size: 38, weight: .bold))
+                    .padding(.top, 4)
+
+                statsCard
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("最近七天").font(.footnote).foregroundStyle(.secondary)
+                    if let account {
+                        PlatformWeekStrip(account: account.id, platform: account.platform)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("每日明细").font(.footnote).foregroundStyle(.secondary)
+                    if mine.isEmpty {
+                        Text("还没有记录")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(18)
+                            .background(CardStyle.background)
+                    } else {
+                        dayList
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 7) {
+                    PlatformBadge(platform: account?.platform ?? .bilibili, size: 24)
+                    Text(account?.platform.label ?? "记录")
+                        .font(.subheadline.weight(.medium))
+                }
+            }
+        }
+        .onAppear(perform: load)
+    }
+
+    private func load() {
+        account = PlatformAccountStore.find(accountId)
+        records = PlatformRecordStore.all()
+    }
+
+    // MARK: - 统计
+
+    private var statsCard: some View {
+        HStack(spacing: 0) {
+            stat("连续", "\(PlatformRecordStore.streak(account: accountId, total: total)) 天")
+            divider
+            stat("本月", "\(monthDone) 天")
+            divider
+            stat("今日", todayStat)
+        }
+        .padding(.vertical, 18)
+        .background(CardStyle.background)
+    }
+
+    /// 本月「所有启用任务都完成」的天数。
+    private var monthDone: Int {
+        let prefix = String(PlatformRecordStore.todayKey().prefix(7))
+        guard total > 0 else { return 0 }
+        return mine.filter { $0.day.hasPrefix(prefix) && $0.doneCount(in: slots) >= total }.count
+    }
+
+    private var todayStat: String {
+        let done = PlatformRecordStore.today(account: accountId)?.doneCount(in: slots) ?? 0
+        return "\(done)/\(total)"
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(Color(.separator).opacity(0.5))
+            .frame(width: 1, height: 32)
+    }
+
+    private func stat(_ title: String, _ value: String) -> some View {
+        VStack(spacing: 5) {
+            Text(value)
+                .font(.title3.weight(.semibold))
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - 每日明细
+
+    private var dayList: some View {
+        let ordered = Array(mine.prefix(30))
+        let slotList = slots.sorted()
+
+        return VStack(spacing: 0) {
+            ForEach(ordered) { record in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(record.day)
+                            .font(.subheadline.weight(.medium))
+                        Text("\(record.doneCount(in: slots))/\(total) 已完成")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 6)
+
+                    HStack(spacing: 5) {
+                        ForEach(slotList, id: \.self) { slot in
+                            Circle()
+                                .fill(record.isDone(slot)
+                                      ? Color.green
+                                      : Color(.tertiaryLabel).opacity(0.45))
+                                .frame(width: 7, height: 7)
+                        }
+                    }
+
+                    if let balance = record.balance, balance != 0 {
+                        Text("\(balance)")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .padding(.vertical, 12)
+
+                if record.id != ordered.last?.id {
+                    Divider().opacity(0.4)
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .background(CardStyle.background)
+    }
+}

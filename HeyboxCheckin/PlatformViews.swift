@@ -287,6 +287,7 @@ struct PlatformDetailView: View {
 
     let accountId: String
 
+    @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
 
     @State private var account: PlatformAccount?
@@ -443,13 +444,20 @@ struct PlatformDetailView: View {
         let enabled = PlatformTaskPrefs.isEnabled(account.platform, account: account.id, slot: slot)
         // 签到类不可关（关掉就没有意义），分享类可关
         let locked = slot == "sign" || slot == "watch"
+        let phase = state.stepPhase(account.id, slot: slot)
 
         return HStack(spacing: 8) {
             Text(platform.taskTitles[slot] ?? slot)
                 .font(.subheadline)
                 .foregroundStyle(enabled || locked ? .primary : .secondary)
 
-            if done {
+            if phase == .running {
+                ProgressView().controlSize(.mini)
+            } else if phase == .failed {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.red)
+            } else if done || phase == .done {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 13))
                     .foregroundStyle(.green)
@@ -457,11 +465,13 @@ struct PlatformDetailView: View {
 
             Spacer()
 
-            if locked {
-                Text(done ? "已完成" : "未完成")
-                    .font(.footnote)
-                    .foregroundStyle(done ? .green : .secondary)
-            } else {
+            if phase != nil {
+                Text(phaseLabel(phase, done: done))
+                    .font(.caption2)
+                    .foregroundStyle(phaseColor(phase, done: done))
+            }
+
+            if !locked {
                 Toggle("", isOn: Binding(
                     get: { enabled },
                     set: { value in
@@ -476,6 +486,28 @@ struct PlatformDetailView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
         .id("\(slot)-\(tick)")
+    }
+
+    /// 一项任务此刻的文案：执行中的转圈、已完成打勾、还没轮到就是「等待」。
+    private func phaseLabel(_ phase: TaskStatus?, done: Bool) -> String {
+        guard let phase else { return done ? "已完成" : "未完成" }
+        switch phase {
+        case .pending: return "等待"
+        case .running: return "执行中"
+        case .done: return "已完成"
+        case .failed: return done ? "已完成" : "失败"
+        case .skipped: return "跳过"
+        }
+    }
+
+    private func phaseColor(_ phase: TaskStatus?, done: Bool) -> Color {
+        guard let phase else { return done ? .green : .secondary }
+        switch phase {
+        case .running: return .orange
+        case .done: return .green
+        case .failed: return done ? .green : .red
+        case .pending, .skipped: return .secondary
+        }
     }
 
     private func weekCard(_ account: PlatformAccount) -> some View {
@@ -558,10 +590,11 @@ struct PlatformDetailView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                // 这个开关叫「暂停」，所以开＝enabled 为 false，别写反。
                 Toggle("", isOn: Binding(
-                    get: { account.enabled },
-                    set: { value in
-                        PlatformAccountStore.setEnabled(account.id, value)
+                    get: { !account.enabled },
+                    set: { paused in
+                        PlatformAccountStore.setEnabled(account.id, !paused)
                         reload()
                     }
                 ))
@@ -588,7 +621,12 @@ struct PlatformDetailView: View {
         guard let account else { return }
         running = true
         message = nil
-        let result = await PlatformCheckinService.run(account)
+        let appState = state
+        let result = await PlatformCheckinService.run(account) { accountId, slot, status in
+            Task { @MainActor in
+                appState.setStep(accountId, slot: slot, status: status)
+            }
+        }
         reload()
         message = result.summary
         running = false

@@ -330,7 +330,7 @@ enum CheckinService {
     }
 
     /// 快捷指令用：把所有账号依次跑一遍，返回逐账号的结果。
-    static func runAll() async -> String {
+    static func runAll(onStep: (@Sendable (String, CheckinStep) -> Void)? = nil) async -> String {
         let all = AccountStore.all()
         guard !all.isEmpty else {
             return "还没有添加账号，请先在 App 的「账号」页登录一次"
@@ -347,7 +347,9 @@ enum CheckinService {
         LogStore.info("runAll", "===== 开始一键执行 · \(accounts.count) 个启用账号，跳过 \(skipped) =====")
         var lines: [String] = []
         for account in accounts {
-            let outcome = await run(accountId: account.id)
+            let outcome = await run(accountId: account.id) { step in
+                onStep?(account.id, step)
+            }
             RecordStore.merge(outcome: outcome, account: account.id)
             LogStore.info("runAll", "\(LogStore.maskId(account.id)) → \(outcome.message)")
             lines.append("小黑盒｜\(account.displayName)：\(outcome.message)")

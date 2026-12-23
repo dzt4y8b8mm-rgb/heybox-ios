@@ -36,7 +36,10 @@ enum PlatformTaskPrefs {
 enum PlatformCheckinService {
 
     /// 跑所有启用的平台账号，返回一行一条的摘要（没有账号时返回空串）。
-    static func runAll(onAccount: ((String) -> Void)? = nil) async -> String {
+    static func runAll(
+        onAccount: ((String) -> Void)? = nil,
+        onStep: (@Sendable (String, String, TaskStatus) -> Void)? = nil
+    ) async -> String {
         let accounts = PlatformAccountStore.enabled()
         guard !accounts.isEmpty else { return "" }
 
@@ -47,7 +50,11 @@ enum PlatformCheckinService {
             let options = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
             let started = Date()
             LogStore.info("平台", "开始 \(account.platform.label)｜\(account.display) 槽=\(options.sorted())")
-            let result = await driver.runDaily(account, options: options)
+            // 先把要跑的槽标成「等待」，跑到哪一项再改哪一项
+            for slot in options.sorted() { onStep?(account.id, slot, .pending) }
+            let result = await driver.runDaily(account, options: options) { slot, status in
+                onStep?(account.id, slot, status)
+            }
             if let cookies = result.refreshedCookies {
                 PlatformAccountStore.setCookies(account.id, cookies)
             }
@@ -60,7 +67,10 @@ enum PlatformCheckinService {
     }
 
     /// 单独跑一个账号。
-    static func run(_ account: PlatformAccount) async -> PlatformRunResult {
+    static func run(
+        _ account: PlatformAccount,
+        onStep: (@Sendable (String, String, TaskStatus) -> Void)? = nil
+    ) async -> PlatformRunResult {
         guard let driver = PlatformRegistry.driver(for: account.platform) else {
             LogStore.warn("平台", "\(account.platform.label) 还没移植")
             return .failure("这个平台还没移植")
@@ -68,7 +78,10 @@ enum PlatformCheckinService {
         let options = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
         let started = Date()
         LogStore.info("平台", "开始 \(account.platform.label)｜\(account.display) 槽=\(options.sorted())")
-        let result = await driver.runDaily(account, options: options)
+        for slot in options.sorted() { onStep?(account.id, slot, .pending) }
+        let result = await driver.runDaily(account, options: options) { slot, status in
+            onStep?(account.id, slot, status)
+        }
         if let cookies = result.refreshedCookies {
             PlatformAccountStore.setCookies(account.id, cookies)
         }

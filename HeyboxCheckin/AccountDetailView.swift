@@ -133,10 +133,17 @@ struct AccountDetailView: View {
     private var tasksCard: some View {
         VStack(spacing: 0) {
             ForEach(TaskKind.allCases) { kind in
+                let phase = state.stepPhase(accountId, slot: kind.rawValue)
                 HStack(spacing: 8) {
                     Text(kind.title)
 
-                    if isDone(kind) {
+                    if phase == .running {
+                        ProgressView().controlSize(.mini)
+                    } else if phase == .failed {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.red)
+                    } else if isDone(kind) || phase == .done {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 12))
                             .foregroundStyle(.green)
@@ -144,11 +151,13 @@ struct AccountDetailView: View {
 
                     Spacer()
 
-                    if kind == .sign {
-                        Text(isDone(kind) ? "已完成" : "未完成")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    } else {
+                    if let phase {
+                        Text(phaseLabel(phase, done: isDone(kind)))
+                            .font(.caption2)
+                            .foregroundStyle(phaseColor(phase, done: isDone(kind)))
+                    }
+
+                    if kind != .sign {
                         Toggle("", isOn: binding(for: kind))
                             .labelsHidden()
                             .tint(.orange)
@@ -163,6 +172,28 @@ struct AccountDetailView: View {
         }
         .padding(.horizontal, 18)
         .background(CardStyle.background)
+    }
+
+    /// 一项任务此刻的文案：执行中转圈、完成打勾、还没轮到显示「等待」。
+    private func phaseLabel(_ phase: TaskStatus?, done: Bool) -> String {
+        guard let phase else { return done ? "已完成" : "未完成" }
+        switch phase {
+        case .pending: return "等待"
+        case .running: return "执行中"
+        case .done: return "已完成"
+        case .failed: return done ? "已完成" : "失败"
+        case .skipped: return "跳过"
+        }
+    }
+
+    private func phaseColor(_ phase: TaskStatus?, done: Bool) -> Color {
+        guard let phase else { return done ? .green : .secondary }
+        switch phase {
+        case .running: return .orange
+        case .done: return .green
+        case .failed: return done ? .green : .red
+        case .pending, .skipped: return .secondary
+        }
     }
 
     private func binding(for kind: TaskKind) -> Binding<Bool> {
@@ -249,8 +280,14 @@ struct AccountDetailView: View {
         guard let account else { return }
         running = true
         message = nil
+        state.prepareSteps(account.id, slots: TaskKind.allCases.map(\.rawValue))
+        let appState = state
         Task {
-            let outcome = await CheckinService.run(accountId: account.id)
+            let outcome = await CheckinService.run(accountId: account.id) { step in
+                Task { @MainActor in
+                    appState.setStep(account.id, slot: step.kind.rawValue, status: step.status)
+                }
+            }
             RecordStore.merge(outcome: outcome, account: account.id)
             records = RecordStore.all()
             state.recordVersion += 1

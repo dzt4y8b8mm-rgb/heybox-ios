@@ -71,7 +71,7 @@ struct RecordView: View {
 
                             ForEach(platformAccounts.filter { $0.platform == kind }) { account in
                                 NavigationLink {
-                                    PlatformDetailView(accountId: account.id)
+                                    PlatformRecordView(accountId: account.id)
                                 } label: {
                                     PlatformRecordCard(
                                         account: account,

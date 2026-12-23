@@ -257,8 +257,20 @@ protocol PlatformDriver {
     func generateQR() async throws -> (url: String, key: String)
     /// 轮询扫码结果。
     func pollQR(key: String) async throws -> QrPoll
-    /// 一次日常执行。
-    func runDaily(_ account: PlatformAccount, options: Set<String>) async -> PlatformRunResult
+    /// 一次日常执行。`onStep` 上报每一槽的实时阶段（等待 / 执行中 / 完成 / 失败），
+    /// 账号详情页靠它显示「转圈 / 勾 / 等待」。
+    func runDaily(
+        _ account: PlatformAccount,
+        options: Set<String>,
+        onStep: (@Sendable (String, TaskStatus) -> Void)?
+    ) async -> PlatformRunResult
+}
+
+extension PlatformDriver {
+    /// 不关心进度的调用方用这个，行为完全一样。
+    func runDaily(_ account: PlatformAccount, options: Set<String>) async -> PlatformRunResult {
+        await runDaily(account, options: options, onStep: nil)
+    }
 }
 
 enum PlatformRegistry {

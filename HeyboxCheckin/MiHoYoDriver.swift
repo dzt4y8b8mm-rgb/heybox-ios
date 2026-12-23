@@ -324,7 +324,11 @@ struct MiHoYoDriver: PlatformDriver {
 
     // MARK: - 日常
 
-    func runDaily(_ account: PlatformAccount, options: Set<String>) async -> PlatformRunResult {
+    func runDaily(
+        _ account: PlatformAccount,
+        options: Set<String>,
+        onStep: (@Sendable (String, TaskStatus) -> Void)?
+    ) async -> PlatformRunResult {
         let cookies = Self.normalize(account.cookies)
         var tasks: [String: PlatformTaskState] = [:]
         var notes: [String] = []
@@ -336,14 +340,19 @@ struct MiHoYoDriver: PlatformDriver {
         let hasLToken = !(cookies["ltoken"] ?? cookies["ltoken_v2"] ?? "").isEmpty
 
         if !games.isEmpty, !hasLToken {
-            for game in games { tasks[game.rawValue] = .executed }
+            for game in games {
+                tasks[game.rawValue] = .executed
+                onStep?(game.rawValue, .skipped)
+            }
             notes.append("游戏签到要 ltoken，用网页登录补一次")
         } else {
             for game in games {
+                onStep?(game.rawValue, .running)
                 do {
                     let bound = try await Self.fetchRoles(game, cookies: cookies)
                     if bound.isEmpty {
                         tasks[game.rawValue] = .executed
+                        onStep?(game.rawValue, .skipped)
                         notes.append("\(game.label) 没有绑定角色")
                         continue
                     }
@@ -358,25 +367,31 @@ struct MiHoYoDriver: PlatformDriver {
                     if ok > 0 {
                         anySuccess = true
                         tasks[game.rawValue] = ok == bound.count ? .finish : .executed
+                        onStep?(game.rawValue, ok == bound.count ? .done : .failed)
                         notes.append("\(game.label) \(ok)/\(bound.count)")
                     } else {
                         tasks[game.rawValue] = .executed
+                        onStep?(game.rawValue, .failed)
                         notes.append("\(game.label) 签到失败")
                     }
                 } catch MiHoYoError.sessionExpired {
+                    onStep?(game.rawValue, .failed)
                     return .failure("登录已过期，请重新登录", expired: true)
                 } catch {
                     tasks[game.rawValue] = .executed
+                    onStep?(game.rawValue, .failed)
                     notes.append("\(game.label) 失败：\(error.localizedDescription)")
                 }
             }
         }
 
         if options.contains("bbs") {
+            onStep?("bbs", .running)
             switch await Self.communitySignIn(cookies) {
             case .success(let already, let points):
                 anySuccess = true
                 tasks["bbs"] = .finish
+                onStep?("bbs", .done)
                 if already {
                     notes.append("社区打卡 今日已打卡")
                 } else if points > 0 {
@@ -386,9 +401,11 @@ struct MiHoYoDriver: PlatformDriver {
                 }
             case .needCredentials:
                 tasks["bbs"] = .waiting
+                onStep?("bbs", .failed)
                 notes.append("社区打卡 需要扫码补 stoken")
             case .failed(let message):
                 tasks["bbs"] = .executed
+                onStep?("bbs", .failed)
                 notes.append("社区打卡 失败：\(message)")
             }
         }

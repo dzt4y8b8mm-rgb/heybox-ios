@@ -308,9 +308,30 @@ struct TodayView: View {
     private func runAll() {
         running = true
         message = nil
+
+        // 先把所有要跑的槽都标成「等待」，进详情页就能看到排队状态
+        let heyboxAccounts = AccountStore.enabled()
+        for account in heyboxAccounts {
+            state.prepareSteps(account.id, slots: TaskKind.allCases.map(\.rawValue))
+        }
+        let platformAccounts = PlatformAccountStore.enabled()
+        for account in platformAccounts {
+            let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+            state.prepareSteps(account.id, slots: Array(slots))
+        }
+
+        let appState = state
         Task {
-            let heyboxText = await CheckinService.runAll()
-            let platformText = await PlatformCheckinService.runAll()
+            let heyboxText = await CheckinService.runAll { accountId, step in
+                Task { @MainActor in
+                    appState.setStep(accountId, slot: step.kind.rawValue, status: step.status)
+                }
+            }
+            let platformText = await PlatformCheckinService.runAll { accountId, slot, status in
+                Task { @MainActor in
+                    appState.setStep(accountId, slot: slot, status: status)
+                }
+            }
             records = RecordStore.all()
             state.recordVersion += 1
             reload()

@@ -243,7 +243,11 @@ struct BilibiliDriver: PlatformDriver {
         var duration: Int64
     }
 
-    func runDaily(_ account: PlatformAccount, options: Set<String>) async -> PlatformRunResult {
+    func runDaily(
+        _ account: PlatformAccount,
+        options: Set<String>,
+        onStep: (@Sendable (String, TaskStatus) -> Void)?
+    ) async -> PlatformRunResult {
         var cookies = await Self.ensureBrowserCookies(account.cookies)
         cookies = await Self.ensureTicket(cookies)
 
@@ -268,13 +272,17 @@ struct BilibiliDriver: PlatformDriver {
         // 观看
         if options.contains("watch") {
             if progress?.watched == true {
+                onStep?("watch", .done)
                 tasks["watch"] = .finish
             } else if let target {
+                onStep?("watch", .running)
                 let ok = await Self.reportWatch(cookies, csrf: csrf, target: target, mid: nav.mid)
                 tasks["watch"] = ok ? .finish : .executed
+                onStep?("watch", ok ? .done : .failed)
                 if !ok { notes.append("观看未结算") }
             } else {
                 tasks["watch"] = .executed
+                onStep?("watch", .failed)
                 notes.append("没取到视频，观看已跳过")
             }
         } else {
@@ -283,10 +291,14 @@ struct BilibiliDriver: PlatformDriver {
 
         // 漫画签到
         if options.contains("manga") {
+            onStep?("manga", .running)
             switch await Self.mangaClockIn(cookies, uid: nav.mid) {
-            case .done, .already: tasks["manga"] = .finish
+            case .done, .already:
+                tasks["manga"] = .finish
+                onStep?("manga", .done)
             case .failed:
                 tasks["manga"] = .executed
+                onStep?("manga", .failed)
                 notes.append("漫画签到失败")
             }
         } else {
@@ -297,10 +309,13 @@ struct BilibiliDriver: PlatformDriver {
         if options.contains("vip") {
             if !nav.isVip {
                 tasks["vip"] = .waiting
+                onStep?("vip", .skipped)
                 notes.append("大会员权益未生效")
             } else {
+                onStep?("vip", .running)
                 let ok = await Self.vipReceive(cookies, csrf: csrf)
                 tasks["vip"] = ok ? .finish : .executed
+                onStep?("vip", ok ? .done : .failed)
                 if !ok { notes.append("大会员权益失败") }
             }
         } else {
@@ -310,13 +325,17 @@ struct BilibiliDriver: PlatformDriver {
         // 分享
         if options.contains("share") {
             if progress?.shared == true {
+                onStep?("share", .done)
                 tasks["share"] = .finish
             } else if let target {
+                onStep?("share", .running)
                 let ok = await Self.shareVideo(cookies, csrf: csrf, aid: target.aid)
                 tasks["share"] = ok ? .finish : .executed
+                onStep?("share", ok ? .done : .failed)
                 if !ok { notes.append("分享失败") }
             } else {
                 tasks["share"] = .executed
+                onStep?("share", .failed)
                 notes.append("没取到视频，分享已跳过")
             }
         } else {
@@ -332,10 +351,12 @@ struct BilibiliDriver: PlatformDriver {
                 guard let after = await Self.todayProgress(cookies) else { continue }
                 if after.watched, options.contains("watch"), tasks["watch"] != .finish {
                     tasks["watch"] = .finish
+                    onStep?("watch", .done)
                     LogStore.info("bilibili", "对账：观看已结算")
                 }
                 if after.shared, options.contains("share"), tasks["share"] != .finish {
                     tasks["share"] = .finish
+                    onStep?("share", .done)
                     LogStore.info("bilibili", "对账：分享已结算")
                 }
                 let watchOK = !options.contains("watch") || tasks["watch"] == .finish
