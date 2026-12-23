@@ -197,7 +197,9 @@ enum PlatformAccountStore {
         var list = all()
         guard let index = list.firstIndex(where: { $0.id == id }) else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        list[index].displayName = trimmed.isEmpty ? list[index].platform.label : trimmed
+        list[index].displayName = trimmed.isEmpty
+            ? "\(list[index].platform.label) \(list[index].accountId)"
+            : trimmed
         save(list)
     }
 

@@ -9,9 +9,10 @@ struct AccountView: View {
     @State private var platformAccounts: [PlatformAccount] = []
     @State private var activeId: String?
     @State private var showAdd = false
-    @State private var renameTarget: StoredAccount?
+    @State private var pendingAdded: String?
+    @State private var addedName: String?
+    @State private var renameTarget: RenameTarget?
     @State private var renameText = ""
-    @State private var showRename = false
     @State private var deleteTarget: StoredAccount?
     @State private var checking = false
 
@@ -56,6 +57,13 @@ struct AccountView: View {
                                     Label("移除", systemImage: "trash")
                                 }
                                 Button {
+                                    renameTarget = .platform(account)
+                                    renameText = account.displayName
+                                } label: {
+                                    Label("改名", systemImage: "pencil")
+                                }
+                                .tint(.orange)
+                                Button {
                                     PlatformAccountStore.setEnabled(account.id, !account.enabled)
                                     reload()
                                 } label: {
@@ -69,7 +77,7 @@ struct AccountView: View {
                         PlatformSectionTitle(platform: kind)
                     } footer: {
                         if kind == otherPlatforms.first {
-                            Text("这些账号走各自平台的官方接口签到，与小黑盒互不影响。绿点＝登录正常，灰点＝登录失效或未检测。左滑可以停用或移除。")
+                            Text("这些账号走各自平台的官方接口签到，与小黑盒互不影响。绿点＝登录正常，灰点＝登录失效或未检测。左滑可以改名、停用或移除。")
                         }
                     }
                 }
@@ -105,20 +113,39 @@ struct AccountView: View {
                 Task { await checkAll(force: false) }
             }
             .onChange(of: state.accountVersion) { _ in reload() }
-            .sheet(isPresented: $showAdd) {
-                AddAccountView { reload() }
+            .sheet(isPresented: $showAdd, onDismiss: {
+                // 一定要等添加页真正关掉再弹，不然两层 sheet 抢着关会吞掉弹窗
+                if let name = pendingAdded {
+                    pendingAdded = nil
+                    addedName = name
+                }
+            }) {
+                AddAccountView { name in
+                    reload()
+                    pendingAdded = name
+                }
             }
-            .alert("备注名", isPresented: $showRename) {
+            .alert("备注名", isPresented: Binding(
+                get: { renameTarget != nil },
+                set: { if !$0 { renameTarget = nil } }
+            )) {
                 TextField("例如：小号", text: $renameText)
                 Button("保存") {
                     if let target = renameTarget {
-                        AccountStore.rename(target.id, alias: renameText)
+                        switch target {
+                        case .heybox(let account):
+                            AccountStore.rename(account.id, alias: renameText)
+                        case .platform(let account):
+                            PlatformAccountStore.rename(account.id, renameText)
+                        }
                         reload()
+                        state.accountVersion += 1
                     }
+                    renameTarget = nil
                 }
-                Button("取消", role: .cancel) {}
+                Button("取消", role: .cancel) { renameTarget = nil }
             } message: {
-                Text("只改本机显示名，不影响小黑盒账号本身。")
+                Text("只改本机显示名，不影响账号本身，留空会恢复默认名。")
             }
             .alert("移除账号？", isPresented: Binding(
                 get: { deleteTarget != nil },
@@ -137,6 +164,14 @@ struct AccountView: View {
                 Button("取消", role: .cancel) { deleteTarget = nil }
             } message: {
                 Text("只删除本机保存的登录态，不影响小黑盒账号。已产生的记录会保留。")
+            }
+            .alert("添加成功", isPresented: Binding(
+                get: { addedName != nil },
+                set: { if !$0 { addedName = nil } }
+            )) {
+                Button("好") { addedName = nil }
+            } message: {
+                Text("\(addedName ?? "") 已加入账号列表，默认启用，可以直接去「今天」执行签到。")
             }
         }
     }
@@ -325,9 +360,8 @@ struct AccountView: View {
                 Label("移除", systemImage: "trash")
             }
             Button {
-                renameTarget = account
+                renameTarget = .heybox(account)
                 renameText = account.alias
-                showRename = true
             } label: {
                 Label("改名", systemImage: "pencil")
             }
@@ -363,11 +397,18 @@ struct AccountView: View {
     }
 }
 
+/// 改名目标：小黑盒账号和各平台账号共用同一个备注弹窗。
+enum RenameTarget {
+    case heybox(StoredAccount)
+    case platform(PlatformAccount)
+}
+
 /// 添加账号：先选平台，再走对应平台的登录方式。
 /// 小黑盒是手机号验证码，哔哩哔哩是扫码；以后接平台的往 picker 里加一行。
 struct AddAccountView: View {
 
-    let onAdded: () -> Void
+    /// 添加成功的账号显示名。父视图据此在关闭后弹「添加成功」。
+    let onAdded: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var login = LoginFlow()
@@ -418,7 +459,11 @@ struct AddAccountView: View {
             }
             .sheet(isPresented: $showQR) {
                 QRLoginSheet(platform: qrPlatform) {
-                    onAdded()
+                    // QRLoginSheet 内部已经把账号写进存储，取最新那条拿显示名
+                    let latest = PlatformAccountStore.all()
+                        .filter { $0.platform == qrPlatform }
+                        .max { $0.addedAt < $1.addedAt }
+                    finish(latest?.display ?? "\(qrPlatform.label) 账号", delay: 1.2)
                 }
             }
             .sheet(isPresented: $showWebLogin) {
@@ -616,9 +661,7 @@ struct AddAccountView: View {
         let saved = PlatformAccountStore.upsert(account)
         PlatformAccountStore.setCookies(saved.id, normalized)
         LogStore.info("mihoyo", "网页登录写入账号 \(accountId) 有 ltoken=\(normalized["ltoken"] != nil)")
-        message = "已添加：米游社 \(accountId)"
-        isError = false
-        onAdded()
+        finish("米游社 \(accountId)", delay: 1.2)
     }
 
     private func label(_ title: String) -> some View {
@@ -646,17 +689,24 @@ struct AddAccountView: View {
         }
     }
 
+    /// 添加成功后的统一收尾：先记名字，稍等让下层 sheet 自己关掉，再关自己。
+    private func finish(_ name: String, delay: Double) {
+        message = "已添加：\(name)"
+        isError = false
+        onAdded(name)
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            dismiss()
+        }
+    }
+
     private func verify() async {
         busy = true
         defer { busy = false }
         do {
             let config = try await login.verify(code: code)
-            message = "已添加：\(AccountStore.defaultAlias(config.session.heyboxId))"
-            isError = false
             code = ""
-            onAdded()
-            try? await Task.sleep(nanoseconds: 800_000_000)
-            dismiss()
+            finish(AccountStore.defaultAlias(config.session.heyboxId), delay: 0.4)
         } catch {
             message = error.localizedDescription
             isError = true
