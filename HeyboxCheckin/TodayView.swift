@@ -266,19 +266,26 @@ struct TodayView: View {
         return done.filter { $0 == .sign || TaskPrefs.isEnabled($0, account: account.id) }.count
     }
 
-    /// 其他平台：分母是启用的任务槽，关掉的不算。
+    /// 其他平台：开了几个任务，分母就是几。
+    /// 关掉的槽不算；今天判定不适用（没开大会员、没绑角色）的槽也不占格子，
+    /// 否则「明明全做完了还差一项」。
+    private func platformProgress(_ account: PlatformAccount) -> (done: Int, total: Int) {
+        let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+        guard let record = platformRecords[account.id] else {
+            return ((state.platformDone[account.id] ?? []).intersection(slots).count, slots.count)
+        }
+        let counted = record.countedSlots(slots)
+        var done = Set(record.tasks.filter { $0.value == PlatformTaskState.finish.rawValue }.keys)
+        done.formUnion(state.platformDone[account.id] ?? [])
+        return (done.intersection(counted).count, counted.count)
+    }
+
     private func platformTotal(_ account: PlatformAccount) -> Int {
-        PlatformTaskPrefs.enabledSlots(account.platform, account: account.id).count
+        platformProgress(account).total
     }
 
     private func platformDone(_ account: PlatformAccount) -> Int {
-        let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
-        var done = Set<String>()
-        if let record = platformRecords[account.id] {
-            done.formUnion(record.tasks.filter { $0.value == PlatformTaskState.finish.rawValue }.keys)
-        }
-        done.formUnion(state.platformDone[account.id] ?? [])
-        return done.intersection(slots).count
+        platformProgress(account).done
     }
 
     /// 整个首页扫一遍：小黑盒任务列表 + 平台登录态与可确认的完成项。

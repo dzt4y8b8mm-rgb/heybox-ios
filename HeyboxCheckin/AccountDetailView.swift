@@ -1,10 +1,13 @@
 import SwiftUI
 
-/// 账号二级页：H 币与经验、每日四件开关、最近七天、暂停 / 删除。
-/// 「记录」页点账号进去的页面也是这一套视觉（见 AccountRecordView）。
+/// 账号二级页：H 币与经验、每日四件、最近七天。
+///
+/// 从「账号」页点进去时可以逐项开关任务（`editable = true`）；
+/// 从首页（今天）点进去只读，只看状态，避免误触。
 struct AccountDetailView: View {
 
     let accountId: String
+    var editable: Bool = false
 
     @EnvironmentObject private var state: AppState
 
@@ -142,10 +145,19 @@ struct AccountDetailView: View {
 
                     Spacer()
 
-                    // 详情页只读：这里显示任务状态，开关到账号页左滑或平台页去改。
                     Text(phaseLabel(phase, done: isDone(kind)))
-                        .font(.footnote)
+                        .font(.caption2)
                         .foregroundStyle(phaseColor(phase, done: isDone(kind)))
+
+                    // 「账号」页进来的可以开关；首页进来的只读，只看状态。
+                    if editable, kind != .sign {
+                        Toggle("", isOn: Binding(
+                            get: { TaskPrefs.isEnabled(kind, account: accountId) },
+                            set: { TaskPrefs.setEnabled(kind, account: accountId, $0) }
+                        ))
+                        .labelsHidden()
+                        .tint(.orange)
+                    }
                 }
                 .padding(.vertical, 13)
 

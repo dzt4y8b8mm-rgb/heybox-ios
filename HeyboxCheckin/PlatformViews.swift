@@ -286,6 +286,8 @@ struct PlatformAccountRow: View {
 struct PlatformDetailView: View {
 
     let accountId: String
+    /// 「账号」页进来的可开关任务；首页（今天）进来的只读。
+    var editable: Bool = false
 
     @EnvironmentObject private var state: AppState
 
@@ -457,10 +459,21 @@ struct PlatformDetailView: View {
 
             Spacer()
 
-            // 详情页只读：显示任务状态。
             Text(rowLabel(enabled: enabled, skipped: skipped, phase: phase, done: done))
-                .font(.footnote)
+                .font(.caption2)
                 .foregroundStyle(rowColor(enabled: enabled, skipped: skipped, phase: phase, done: done))
+
+            if editable {
+                Toggle("", isOn: Binding(
+                    get: { enabled },
+                    set: { value in
+                        PlatformTaskPrefs.setEnabled(account.platform, account: account.id, slot: slot, value)
+                        reload()
+                    }
+                ))
+                .labelsHidden()
+                .tint(.orange)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)

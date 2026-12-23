@@ -42,7 +42,7 @@ struct AccountView: View {
                     Section {
                         ForEach(platformAccounts.filter { $0.platform == kind }) { account in
                             NavigationLink {
-                                PlatformDetailView(accountId: account.id)
+                                PlatformDetailView(accountId: account.id, editable: true)
                             } label: {
                                 platformRow(account)
                             }
@@ -288,7 +288,7 @@ struct AccountView: View {
         let status = state.accountStatus[account.id] ?? .unknown
 
         return NavigationLink {
-            AccountDetailView(accountId: account.id)
+            AccountDetailView(accountId: account.id, editable: true)
         } label: {
             HStack(spacing: 12) {
                 statusDot(status)

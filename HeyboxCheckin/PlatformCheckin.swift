@@ -2,15 +2,24 @@ import Foundation
 
 // MARK: - 任务范围
 
-/// 每个平台账号跑哪些任务。没有单项开关了（详情页只读），一律用平台默认：
-/// 除 `defaultOffSlots`（如米游社的崩坏3）以外全部执行。
-/// 旧版本存在 UserDefaults 里的选择不再读取，避免出现「关掉就再也没入口打开」的死角。
+/// 每个平台账号跑哪些任务。默认全部执行；「账号」页进详情页可以逐项关掉。
+/// 首页点进去是只读的，只看得到状态。关掉的项不计入完成度分母。
 enum PlatformTaskPrefs {
 
     static func key(_ account: String) -> String { "platform-tasks-\(account)" }
 
     static func enabledSlots(_ platform: PlatformKind, account: String) -> Set<String> {
-        Set(platform.taskSlots.filter { !platform.defaultOffSlots.contains($0) })
+        if let saved = UserDefaults.standard.array(forKey: key(account)) as? [String] {
+            // 只认这个平台还存在的槽，平台增减任务时不会留下幽灵项。
+            return Set(saved).intersection(Set(platform.taskSlots))
+        }
+        return Set(platform.taskSlots)
+    }
+
+    static func setEnabled(_ platform: PlatformKind, account: String, slot: String, _ on: Bool) {
+        var slots = enabledSlots(platform, account: account)
+        if on { slots.insert(slot) } else { slots.remove(slot) }
+        UserDefaults.standard.set(Array(slots), forKey: key(account))
     }
 
     /// 这个平台一共有几项任务（界面列表用，和是否参与无关）。
