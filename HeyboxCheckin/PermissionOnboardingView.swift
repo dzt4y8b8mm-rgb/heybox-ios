@@ -285,16 +285,7 @@ struct PermissionOnboardingView: View {
         probing = true
         defer { probing = false }
 
-        var request = URLRequest(url: URL(string: "https://api.github.com/repos/dzt4y8b8mm-rgb/heybox-ios")!)
-        request.httpMethod = "HEAD"
-        request.timeoutInterval = 8
-        request.setValue("HeyboxCheckin-iOS", forHTTPHeaderField: "User-Agent")
-        do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            networkOK = (response as? HTTPURLResponse) != nil
-        } catch {
-            networkOK = false
-        }
+        networkOK = await NetworkProbe.run()
         LogStore.info("app", "网络探测：\(networkOK == true ? "通" : "不通")")
     }
 
