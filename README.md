@@ -4,6 +4,10 @@
 
 纯本地运行：没有服务器、没有云端账号、没有埋点。登录凭据只存在你自己的钥匙串里。
 
+> ### 🤖 豆包 AI 生成
+> **本项目的代码由豆包（Doubao）AI 生成**，由 [dzt4y8b8mm-rgb](https://github.com/dzt4y8b8mm-rgb) 提需求、逐版验证（真机安装、签到实测）并发布。
+> 生成过程中的人工介入：需求描述、真机反馈、崩溃与超时定位。算法与协议不是原创，见[上游项目与致谢](#上游项目与致谢)。
+
 > **本项目是 [huututu939/heybox-checkin](https://github.com/huututu939/heybox-checkin)（Android 原版）的 iOS 移植**，协议、签名算法、签到流程均移植自上游，详见[上游项目与致谢](#上游项目与致谢)。
 
 ---
@@ -53,12 +57,31 @@
 
 ## 安装
 
-仓库只提供**未签名 IPA**，需要自己签名安装。
+仓库只提供**未签名 IPA**，需要自己签名或用侧载工具安装。
 
-1. 到 [Releases](../../releases) 下载最新的 `HeyboxCheckin-unsigned.ipa`。
-2. 用 **SideStore / AltStore**（开发者证书签名）或 TrollStore 安装。
-   - 包里带 Widget 扩展（`HeyboxWidget.appex`），**LiveContainer 装不了**，实时活动和快捷指令都依赖这个扩展。
-3. 首次打开会申请通知权限，**必须允许**，否则到点提醒排不进去。
+**第一步：下载** — 到 [Releases](../../releases) 取最新的 `HeyboxCheckin-unsigned.ipa`。
+
+**第二步：安装（按推荐顺序）**
+
+### 首选：SideStore / AltStore / TrollStore
+
+用开发者证书签名安装，**扩展能正常加载**，实时活动、锁屏卡片、灵动岛、快捷指令动作全部可用。
+
+- **SideStore** — 免电脑续签，需要先配好配对文件与 Anisette 服务器。**推荐这个。**
+- **AltStore** — 同源方案，需要一台电脑做 AltServer 中转。
+- **TrollStore** — 系统版本在支持范围内（CoreTrust 漏洞）时最省事，永久签名。
+
+### 次选：LiveContainer
+
+不用签名、不占证书名额，但它是把 App 跑在容器里，**Widget 扩展不一定被加载**：
+
+- 能签到，但**锁屏实时活动、灵动岛卡片大概率失效**；
+- 快捷指令里的「一键签到」动作可能调不到。
+
+也就是说：只想点按钮签到，LiveContainer 够用；想要提醒、锁屏卡片、快捷指令，用 SideStore。
+
+**第三步：开权限** — 首次打开会申请通知权限，**必须允许**，否则到点提醒排不进去。
+装完到「设置 → 关于 → 权限」可以确认状态。
 
 要求 iOS 16.1 及以上（实时活动用了 ActivityKit）。
 
