@@ -105,11 +105,6 @@ enum ReminderScheduler {
     }
 
     /// 还剩多少条预约（设置页展示用）。
-    static func scheduledCount() async -> Int {
-        let pending = await UNUserNotificationCenter.current().pendingNotificationRequests()
-        return pending.filter { $0.identifier.hasPrefix(prefix) }.count
-    }
-
     // MARK: - 今天是否已完成（离线判定）
 
     /// 只用本地已知信息判断，不打接口。

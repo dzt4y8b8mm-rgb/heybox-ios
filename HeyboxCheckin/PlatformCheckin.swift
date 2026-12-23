@@ -1,27 +1,20 @@
 import Foundation
 
-// MARK: - 任务开关
+// MARK: - 任务范围
 
-/// 每个平台账号启用哪些任务。默认全开，分享类默认关（会发公开动态）。
+/// 每个平台账号跑哪些任务。没有单项开关了（详情页只读），一律用平台默认：
+/// 除 `defaultOffSlots`（如米游社的崩坏3）以外全部执行。
+/// 旧版本存在 UserDefaults 里的选择不再读取，避免出现「关掉就再也没入口打开」的死角。
 enum PlatformTaskPrefs {
 
-    private static func key(_ account: String) -> String { "platform-tasks-\(account)" }
+    static func key(_ account: String) -> String { "platform-tasks-\(account)" }
 
     static func enabledSlots(_ platform: PlatformKind, account: String) -> Set<String> {
-        if let saved = UserDefaults.standard.array(forKey: key(account)) as? [String] {
-            return Set(saved)
-        }
-        return Set(platform.taskSlots.filter { !platform.defaultOffSlots.contains($0) })
+        Set(platform.taskSlots.filter { !platform.defaultOffSlots.contains($0) })
     }
 
     static func isEnabled(_ platform: PlatformKind, account: String, slot: String) -> Bool {
         enabledSlots(platform, account: account).contains(slot)
-    }
-
-    static func setEnabled(_ platform: PlatformKind, account: String, slot: String, _ on: Bool) {
-        var slots = enabledSlots(platform, account: account)
-        if on { slots.insert(slot) } else { slots.remove(slot) }
-        UserDefaults.standard.set(Array(slots), forKey: key(account))
     }
 
     static func remove(_ account: String) {

@@ -1,30 +1,17 @@
 import Foundation
 
-/// 登录态与设备令牌的本地存储。
-/// 账号现在支持多个，实际都放在 AccountStore；这里保留一层薄封装，
-/// 让「当前账号」的读写调用点不必到处改。
+/// 登录态落盘与设备令牌的本地存储。
+/// 账号本身都在 AccountStore，这里只管「保存一次登录」和数美令牌缓存。
 enum SessionStore {
 
     private static let tokenAccount = "heybox-device-token"
 
-    // MARK: - 当前账号
+    // MARK: - 登录
 
-    /// 保存即代表「这个账号已登录」，并且自动设为当前账号。
+    /// 登录成功把凭据存进账号列表（同一个 ID 只刷新凭据）。
     static func save(_ config: HeyboxConfig) {
         AccountStore.upsert(config)
     }
-
-    static func load() -> HeyboxConfig? {
-        AccountStore.activeConfig()
-    }
-
-    /// 只移除当前账号，其他账号保留。
-    static func clear() {
-        guard let id = AccountStore.activeId else { return }
-        AccountStore.remove(id)
-    }
-
-    static var hasSession: Bool { AccountStore.activeConfig() != nil }
 
     // MARK: - 设备令牌
 

@@ -222,7 +222,7 @@ struct DiagnosticsDetailView: View {
     }
 
     private func loadTaskList() async {
-        guard let config = AccountStore.activeConfig() else {
+        guard let config = AccountStore.all().first?.config else {
             debugText = "还没有账号，请先在「账号」页登录"
             return
         }

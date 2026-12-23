@@ -7,7 +7,6 @@ struct AccountView: View {
 
     @State private var accounts: [StoredAccount] = []
     @State private var platformAccounts: [PlatformAccount] = []
-    @State private var activeId: String?
     @State private var showAdd = false
     @State private var pendingAdded: String?
     @State private var addedName: String?
@@ -186,7 +185,6 @@ struct AccountView: View {
     private func reload() {
         accounts = AccountStore.all()
         platformAccounts = PlatformAccountStore.all()
-        activeId = AccountStore.active()?.id
     }
 
     /// 非小黑盒平台账号的行：状态点 + 平台徽标 + 名字 + 平台标签 + 登录状态。
@@ -287,7 +285,6 @@ struct AccountView: View {
     }
 
     private func row(_ account: StoredAccount) -> some View {
-        let isActive = account.id == activeId
         let status = state.accountStatus[account.id] ?? .unknown
 
         return NavigationLink {
@@ -301,15 +298,6 @@ struct AccountView: View {
                         Text(account.displayName)
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.primary)
-                        if isActive {
-                            Text("当前")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.orange)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(Color.orange.opacity(0.15))
-                                .clipShape(Capsule())
-                        }
                         if !account.enabled {
                             Text("已停用")
                                 .font(.system(size: 9, weight: .bold))
@@ -368,16 +356,6 @@ struct AccountView: View {
                       systemImage: account.enabled ? "pause.circle" : "play.circle")
             }
             .tint(account.enabled ? .gray : .green)
-            if isActive == false {
-                Button {
-                    AccountStore.setActive(account.id)
-                    reload()
-                    state.accountVersion += 1
-                } label: {
-                    Label("设为当前", systemImage: "checkmark.circle")
-                }
-                .tint(.orange)
-            }
         }
     }
 

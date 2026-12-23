@@ -99,15 +99,6 @@ enum UpdateChecker {
 
     // MARK: 交给 SideStore 安装
 
-    /// `sidestore://install?url=<ipa 直链>`，SideStore 会自己下载、签名、装上去。
-    static func installerURL(ipa: URL, scheme: String) -> URL? {
-        var comps = URLComponents()
-        comps.scheme = scheme
-        comps.host = "install"
-        comps.queryItems = [URLQueryItem(name: "url", value: ipa.absoluteString)]
-        return comps.url
-    }
-
     /// `v0.12.6` → `0.12.6`
     static func normalized(_ tag: String) -> String {
         var text = tag

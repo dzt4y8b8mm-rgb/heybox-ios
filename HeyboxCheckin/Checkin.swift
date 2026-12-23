@@ -42,9 +42,9 @@ enum CheckinService {
         Int64(floor((now.timeIntervalSince1970 + 8 * 3600) / 86400))
     }
 
-    /// accountId 为空时用「当前账号」。
+    /// 不传 accountId 时用列表里第一个账号（只有调试入口会这么做）。
     static func run(accountId: String? = nil, onStep: (@Sendable (CheckinStep) -> Void)? = nil) async -> CheckinOutcome {
-        let picked = accountId.flatMap { AccountStore.find($0)?.config } ?? AccountStore.activeConfig()
+        let picked = accountId.flatMap { AccountStore.find($0)?.config } ?? AccountStore.all().first?.config
         guard let config = picked else {
             return .failure("还没有添加账号，请先在「账号」页登录一次")
         }

@@ -6,7 +6,7 @@ struct StoredAccount: Codable, Identifiable {
     var alias: String
     var addedAt: Date
     /// 是否参与签到任务。关掉后一键执行（含快捷指令自动化）会跳过这个账号，
-    /// 手动在当前账号上点按钮仍然可以跑。
+    /// 手动进它的详情页仍可以单独执行一次。
     var enabled: Bool
 
     var id: String { config.session.heyboxId }
@@ -41,11 +41,11 @@ struct StoredAccount: Codable, Identifiable {
     }
 }
 
-/// 多账号存储。账号列表序列化后放钥匙串单条，活动账号 id 放 UserDefaults。
+/// 多账号存储。账号列表序列化后放钥匙串单条。
+/// 没有「当前账号」概念：所有执行都按账号 id 走，一键执行跑全部启用账号。
 enum AccountStore {
 
     private static let listAccount = "heybox-accounts"
-    private static let activeKey = "heybox-active-account"
     private static let legacyAccount = "heybox-config"
 
     // MARK: - 读
@@ -59,25 +59,6 @@ enum AccountStore {
         }
         list.sort { $0.addedAt < $1.addedAt }
         return list
-    }
-
-    static var activeId: String? {
-        UserDefaults.standard.string(forKey: activeKey)
-    }
-
-    static func active() -> StoredAccount? {
-        let list = all()
-        guard !list.isEmpty else { return nil }
-        if let id = activeId, let match = list.first(where: { $0.id == id }) {
-            return match
-        }
-        // 活动账号被删掉或从没设过，就退回第一个。
-        setActive(list[0].id)
-        return list[0]
-    }
-
-    static func activeConfig() -> HeyboxConfig? {
-        active()?.config
     }
 
     static func find(_ id: String) -> StoredAccount? {
@@ -106,7 +87,6 @@ enum AccountStore {
         }
 
         save(list)
-        setActive(id)
         return list[index]
     }
 
@@ -114,17 +94,6 @@ enum AccountStore {
         var list = all()
         list.removeAll { $0.id == id }
         save(list)
-        if activeId == id {
-            if let first = list.first {
-                setActive(first.id)
-            } else {
-                UserDefaults.standard.removeObject(forKey: activeKey)
-            }
-        }
-    }
-
-    static func setActive(_ id: String) {
-        UserDefaults.standard.set(id, forKey: activeKey)
     }
 
     /// 开 / 关某个账号是否参与签到任务。
@@ -173,7 +142,6 @@ enum AccountStore {
             addedAt: Date()
         )
         save([account])
-        setActive(account.id)
         KeychainStore.delete(account: legacyAccount)
     }
 }
