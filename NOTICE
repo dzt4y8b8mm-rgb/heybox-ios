@@ -1,0 +1,55 @@
+盒签 iOS（HeyboxCheckin iOS）
+Copyright (c) 2026 盒签 iOS contributors
+
+本项目以 MIT 许可发布。其中小黑盒的请求签名算法、CRC32、设备指纹流程、
+签到与分享任务顺序、24 组黄金向量等实现，移植自下列 MIT 许可的开源项目。
+原始版权归其作者所有。
+
+--------------------------------------------------------------------------
+1. heybox-checkin（Android 原版，本项目的主要上游）
+   https://github.com/huututu939/heybox-checkin
+   作者：huututu939
+   许可：MIT License
+   Copyright (c) huututu939
+
+   移植内容：
+     - 自定义 SHA-512 / HMAC 请求签名（Sign.swift、HeyboxCrypto.swift）
+     - 双多项式反射 CRC32
+     - 数美设备指纹获取流程（DeviceToken.swift，Android 端为原生 SDK 调用，
+       iOS 端改用 WKWebView 加载网页 SDK）
+     - 签到、看帖、看视频、分享的任务顺序与等待参数（Checkin.swift、Pacing.swift）
+     - 24 组签名黄金向量（HeyboxCheckin/Resources/vectors.json）
+     - 三页式界面结构（今天 / 账号 / 记录）
+
+--------------------------------------------------------------------------
+2. heybox-daily
+   https://github.com/Cansiny0320/heybox-daily
+   作者：Cansiny0320
+   许可：MIT License
+   Copyright (c) Cansiny0320
+
+   参考内容：每日签到流程的编排方式。
+
+--------------------------------------------------------------------------
+3. heybox-core
+   https://github.com/XiaHouSheng/heybox-core
+   作者：XiaHouSheng
+   许可：MIT License
+   Copyright (c) XiaHouSheng
+
+   参考内容：协议字段与请求构造方式。
+
+--------------------------------------------------------------------------
+本项目新增、非移植的部分：
+  - 全部 iOS / Swift 实现：SwiftUI 界面、AppIntents 快捷指令动作、
+    ActivityKit 实时活动、WidgetKit 锁屏与灵动岛界面
+  - 哔哩哔哩驱动（扫码登录、观看 / 漫画 / 大会员 / 分享四项任务、经验流水对账）
+  - 账号并发执行与单账号超时兜底
+  - 预约式本地通知排期（未来 30 天）
+  - 运行日志的脱敏、按天清理与保留时间设置
+  - 权限状态页
+
+以上新增部分的版权归盒签 iOS contributors，同样以 MIT 许可发布。
+
+--------------------------------------------------------------------------
+各上游项目的完整 MIT 许可文本见其仓库中的 LICENSE 文件。

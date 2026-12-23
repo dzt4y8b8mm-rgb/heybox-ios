@@ -1,43 +1,154 @@
-# 盒签 iOS
+# 盒签 · HeyboxCheckin iOS
 
-小黑盒每日签到，iOS 移植版。只保留「一键执行」，定时交给 iOS 快捷指令的个人自动化。
+小黑盒、哔哩哔哩的每日签到，做成一个原生 iOS App。
 
-自用工具，不发布、不传播。
+纯本地运行：没有服务器、没有云端账号、没有埋点。登录凭据只存在你自己的钥匙串里。
 
-## 这是什么
+> **本项目是 [huututu939/heybox-checkin](https://github.com/huututu939/heybox-checkin)（Android 原版）的 iOS 移植**，协议、签名算法、签到流程均移植自上游，详见[上游项目与致谢](#上游项目与致谢)。
 
-上游 [heybox-checkin](https://github.com/huututu939/heybox-checkin) 是 Android 原生工程（Kotlin + Compose）。iOS 没法直接打包它的 APK，所以这里是把其中的**签名算法与协议层**重写成 Swift 的独立实现，只覆盖小黑盒一个平台。
+---
 
-## 已验证
+## 目录
 
-签名算法用上游仓库自带的 24 组黄金向量（`Resources/vectors.json`）逐条比对，全部一致：
+- [功能](#功能)
+- [安装](#安装)
+- [实现方法](#实现方法)
+- [构建](#构建)
+- [已知限制](#已知限制)
+- [上游项目与致谢](#上游项目与致谢)
+- [免责声明](#免责声明)
+- [许可](#许可)
 
-- 自定义 SHA-512（常量表被官方替换过，不能直接用系统实现）
-- 自定义 HMAC（ipad `0x52` / opad `0x6c`）
-- eE2 / eE3 字节变换
-- 双多项式反射 CRC32（`0x88a4b5a0` / `0xad350290`）
-- `_rnd` 算在摘要十六进制字符串的 ASCII 字节上，不是算在摘要本身
+---
 
-在 App 里点「算法自检」也会跑同一批向量，显示 `24/24` 即代表签名实现与官方一致。
+## 功能
 
-## 结构
+### 签到
+
+| 平台 | 登录方式 | 任务 |
+| --- | --- | --- |
+| 小黑盒 | 手机号 + 短信验证码 | 签到、看帖、看视频、分享（4 项，可单独开关） |
+| 哔哩哔哩 | 扫码登录 | 观看、漫画、大会员权益、分享（4 项，默认关分享） |
+
+- **多账号**：每个平台可以加多个账号，分别设任务开关、单独暂停。
+- **一键执行**：首页一个按钮跑完所有启用账号；账号之间**并发**，互不拖累。
+- **快捷指令**：暴露 `AppIntent`，可以在「快捷指令 → 自动化」里定时跑，跑完在通知里给结果。
+- **进度按权益算**：没开大会员就只算 3 项，首页显示 `3/3` 而不是 `3/4`。
+
+### 提醒
+
+- **到点未完成提醒**：不依赖快捷指令、不依赖后台唤醒，App 打开时把未来 30 天的本地通知提前预约好，到点由系统自己弹。
+- **实时活动 / 灵动岛**：有账号没签完时，锁屏和灵动岛挂一张卡片，显示还差几个、差哪几个。
+- **自动收尾**：全部签完自动关掉实时活动、撤掉当天的提醒；跨零点自动按新的一天重新算。
+
+### 其它
+
+- 每天只自动检测一次（跨零点失效），下拉可手动刷新。
+- 记录页按平台筛选，能看到每个账号每天每一项的结果。
+- 运行日志：每个请求一条（方法、脱敏路径、状态码、耗时），可保留 1 / 7 / 15 / 30 天或永久，能直接分享出去定位问题。
+- 权限页：通知、实时活动的授权状态一目了然，点了跳系统设置。
+
+---
+
+## 安装
+
+仓库只提供**未签名 IPA**，需要自己签名安装。
+
+1. 到 [Releases](../../releases) 下载最新的 `HeyboxCheckin-unsigned.ipa`。
+2. 用 **SideStore / AltStore**（开发者证书签名）或 TrollStore 安装。
+   - 包里带 Widget 扩展（`HeyboxWidget.appex`），**LiveContainer 装不了**，实时活动和快捷指令都依赖这个扩展。
+3. 首次打开会申请通知权限，**必须允许**，否则到点提醒排不进去。
+
+要求 iOS 16.1 及以上（实时活动用了 ActivityKit）。
+
+---
+
+## 实现方法
+
+### 整体结构
+
+SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [XcodeGen](https://github.com/yonaskolb/XcodeGen) 的 `project.yml` 描述。
 
 | 文件 | 作用 |
 | --- | --- |
-| `Sign.swift` | 官方 App 请求签名（native / web 两套） |
-| `HeyboxClient.swift` | 请求构造、统一响应解包、错误映射 |
+| `Sign.swift` | 小黑盒请求签名（native / web 两套） |
 | `HeyboxCrypto.swift` | 登录用 RSA（PKCS#1）加密手机号 |
+| `HeyboxClient.swift` | 请求构造、统一响应解包、错误映射 |
 | `DeviceToken.swift` | WKWebView 跑数美设备指纹 SDK，取 `x_xhh_tokenid` |
-| `LoginFlow.swift` | 短信验证码登录 |
-| `Checkin.swift` | 签到状态查询与签到 |
-| `SessionStore.swift` | 钥匙串存 pkey / 设备令牌 |
-| `AppIntents.swift` | 给快捷指令调用的「小黑盒签到」动作 |
+| `Checkin.swift` | 签到状态查询、签到提交、分享任务 |
+| `BilibiliDriver.swift` | B 站扫码登录、任务执行、结果对账 |
+| `PlatformKit.swift` | 平台抽象、账号存储、HTTP 层（超时 / 日志 / 脱敏） |
+| `Pacing.swift` | 等待节奏：快捷指令走快档，App 内走原速 |
+| `QuickCheckin.swift` | 快捷指令入口：并发 + 单账号 20 秒兜底 |
+| `ReminderScheduler.swift` | 未来 30 天本地通知的预约与撤销 |
+| `MissedActivityController.swift` | 实时活动的 start / update / end |
+| `HeyboxWidget/` | 锁屏卡片与灵动岛界面 |
+| `LogStore.swift` | 运行日志、脱敏、按天清理 |
+
+### 1. 小黑盒的请求签名
+
+官方客户端的签名不是标准算法，直接抄不了系统库：
+
+- **自定义 SHA-512**：常量表被替换过，不能用 `CommonCrypto` / `CryptoKit`。
+- **自定义 HMAC**：ipad `0x52` / opad `0x6c`。
+- **eE2 / eE3 字节变换**：混淆摘要。
+- **双多项式反射 CRC32**：`0x88a4b5a0` / `0xad350290`。
+- **`_rnd` 算在摘要十六进制字符串的 ASCII 字节上**，不是算在摘要本身——这一条最容易写错。
+
+验证方式：仓库里带上游的 24 组黄金向量（`HeyboxCheckin/Resources/vectors.json`），App 内「设置 → 诊断 → 算法自检」会逐条跑，`24/24` 才说明实现和官方一致。
+
+### 2. 哔哩哔哩：扫码 + 对账
+
+- 扫码走 `passport.bilibili.com/x/passport-login/web/qrcode/*`，`buvid` 从 `/x/frontend/finger/spi` 拿，ticket 用 `XgwSnGZ1p` 解。
+- 任务完成判定不只看「上报成功」，还要**回读经验流水**（`x/member/web/exp/log`），`reason` 里出现「观看」「分享」才算真到账。
+- 早期版本只在执行**前**读一次进度，B 站经验是异步入账的，刚做完的项会被记成「已执行但未完成」，表现为「按一次只完成一个任务」。现在 `runDaily` 末尾会按轮询计划**回读对账**，把结果覆盖成已完成。
+
+### 3. 一键执行为什么不会超时
+
+iOS 给快捷指令（AppIntent）的执行时间有上限，上游 Android 版跑在常驻服务里可以慢慢等，一个账号几十秒，串行跑必然被系统掐断——表现就是报 `timeout`。
+
+现在的做法：
+
+- **账号之间并发**（`withTaskGroup`），总耗时取决于最慢的那个；
+- **单账号 20 秒兜底**，超时先算未完成，不拖死整条指令；
+- **两档节奏**（`CheckinPace`）：快捷指令模式等待压到最短，App 内保持上游原速，尽量降低风控风险。
+
+### 4. 到点提醒为什么不靠快捷指令
+
+iOS 不允许 App 在后台准点醒来，但**允许提前预约未来的本地通知**，到点由系统自己弹，App 不用在运行。
+
+所以不是「到点才检查」，而是 App 每次打开就重排未来 30 天的提醒（`UNCalendarNotificationTrigger`，一天一条，identifier 带日期）：
+
+- 今天全签完 → 不排今天那条，其余天保留；
+- 今天没签完 → 排上，到点响；
+- 一整天没打开 App → 之前排好的照样按时弹。
+
+参数没变就用「签名」跳过重排，避免每次回前台都刷 30 条。
+
+### 5. 实时活动与灵动岛
+
+- 主 App 用 `ActivityKit` 起 / 更新 / 结束活动，界面由 Widget 扩展渲染，通过 `Shared/MissedActivityAttributes.swift` 共享数据结构。
+- 锁屏卡片：图标 + 进度条 + 未完成清单 + 更新时间。
+- **灵动岛的展开尺寸由系统固定**，第三方只能填内容，改不了宽高——能撑到「外卖那种卡片大小」的是锁屏实时活动，不是灵动岛。
+
+### 6. 日志
+
+- 每个 HTTP 请求一条：`方法 脱敏路径 → 状态码 耗时ms 响应体前 240 字`。
+- 脱敏是字符串扫描，不是正则：`pkey`、`SESSDATA`、`bili_jct`、`access_key`、`cookie` 这类键的值一律换成 `***`，键名和结构保留，方便对账又不泄漏。
+- 账号 ID 只留前 2 后 2。
+- 按保留天数每天清一次超期行（先写临时文件再替换，避免写坏），默认 7 天。
+
+---
 
 ## 构建
 
-GitHub Actions 的 `build-ipa` 工作流在 macOS runner 上出未签名 IPA，产物名 `HeyboxCheckin-unsigned.ipa`。
+### 云端（GitHub Actions）
 
-本地构建需要 macOS + Xcode + [xcodegen](https://github.com/yonaskolb/XcodeGen)：
+推 `main` 自动触发 `.github/workflows/build-ipa.yml`，在 `macos-15-intel` 上出未签名 IPA，产物名 `HeyboxCheckin-ipa-macos-15-intel.zip`。
+
+### 本地（macOS）
+
+需要 Xcode + [xcodegen](https://github.com/yonaskolb/XcodeGen)：
 
 ```bash
 xcodegen generate
@@ -45,18 +156,47 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
   -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
 ```
 
-## 使用
-
-1. 首次打开 App，输入手机号 → 获取验证码 → 填码登录（首次会先采设备指纹，约十几秒）。
-2. 之后每天点「一键签到」，或直接用快捷指令。
-3. 定时：快捷指令 → 自动化 → 个人自动化 → 每天固定时间 → 添加动作「小黑盒签到」→ 关闭「运行前询问」。
+---
 
 ## 已知限制
 
-- 设备指纹依赖数美网页 SDK 在 WKWebView 里的运行结果，iOS 的指纹特征与 Android 不同。SDK 拿不到令牌时会明确报错，不会静默失败。
-- 没有实现人机验证：服务端要求 `show_captcha` 时只能提示去网页端登录。
-- 只有小黑盒，没有上游其余平台。
+- **设备指纹**依赖数美网页 SDK 在 WKWebView 里的运行结果，iOS 的指纹特征和 Android 不同。拿不到令牌会明确报错，不会静默失败。
+- **没有人机验证**：服务端要求 `show_captcha` 时只能提示去网页端登录。
+- **只有小黑盒、哔哩哔哩两个平台**。`PlatformKind` 里预留了贴吧、网易云、米游社、森空岛、库街区、杉果、微博、天翼云盘，但驱动没写，界面上显示「即将支持」。
+- **灵动岛尺寸改不了**，系统固定。
+- 未签名 IPA，必须自签安装；证书过期需要重签。
+
+---
+
+## 上游项目与致谢
+
+**这个项目能跑起来，协议和算法几乎全部来自下面这些上游项目，功劳是他们的。**
+
+| 项目 | 语言 | 作者 | 许可以及在本项目里的作用 |
+| --- | --- | --- | --- |
+| [**huututu939/heybox-checkin**](https://github.com/huututu939/heybox-checkin) | Kotlin + Compose | [@huututu939](https://github.com/huututu939) | **MIT**。Android 原版。本项目的请求签名、CRC32、设备指纹流程、签到与分享任务顺序、24 组黄金向量，都移植自它；界面结构也参考了它的「今天 / 账号 / 记录」三页 |
+| [Cansiny0320/heybox-daily](https://github.com/Cansiny0320/heybox-daily) | — | [@Cansiny0320](https://github.com/Cansiny0320) | **MIT**。签到流程参考 |
+| [XiaHouSheng/heybox-core](https://github.com/XiaHouSheng/heybox-core) | — | [@XiaHouSheng](https://github.com/XiaHouSheng) | **MIT**。协议实现参考 |
+
+本项目**新增**的部分：
+
+- 全部 iOS 端代码：SwiftUI 界面、AppIntents、ActivityKit 实时活动、WidgetKit 锁屏卡片；
+- 哔哩哔哩驱动（扫码登录、四项任务、经验流水对账）；
+- 并发执行与超时兜底、预约式本地通知、按天日志清理与脱敏。
+
+原项目的版权声明与许可详见 [NOTICE](NOTICE)，本项目同样以 MIT 发布。
+
+---
+
+## 免责声明
+
+- 本项目是**非官方工具**，与小黑盒、哔哩哔哩及其运营方无任何关联，也未获得任何授权。
+- 签到由程序模拟官方客户端的请求完成，**可能不符合平台的用户协议**。账号被限制、封禁或数据异常的风险由使用者自行承担。
+- 仅限个人学习与自用，**不得用于代签、售卖等盈利行为**。
+- 请自行判断所在地区的法律法规与平台条款，因使用本工具产生的任何后果与作者无关。
+
+---
 
 ## 许可
 
-协议与算法移植自 [huututu939/heybox-checkin](https://github.com/huututu939/heybox-checkin)（MIT）。
+[MIT](LICENSE)。移植自 MIT 许可的上游项目，保留其版权声明（见 [NOTICE](NOTICE)）。
