@@ -71,6 +71,25 @@ jobs:
 
       - name: 打包未签名 IPA
         run: |
+          set -eo pipefail
+          APP=build/Build/Products/Release-iphoneos/HeyboxCheckin.app
+          # 扩展的版本号必须和主 App 一致，否则 embeddedBinaryValidationUtility 会警告，
+          # 个别签名工具也会因此拒绝安装。这里做一次兜底对齐，万一 project.yml 的
+          # $(CURRENT_PROJECT_VERSION) 没被替换，也不会带着错误版本发出去。
+          APP_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          APP_SHORT=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          echo "主 App 版本：$APP_SHORT ($APP_VER)"
+          for EXT in "$APP"/PlugIns/*.appex; do
+            [ -d "$EXT" ] || continue
+            EXT_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$EXT/Info.plist" 2>/dev/null || echo "?")
+            if [ "$EXT_VER" != "$APP_VER" ]; then
+              echo "扩展 $(basename "$EXT") 版本 $EXT_VER 与主 App 不一致，对齐为 $APP_VER"
+              /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_VER" "$EXT/Info.plist"
+              /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_SHORT" "$EXT/Info.plist" 2>/dev/null \
+                || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $APP_SHORT" "$EXT/Info.plist"
+            fi
+            echo "扩展 $(basename "$EXT") → $(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$EXT/Info.plist") ($(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$EXT/Info.plist"))"
+          done
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/HeyboxCheckin.app Payload/
           zip -qr HeyboxCheckin-unsigned.ipa Payload
