@@ -26,16 +26,25 @@ struct PermissionsSection: View {
 
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("网络访问")
-                    Text("签到请求直连小黑盒和哔哩哔哩，不需要授权。")
+                    Text("网络访问（无线数据）")
+                    Text("国行 iPhone 首次联网会问「允许使用无线数据」，要选允许。系统不给查询接口，只能到 设置 → 盒签 → 无线数据 里看。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 12)
-                Text("无需授权")
+                Button {
+                    openSystemSettings()
+                } label: {
+                    HStack(spacing: 2) {
+                        Text("去确认")
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                    }
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.orange)
+                }
+                .buttonStyle(.plain)
             }
             .padding(.vertical, 2)
         } header: {

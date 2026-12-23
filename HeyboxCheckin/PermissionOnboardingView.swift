@@ -14,6 +14,8 @@ struct PermissionOnboardingView: View {
     @State private var notificationGranted: Bool?
     @State private var liveActivityOn: Bool?
     @State private var busy = false
+    @State private var networkOK: Bool?
+    @State private var probing = false
 
     @State private var showSkipAlert = false
     @State private var showSettingAlert = false
@@ -32,7 +34,7 @@ struct PermissionOnboardingView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("还差两步")
                         .font(.system(size: 30, weight: .bold))
-                    Text("盒签只用到下面两项权限，都是为了不漏签。")
+                    Text("盒签要用下面三项，前两项关系到不漏签，第三项关系到能不能联网。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -52,32 +54,9 @@ struct PermissionOnboardingView: View {
                     granted: liveActivityOn
                 )
 
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "wifi")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("网络访问")
-                            .font(.subheadline.weight(.semibold))
-                        Text("签到要连小黑盒和哔哩哔哩。iOS 不限制 App 联网，这一项不需要你授权，装好就是通的。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineSpacing(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    Text("自动")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(14)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color(.tertiarySystemFill).opacity(0.5))
-                )
+                networkCard
 
-                Text("两项都可以以后再开：「设置 → 关于 → 权限」里点右侧的状态就能直接跳到系统设置。")
+                Text("以后想改：「设置 → 关于 → 权限」里点右侧的状态就能直接跳到系统设置；无线数据要去 设置 → 盒签 里看。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineSpacing(2)
@@ -146,6 +125,56 @@ struct PermissionOnboardingView: View {
         } message: {
             Text(settingAlertMessage)
         }
+    }
+
+    /// 国行 iPhone 的「无线数据」授权：系统不给查询接口，只能靠一次真实请求间接看通不通。
+    private var networkCard: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "wifi")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.orange)
+                .frame(width: 22)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("网络访问（无线数据）")
+                    .font(.subheadline.weight(.semibold))
+                Text("国行 iPhone 第一次联网会弹「允许“盒签”使用无线数据？」，要选「允许」或「无线局域网与蜂窝网络」。这点点了不允许，就只能在 设置 → 盒签 → 无线数据 里重新打开。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                Task { await probeNetwork() }
+            } label: {
+                Group {
+                    if probing {
+                        ProgressView().controlSize(.mini)
+                    } else if let networkOK {
+                        Text(networkOK ? "通畅" : "不通")
+                            .foregroundStyle(networkOK ? .green : .orange)
+                    } else {
+                        Text("检测")
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.plain)
+            .disabled(probing)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color(.separator).opacity(0.35), lineWidth: 1)
+                )
+        )
     }
 
     // MARK: 组件
@@ -220,6 +249,10 @@ struct PermissionOnboardingView: View {
         busy = true
         defer { busy = false }
 
+        // 先打一次真实请求：国行系统会在这一刻弹出「允许使用无线数据」。
+        // iOS 没有申请无线数据的 API，只能靠发起联网来触发系统询问。
+        await probeNetwork()
+
         _ = try? await UNUserNotificationCenter.current()
             .requestAuthorization(options: [.alert, .sound, .badge])
         try? await Task.sleep(nanoseconds: 300_000_000)
@@ -242,9 +275,28 @@ struct PermissionOnboardingView: View {
         finish()
     }
 
+    /// 发一个极轻的 HEAD 请求看通不通。失败可能是没网，也可能是无线数据被关了。
+    private func probeNetwork() async {
+        guard !probing else { return }
+        probing = true
+        defer { probing = false }
+
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/dzt4y8b8mm-rgb/heybox-ios")!)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 8
+        request.setValue("HeyboxCheckin-iOS", forHTTPHeaderField: "User-Agent")
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            networkOK = (response as? HTTPURLResponse) != nil
+        } catch {
+            networkOK = false
+        }
+        LogStore.info("app", "网络探测：\(networkOK == true ? "通" : "不通")")
+    }
+
     private func finish() {
         UserDefaults.standard.set(true, forKey: Self.seenKey)
-        LogStore.info("app", "权限引导完成：通知=\(notificationGranted == true) 实时活动=\(liveActivityOn == true)")
+        LogStore.info("app", "权限引导完成：通知=\(notificationGranted == true) 实时活动=\(liveActivityOn == true) 网络=\(networkOK == true)")
         onFinished()
     }
 
