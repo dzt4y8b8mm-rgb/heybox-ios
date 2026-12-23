@@ -15,7 +15,10 @@ struct SettingsView: View {
     @State private var newVersion: String?
     @State private var newVersionURL: URL?
     @State private var newIPAURL: URL?
+    @State private var shareFile: ShareTarget?
     @State private var showUpdateAlert = false
+
+    @ObservedObject private var downloads = DownloadCenter.shared
 
     private var versionText: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -29,6 +32,7 @@ struct SettingsView: View {
                 reminderSection
                 entrySection
                 updateSection
+                downloadsSection
                 footerSection
             }
             .navigationTitle("设置")
@@ -40,15 +44,18 @@ struct SettingsView: View {
                 Task { await runUpdateCheck(manual: false) }
             }
             .alert("发现新版本", isPresented: $showUpdateAlert) {
-                Button("用 SideStore 安装") {
-                    installUpdate()
+                Button("下载更新") {
+                    startUpdateDownload()
                 }
-                Button("打开下载页") {
-                    if let newVersionURL { openURL(newVersionURL) }
+                Button("直接交给 SideStore") {
+                    installUpdate()
                 }
                 Button("稍后", role: .cancel) {}
             } message: {
-                Text("最新版本 \(newVersion ?? "")，当前 \(UpdateChecker.currentDisplay)。\n\n点「用 SideStore 安装」会交给 SideStore 自己下载并签名安装，不用手动去下包；没装 SideStore 就点「打开下载页」。")
+                Text("最新版本 \(newVersion ?? "")，当前 \(UpdateChecker.currentDisplay)。\n\n「下载更新」先把包下到本机，下完弹出分享面板，可以存到文件 App，也可以直接用 SideStore 打开安装；「直接交给 SideStore」则由 SideStore 自己下载并签名安装。")
+            }
+            .sheet(item: $shareFile) { target in
+                ShareSheet(items: [target.url])
             }
             .overlay(alignment: .bottom) {
                 if let toast {
@@ -179,7 +186,22 @@ struct SettingsView: View {
                     Text("检查更新")
                         .foregroundStyle(.primary)
                     Spacer()
-                    if checkingUpdate {
+                    if let active = downloads.active {
+                        HStack(spacing: 6) {
+                            if active.progress >= 0 {
+                                ProgressView(value: active.progress)
+                                    .frame(width: 46)
+                                Text("\(Int(active.progress * 100))%")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                ProgressView().controlSize(.mini)
+                                Text("下载中")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } else if checkingUpdate {
                         ProgressView().controlSize(.mini)
                     } else if let newVersion {
                         Text("有新版本 \(newVersion)")
@@ -196,7 +218,31 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
         } footer: {
-            Text("从 GitHub Releases 查最新版本。打开设置时自动查一次，一天最多一次。有新版本时点这里可以直接交给 SideStore 下载安装，不用自己去下包。")
+            Text("从 GitHub Releases 查最新版本。打开设置时自动查一次，一天最多一次。有新版本时点这里可以直接下载，下完自己选用什么打开。")
+        }
+    }
+
+    private var downloadsSection: some View {
+        Section {
+            NavigationLink {
+                DownloadsView()
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "tray.and.arrow.down.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.orange)
+                        .frame(width: 22)
+                    Text("已下载")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(downloads.storedCount > 0 ? "\(downloads.storedCount) 个文件" : "空")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 2)
+            }
+        } footer: {
+            Text("应用内下载的 IPA 都存在这里，也能在「文件」App 的「盒签」文件夹里找到。进去后左滑可删除或用其他 App 打开。")
         }
     }
 
@@ -223,6 +269,26 @@ struct SettingsView: View {
         case .failed(let message):
             LogStore.warn("update", "检查更新失败：\(message)")
             if manual { flash("检查失败：\(message)") }
+        }
+    }
+
+    /// 先把包下到本机，下完弹分享面板，让用户自己选存哪儿或用什么装。
+    private func startUpdateDownload() {
+        guard let ipa = newIPAURL else {
+            if let newVersionURL { openURL(newVersionURL) }
+            flash("这个版本没找到 IPA，已打开下载页")
+            return
+        }
+        DownloadCenter.shared.download(from: ipa, filename: ipa.lastPathComponent) { result in
+            switch result {
+            case .success(let url):
+                flash("下载好了：\(url.lastPathComponent)")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    shareFile = ShareTarget(url: url)
+                }
+            case .failure(let error):
+                flash("下载失败：\(error.localizedDescription)")
+            }
         }
     }
 

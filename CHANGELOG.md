@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-23
+
+### 新增
+
+- 检查更新弹窗改为「下载更新」：IPA 在应用内下载到 `Documents/Downloads`，下完自动弹出系统分享面板，
+  可以「存储到文件」保存到本机，也可以点 SideStore / AltStore 直接打开安装。
+- 设置新增「已下载」二级菜单：列出下过的所有文件（名称、大小、时间），左滑可「删除」或「打开」，
+  点一下也能直接调分享面板。下载中会在页顶显示进度，可取消。
+- `Info.plist` 打开 `UIFileSharingEnabled` 与 `LSSupportsOpeningDocumentsInPlace`，
+  所以「文件」App → 我的 iPhone → 盒签 → Downloads 里能直接看到这些包。
+- 设置页「检查更新」那一行在下载时显示进度百分比。
+
 ## [0.13.0] - 2026-12-23
 
 ### 新增
