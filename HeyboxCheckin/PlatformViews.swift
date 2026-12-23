@@ -288,14 +288,11 @@ struct PlatformDetailView: View {
     let accountId: String
 
     @EnvironmentObject private var state: AppState
-    @Environment(\.dismiss) private var dismiss
 
     @State private var account: PlatformAccount?
     @State private var record: PlatformDailyRecord?
     @State private var running = false
     @State private var message: String?
-    @State private var confirmDelete = false
-    @State private var tick = 0
     @State private var showQR = false
 
     private var platform: PlatformKind { account?.platform ?? .bilibili }
@@ -308,8 +305,6 @@ struct PlatformDetailView: View {
                     balanceCard(account)
                     tasksCard(account)
                     weekCard(account)
-                    actionCard(account)
-
                     if account.platform == .mihoyo {
                         mihoyoLoginCard(account)
                     }
@@ -359,16 +354,6 @@ struct PlatformDetailView: View {
             QRLoginSheet(platform: .mihoyo) {
                 mergeScannedLogin()
             }
-        }
-        .alert("删除账号？", isPresented: $confirmDelete) {
-            Button("删除", role: .destructive) {
-                PlatformAccountStore.remove(accountId)
-                PlatformTaskPrefs.remove(accountId)
-                dismiss()
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("只删除本机保存的登录凭据，不影响平台账号本身。已产生的记录会保留。")
         }
     }
 
@@ -442,14 +427,12 @@ struct PlatformDetailView: View {
     private func taskRow(_ account: PlatformAccount, slot: String) -> some View {
         let done = record?.isDone(slot) ?? false
         let enabled = PlatformTaskPrefs.isEnabled(account.platform, account: account.id, slot: slot)
-        // 签到类不可关（关掉就没有意义），分享类可关
-        let locked = slot == "sign" || slot == "watch"
         let phase = state.stepPhase(account.id, slot: slot)
 
         return HStack(spacing: 8) {
             Text(platform.taskTitles[slot] ?? slot)
                 .font(.subheadline)
-                .foregroundStyle(enabled || locked ? .primary : .secondary)
+                .foregroundStyle(enabled ? .primary : .secondary)
 
             if phase == .running {
                 ProgressView().controlSize(.mini)
@@ -465,27 +448,13 @@ struct PlatformDetailView: View {
 
             Spacer()
 
-            if phase != nil {
-                Text(phaseLabel(phase, done: done))
-                    .font(.caption2)
-                    .foregroundStyle(phaseColor(phase, done: done))
-            }
-
-            if !locked {
-                Toggle("", isOn: Binding(
-                    get: { enabled },
-                    set: { value in
-                        PlatformTaskPrefs.setEnabled(account.platform, account: account.id, slot: slot, value)
-                        tick += 1
-                    }
-                ))
-                .labelsHidden()
-                .tint(.orange)
-            }
+            // 详情页只读：显示任务状态。开关到账号页左滑的「任务」或设置里改。
+            Text(phaseLabel(phase, done: done))
+                .font(.footnote)
+                .foregroundStyle(phaseColor(phase, done: done))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
-        .id("\(slot)-\(tick)")
     }
 
     /// 一项任务此刻的文案：执行中的转圈、已完成打勾、还没轮到就是「等待」。
@@ -578,43 +547,6 @@ struct PlatformDetailView: View {
             message = "扫的是另一个米游社账号，和当前账号不一样，这次没改。要新增请回账号页点「+」。"
             LogStore.warn("mihoyo", "补登录扫到别的账号，撤掉 \(strays.count) 条临时记录")
         }
-    }
-
-    private func actionCard(_ account: PlatformAccount) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("暂停此账号").font(.subheadline)
-                    Text("暂停后一键执行和快捷指令都会跳过，登录态保留")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                // 这个开关叫「暂停」，所以开＝enabled 为 false，别写反。
-                Toggle("", isOn: Binding(
-                    get: { !account.enabled },
-                    set: { paused in
-                        PlatformAccountStore.setEnabled(account.id, !paused)
-                        reload()
-                    }
-                ))
-                .labelsHidden()
-                .tint(.orange)
-            }
-            .padding(16)
-
-            Divider().padding(.leading, 16)
-
-            Button(role: .destructive) {
-                confirmDelete = true
-            } label: {
-                Text("删除账号")
-                    .font(.subheadline)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-            }
-        }
-        .background(CardStyle.background)
     }
 
     private func runOnce() async {

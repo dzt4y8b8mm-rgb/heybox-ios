@@ -7,13 +7,11 @@ struct AccountDetailView: View {
     let accountId: String
 
     @EnvironmentObject private var state: AppState
-    @Environment(\.dismiss) private var dismiss
 
     @State private var account: StoredAccount?
     @State private var records: [DayRecord] = []
     @State private var running = false
     @State private var message: String?
-    @State private var showDelete = false
 
     private var snapshot: TaskSnapshot? { state.snapshots[accountId] }
 
@@ -56,7 +54,6 @@ struct AccountDetailView: View {
                     WeekStrip(accountId: accountId, records: records)
                 }
 
-                settingsCard
             }
             .padding(20)
         }
@@ -97,12 +94,6 @@ struct AccountDetailView: View {
             }
         }
         .onChange(of: state.recordVersion) { _ in records = RecordStore.all() }
-        .alert("删除这个账号？", isPresented: $showDelete) {
-            Button("删除", role: .destructive) { removeAccount() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("只删除本机保存的登录态，不影响小黑盒账号；历史记录会保留。")
-        }
     }
 
     // MARK: - H 币
@@ -151,17 +142,10 @@ struct AccountDetailView: View {
 
                     Spacer()
 
-                    if let phase {
-                        Text(phaseLabel(phase, done: isDone(kind)))
-                            .font(.caption2)
-                            .foregroundStyle(phaseColor(phase, done: isDone(kind)))
-                    }
-
-                    if kind != .sign {
-                        Toggle("", isOn: binding(for: kind))
-                            .labelsHidden()
-                            .tint(.orange)
-                    }
+                    // 详情页只读：这里显示任务状态，开关到账号页左滑或平台页去改。
+                    Text(phaseLabel(phase, done: isDone(kind)))
+                        .font(.footnote)
+                        .foregroundStyle(phaseColor(phase, done: isDone(kind)))
                 }
                 .padding(.vertical, 13)
 
@@ -196,79 +180,6 @@ struct AccountDetailView: View {
         }
     }
 
-    private func binding(for kind: TaskKind) -> Binding<Bool> {
-        Binding(
-            get: { TaskPrefs.isEnabled(kind, account: accountId) },
-            set: { TaskPrefs.setEnabled(kind, account: accountId, $0) }
-        )
-    }
-
-    // MARK: - 底部设置
-
-    private var settingsCard: some View {
-        let isActive = AccountStore.active()?.id == accountId
-
-        return VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(isActive ? "当前账号" : "设为当前账号")
-                    Text(isActive
-                         ? "快捷指令和通知默认用这个账号"
-                         : "切换只影响快捷指令和通知，签到照旧各跑各的")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                if isActive {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.orange)
-                }
-            }
-            .padding(.vertical, 14)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                guard !isActive else { return }
-                AccountStore.setActive(accountId)
-                load()
-                state.accountVersion += 1
-            }
-
-            Divider().opacity(0.4)
-
-            Toggle(isOn: Binding(
-                get: { !(account?.enabled ?? true) },
-                set: { paused in
-                    AccountStore.setEnabled(accountId, !paused)
-                    load()
-                    state.accountVersion += 1
-                }
-            )) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("暂停此账号")
-                    Text("暂停后一键执行和快捷指令都会跳过，登录态保留")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.vertical, 14)
-
-            Divider().opacity(0.4)
-
-            Button(role: .destructive) {
-                showDelete = true
-            } label: {
-                HStack {
-                    Text("删除账号")
-                    Spacer()
-                }
-                .foregroundStyle(.red)
-                .padding(.vertical, 14)
-            }
-        }
-        .padding(.horizontal, 18)
-        .background(CardStyle.background)
-    }
-
     // MARK: - 动作
 
     private func load() {
@@ -297,13 +208,4 @@ struct AccountDetailView: View {
         }
     }
 
-    private func removeAccount() {
-        AccountStore.remove(accountId)
-        TaskPrefs.remove(account: accountId)
-        state.accountStatus.removeValue(forKey: accountId)
-        state.taskDone.removeValue(forKey: accountId)
-        state.snapshots.removeValue(forKey: accountId)
-        state.accountVersion += 1
-        dismiss()
-    }
 }
