@@ -7,6 +7,9 @@ import SwiftUI
 struct QRLoginSheet: View {
 
     let platform: PlatformKind
+    /// 允许扫到的账号已经在列表里。只有「扫码补 stoken」那种给老账号续期的场景才传 true；
+    /// 从「添加账号」进来一律 false，扫到已有的号就提示，不重复写。
+    var allowsExisting: Bool = false
     let onSuccess: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -24,6 +27,8 @@ struct QRLoginSheet: View {
     @State private var phase: Phase = .loading
     @State private var hint = "正在生成二维码…"
     @State private var pollTask: Task<Void, Never>?
+    /// 扫到已经添加过的账号：弹窗告诉用户，关掉后回到「添加账号」页。
+    @State private var duplicateId: String?
 
     var body: some View {
         NavigationStack {
@@ -113,6 +118,17 @@ struct QRLoginSheet: View {
             }
             .onAppear { restart() }
             .onDisappear { pollTask?.cancel() }
+            .alert("这个账号已经添加过了", isPresented: Binding(
+                get: { duplicateId != nil },
+                set: { if !$0 { duplicateId = nil } }
+            )) {
+                Button("好") {
+                    duplicateId = nil
+                    dismiss()
+                }
+            } message: {
+                Text("ID \(duplicateId ?? "") 已经在账号列表里，不会重复添加。要加别的号，关掉后重新点一次登录。")
+            }
         }
     }
 
@@ -176,6 +192,14 @@ struct QRLoginSheet: View {
                     hint = "已扫码，请在手机上点「确认登录」"
                 }
             case .success(let cookies, let accountId, let displayName):
+                if !allowsExisting, PlatformAccountStore.all().contains(where: {
+                    $0.platform == platform && $0.accountId == accountId
+                }) {
+                    pollTask?.cancel()
+                    hint = "这个账号已经添加过了"
+                    duplicateId = accountId
+                    return
+                }
                 let account = PlatformAccount(
                     platform: platform,
                     accountId: accountId,
@@ -360,7 +384,7 @@ struct PlatformDetailView: View {
         }
         .onAppear(perform: reload)
         .sheet(isPresented: $showQR) {
-            QRLoginSheet(platform: .mihoyo) {
+            QRLoginSheet(platform: .mihoyo, allowsExisting: true) {
                 mergeScannedLogin()
             }
         }

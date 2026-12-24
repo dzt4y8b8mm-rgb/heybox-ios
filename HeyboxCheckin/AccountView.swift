@@ -405,6 +405,8 @@ struct AddAccountView: View {
     @State private var busy = false
     @State private var message: String?
     @State private var isError = false
+    /// 验证码登录后发现这个号早就加过：弹窗说清，关掉留在「添加账号」页。
+    @State private var duplicateId: String?
 
     var body: some View {
         NavigationStack {
@@ -440,7 +442,15 @@ struct AddAccountView: View {
                     Button("关闭") { dismiss() }
                 }
             }
-            .sheet(item: $qrFlow) { flow in
+            .alert("这个账号已经添加过了", isPresented: Binding(
+            get: { duplicateId != nil },
+            set: { if !$0 { duplicateId = nil } }
+        )) {
+            Button("好") { duplicateId = nil }
+        } message: {
+            Text("ID \(duplicateId ?? "") 已经在账号列表里，不会重复添加。要加别的号，换一个手机号再来。")
+        }
+        .sheet(item: $qrFlow) { flow in
                 QRLoginSheet(platform: flow.platform) {
                     // QRLoginSheet 内部已经把账号写进存储，取最新那条拿显示名
                     let latest = PlatformAccountStore.all()
@@ -686,8 +696,16 @@ struct AddAccountView: View {
         busy = true
         defer { busy = false }
         do {
+            // 先记下登录前有哪些号：登录成功本身会写一次钥匙串，写完之后就分不清新旧了。
+            let before = Set(AccountStore.all().map(\.id))
             let config = try await login.verify(code: code)
             code = ""
+            if before.contains(config.session.heyboxId) {
+                message = "这个账号已经添加过了"
+                isError = true
+                duplicateId = config.session.heyboxId
+                return
+            }
             finish(AccountStore.defaultAlias(config.session.heyboxId), delay: 0.4)
         } catch {
             message = error.localizedDescription

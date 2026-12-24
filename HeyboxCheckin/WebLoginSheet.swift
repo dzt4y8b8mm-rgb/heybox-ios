@@ -49,8 +49,8 @@ struct WebLoginSheet: View {
     @State private var found = false
     @State private var probe: Timer?
     @StateObject private var session = WebLoginSession()
-    /// 这个账号已经在列表里了：提示一次就够，别每秒弹。
-    @State private var duplicateNotified = false
+    /// 这个账号已经在列表里了：弹窗提示，关掉后退回「添加账号」页。
+    @State private var duplicateId: String?
 
     var body: some View {
         NavigationStack {
@@ -79,6 +79,17 @@ struct WebLoginSheet: View {
             }
             .onAppear { startProbe() }
             .onDisappear { probe?.invalidate() }
+            .alert("这个账号已经添加过了", isPresented: Binding(
+                get: { duplicateId != nil },
+                set: { if !$0 { duplicateId = nil } }
+            )) {
+                Button("好") {
+                    duplicateId = nil
+                    dismiss()
+                }
+            } message: {
+                Text("ID \(duplicateId ?? "") 已经在账号列表里，不会重复添加。要加别的号，关掉后重新点一次登录。")
+            }
         }
     }
 
@@ -106,11 +117,10 @@ struct WebLoginSheet: View {
             $0.platform == platform && $0.accountId == accountId
         }
         if exists {
-            if !duplicateNotified {
-                duplicateNotified = true
-                LogStore.warn("weblogin", "\(platform.label) 账号 \(accountId) 已在列表里，跳过写入")
-            }
-            hint = "这个账号已经在列表里了（ID \(accountId)）。要加别的号请关掉重开，或者先在页面上退出登录换个号。"
+            probe?.invalidate()
+            LogStore.warn("weblogin", "\(platform.label) 账号 \(accountId) 已在列表里，跳过写入")
+            hint = "这个账号已经添加过了"
+            duplicateId = accountId
             return
         }
 
