@@ -97,11 +97,21 @@ struct EmptyStateCard: View {
     private let actionTitle: String?
     private let action: (() -> Void)?
 
+    /// 只说明情况，没有下一步（少见）。
+    init(icon: String, title: String, message: String) {
+        self.icon = icon
+        self.title = title
+        self.message = message
+        self.actionTitle = nil
+        self.action = nil
+    }
+
+    /// 说明情况 + 一个能直接点的下一步。
     init(icon: String,
          title: String,
          message: String,
-         actionTitle: String? = nil,
-         action: (() -> Void)? = nil) {
+         actionTitle: String,
+         action: @escaping () -> Void) {
         self.icon = icon
         self.title = title
         self.message = message
