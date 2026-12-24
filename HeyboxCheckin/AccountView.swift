@@ -381,7 +381,7 @@ enum RenameTarget {
 }
 
 /// 添加账号：先选平台，再走对应平台的登录方式。
-/// 小黑盒是手机号验证码，哔哩哔哩是扫码；以后接平台的往 picker 里加一行。
+/// 小黑盒是手机号验证码，哔哩哔哩 / 米游社是扫码；以后接平台的往 picker 里加一行。
 struct AddAccountView: View {
 
     /// 添加成功的账号显示名。父视图据此在关闭后弹「添加成功」。
@@ -390,9 +390,15 @@ struct AddAccountView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var login = LoginFlow()
 
+    /// 扫码页要跑哪个平台。跟着「这一次点了哪个按钮」走，不能用共享的开关，
+    /// 否则先扫过米游社再回来扫哔哩哔哩，标题和提示会停在米游社上。
+    private struct QRFlow: Identifiable {
+        let platform: PlatformKind
+        var id: String { platform.label }
+    }
+
     @State private var platform: PlatformKind = .heybox
-    @State private var showQR = false
-    @State private var qrPlatform: PlatformKind = .bilibili
+    @State private var qrFlow: QRFlow?
     @State private var showWebLogin = false
     @State private var phone = ""
     @State private var code = ""
@@ -434,13 +440,13 @@ struct AddAccountView: View {
                     Button("关闭") { dismiss() }
                 }
             }
-            .sheet(isPresented: $showQR) {
-                QRLoginSheet(platform: qrPlatform) {
+            .sheet(item: $qrFlow) { flow in
+                QRLoginSheet(platform: flow.platform) {
                     // QRLoginSheet 内部已经把账号写进存储，取最新那条拿显示名
                     let latest = PlatformAccountStore.all()
-                        .filter { $0.platform == qrPlatform }
+                        .filter { $0.platform == flow.platform }
                         .max { $0.addedAt < $1.addedAt }
-                    finish(latest?.display ?? "\(qrPlatform.label) 账号", delay: 1.2)
+                    finish(latest?.display ?? "\(flow.platform.label) 账号", delay: 1.2)
                 }
             }
             .sheet(isPresented: $showWebLogin) {
@@ -560,7 +566,7 @@ struct AddAccountView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
-                showQR = true
+                qrFlow = QRFlow(platform: .bilibili)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "qrcode")
@@ -590,8 +596,7 @@ struct AddAccountView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
-                qrPlatform = .mihoyo
-                showQR = true
+                qrFlow = QRFlow(platform: .mihoyo)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "qrcode")
