@@ -18,6 +18,9 @@ struct SettingsView: View {
     @State private var shareFile: ShareTarget?
     @State private var showUpdateAlert = false
     @State private var showInterruptAlert = false
+    /// 最新版这个包本机已经有了：直接问要不要分享给 SideStore 装。
+    @State private var showReadyAlert = false
+    @State private var readyPackage: DownloadItem?
 
     @ObservedObject private var downloads = DownloadCenter.shared
 
@@ -54,6 +57,20 @@ struct SettingsView: View {
                 Button("稍后", role: .cancel) {}
             } message: {
                 Text(updateAlertMessage)
+            }
+            .alert("这个版本已经下好了", isPresented: $showReadyAlert) {
+                Button("分享到 SideStore 安装") {
+                    shareReadyPackage()
+                }
+                Button(downloads.isDownloading ? "重新下载（会中断当前）" : "重新下载") {
+                    beginUpdateDownload()
+                }
+                Button("打开下载页") {
+                    if let newVersionURL { openURL(newVersionURL) }
+                }
+                Button("稍后", role: .cancel) {}
+            } message: {
+                Text(readyAlertMessage)
             }
             .alert("正在下载", isPresented: $showInterruptAlert) {
                 Button("中断并重新下载", role: .destructive) {
@@ -199,7 +216,7 @@ struct SettingsView: View {
                     } else if checkingUpdate {
                         ProgressView().controlSize(.mini)
                     } else if let newVersion {
-                        Text("有新版本 \(newVersion)")
+                        Text(readyPackage == nil ? "有新版本 \(newVersion)" : "有新版本 \(newVersion) · 已下载")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.orange)
                     } else {
@@ -213,7 +230,7 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
         } footer: {
-            Text("从 GitHub Releases 查最新版本。打开设置时自动查一次，一天最多一次；点这一行随时都能再查一遍。有新版本就下载到本机，再从分享面板交给 SideStore。")
+            Text("从 GitHub Releases 查最新版本。打开设置时自动查一次，一天最多一次；点这一行随时都能再查一遍。有新版本就下载到本机，再从分享面板交给 SideStore。如果这个版本的包之前已经下过，点这一行会先问你要不要直接分享给 SideStore 安装，不用再下一次。")
         }
     }
 
@@ -246,6 +263,11 @@ struct SettingsView: View {
         return active.progress >= 0 ? "\(Int(active.progress * 100))%" : "正在连接"
     }
 
+    private var readyAlertMessage: String {
+        guard let item = readyPackage else { return "" }
+        return "最新版本 \(newVersion ?? "")（当前 \(UpdateChecker.currentDisplay)）的安装包已经在「已下载」里：\(item.name)（\(item.sizeText)，\(item.dateText)）。\n\n点「分享到 SideStore 安装」会弹出分享面板，选 SideStore 就会用这个包覆盖安装，账号和记录都保留。想重新下一次也可以。"
+    }
+
     private var updateAlertMessage: String {
         let head = "最新版本 \(newVersion ?? "")，当前 \(UpdateChecker.currentDisplay)。"
         let busy = downloads.isDownloading
@@ -260,6 +282,23 @@ struct SettingsView: View {
             showInterruptAlert = true
         } else {
             startUpdateDownload()
+        }
+    }
+
+    /// 本地是否已经有这个版本的包：下载时用的是 Release 资源原名，文件名里带版本号。
+    private func localPackage(for version: String) -> DownloadItem? {
+        let token = version.lowercased()
+        guard !token.isEmpty else { return nil }
+        return DownloadStore.items().first { $0.name.lowercased().contains(token) }
+    }
+
+    /// 直接拿本地这个包去分享，交给 SideStore 覆盖安装。
+    private func shareReadyPackage() {
+        guard let item = readyPackage else { return }
+        LogStore.info("update", "分享已下载的包去安装：\(item.name)")
+        // 等弹窗收完再弹分享面板，不然面板会顶在弹窗上面。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            shareFile = ShareTarget(url: item.url)
         }
     }
 
@@ -292,13 +331,23 @@ struct SettingsView: View {
             newVersion = nil
             newVersionURL = nil
             newIPAURL = nil
+            readyPackage = nil
             if manual { flash("已是最新版本 \(UpdateChecker.currentDisplay)") }
         case .newer(let version, let url, let ipa):
             newVersion = version
             newVersionURL = url
             newIPAURL = ipa
             LogStore.info("update", "发现新版本 \(version)，当前 \(UpdateChecker.currentDisplay)")
-            if manual { showUpdateAlert = true }
+            let local = localPackage(for: version)
+            readyPackage = local
+            if manual {
+                if local != nil {
+                    LogStore.info("update", "最新包的 IPA 已经在本地：\(local?.name ?? "")，问一句要不要直接装")
+                    showReadyAlert = true
+                } else {
+                    showUpdateAlert = true
+                }
+            }
         case .failed(let message):
             LogStore.warn("update", "检查更新失败：\(message)")
             if manual { flash("检查失败：\(message)") }
