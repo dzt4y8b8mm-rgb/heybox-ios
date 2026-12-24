@@ -311,7 +311,6 @@ struct PlatformDetailView: View {
                     header(account)
                     balanceCard(account)
                     tasksCard(account)
-                    weekCard(account)
                     if account.platform == .mihoyo {
                         mihoyoLoginCard(account)
                     }
@@ -439,8 +438,6 @@ struct PlatformDetailView: View {
 
     private func taskRow(_ account: PlatformAccount, slot: String) -> some View {
         let enabled = enabledSlots.contains(slot)
-        let skipped = record?.isSkipped(slot) ?? false
-        let done = enabled && !skipped && (record?.isDone(slot) ?? false)
         let phase = state.stepPhase(account.id, slot: slot)
 
         return HStack(spacing: 8) {
@@ -448,27 +445,11 @@ struct PlatformDetailView: View {
                 .font(.subheadline)
                 .foregroundStyle(enabled ? .primary : .secondary)
 
-            if !enabled || skipped {
-                // 这项今天不参与，不加勾也不加叉，避免和上面的 2/3 打架。
-            } else if phase == .running {
+            if phase == .running {
                 ProgressView().controlSize(.mini)
-            } else if done || phase == .done {
-                // 今天已经确认完成就画勾：重跑时某一项失败不该把已完成翻成红叉，
-                // 否则会跟上面的「3/3」自相矛盾。
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.green)
-            } else if phase == .failed {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.red)
             }
 
             Spacer()
-
-            Text(rowLabel(enabled: enabled, skipped: skipped, phase: phase, done: done))
-                .font(.caption2)
-                .foregroundStyle(rowColor(enabled: enabled, skipped: skipped, phase: phase, done: done))
 
             if editable {
                 Toggle("", isOn: Binding(
@@ -486,52 +467,6 @@ struct PlatformDetailView: View {
         .padding(.vertical, 11)
     }
 
-    /// 未参与 / 跳过 / 已完成 / 未完成。
-    /// 未启用和跳过都不进分母，所以这里单独给文案，别让用户以为漏了一项。
-    private func rowLabel(enabled: Bool, skipped: Bool, phase: TaskStatus?, done: Bool) -> String {
-        if !enabled { return "未开启" }
-        if skipped || phase == .skipped { return "不适用" }
-        return phaseLabel(phase, done: done)
-    }
-
-    private func rowColor(enabled: Bool, skipped: Bool, phase: TaskStatus?, done: Bool) -> Color {
-        if !enabled { return .secondary }
-        if skipped || phase == .skipped { return .secondary }
-        return phaseColor(phase, done: done)
-    }
-
-    /// 一项任务此刻的文案：执行中的转圈、已完成打勾、还没轮到就是「等待」。
-    private func phaseLabel(_ phase: TaskStatus?, done: Bool) -> String {
-        guard let phase else { return done ? "已完成" : "未完成" }
-        switch phase {
-        case .pending: return "等待"
-        case .running: return "执行中"
-        case .done: return "已完成"
-        case .failed: return done ? "已完成" : "失败"
-        case .skipped: return "跳过"
-        }
-    }
-
-    private func phaseColor(_ phase: TaskStatus?, done: Bool) -> Color {
-        guard let phase else { return done ? .green : .secondary }
-        switch phase {
-        case .running: return .orange
-        case .done: return .green
-        case .failed: return done ? .green : .red
-        case .pending, .skipped: return .secondary
-        }
-    }
-
-    private func weekCard(_ account: PlatformAccount) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("最近七天")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            PlatformWeekStrip(account: account.id, platform: account.platform)
-        }
-        .padding(16)
-        .background(CardStyle.background)
-    }
 
     /// 米游社补登录：stoken 会过期，过期后社区打卡就废了，扫一次码换新的。
     private func mihoyoLoginCard(_ account: PlatformAccount) -> some View {

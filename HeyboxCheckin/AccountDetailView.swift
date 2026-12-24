@@ -22,12 +22,6 @@ struct AccountDetailView: View {
         RecordStats.todayRecord(accountId, records: records)
     }
 
-    private func isDone(_ kind: TaskKind) -> Bool {
-        if let done = state.taskDone[accountId] {
-            return done.contains(kind)
-        }
-        return todayRecord?.done(kind) ?? false
-    }
 
     var body: some View {
         ScrollView {
@@ -50,11 +44,6 @@ struct AccountDetailView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
                         .background(CardStyle.background)
-                }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("最近七天").font(.footnote).foregroundStyle(.secondary)
-                    WeekStrip(accountId: accountId, records: records)
                 }
 
             }
@@ -133,23 +122,11 @@ struct AccountDetailView: View {
 
                     if phase == .running {
                         ProgressView().controlSize(.mini)
-                    } else if isDone(kind) || phase == .done {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.green)
-                    } else if phase == .failed {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.red)
                     }
 
                     Spacer()
 
-                    Text(phaseLabel(phase, done: isDone(kind)))
-                        .font(.caption2)
-                        .foregroundStyle(phaseColor(phase, done: isDone(kind)))
-
-                    // 「账号」页进来的可以开关；首页进来的只读，只看状态。
+                    // 「账号」页进来的可以开关；首页进来的只读。
                     if editable, kind != .sign {
                         Toggle("", isOn: Binding(
                             get: { TaskPrefs.isEnabled(kind, account: accountId) },
@@ -168,28 +145,6 @@ struct AccountDetailView: View {
         }
         .padding(.horizontal, 18)
         .background(CardStyle.background)
-    }
-
-    /// 一项任务此刻的文案：执行中转圈、完成打勾、还没轮到显示「等待」。
-    private func phaseLabel(_ phase: TaskStatus?, done: Bool) -> String {
-        guard let phase else { return done ? "已完成" : "未完成" }
-        switch phase {
-        case .pending: return "等待"
-        case .running: return "执行中"
-        case .done: return "已完成"
-        case .failed: return done ? "已完成" : "失败"
-        case .skipped: return "跳过"
-        }
-    }
-
-    private func phaseColor(_ phase: TaskStatus?, done: Bool) -> Color {
-        guard let phase else { return done ? .green : .secondary }
-        switch phase {
-        case .running: return .orange
-        case .done: return .green
-        case .failed: return done ? .green : .red
-        case .pending, .skipped: return .secondary
-        }
     }
 
     // MARK: - 动作
