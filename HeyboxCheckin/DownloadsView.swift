@@ -82,7 +82,7 @@ struct DownloadsView: View {
                         Text("还没有下载过文件")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                        Text("检查更新时点「下载更新」，IPA 会存到这里，也能在「文件」App 的「盒签」文件夹里找到。")
+                        Text("在设置里检查更新时点「下载到本地」，IPA 会存到这里，也能在「文件」App 的「盒签」文件夹里找到。")
                             .font(.caption)
                             .foregroundStyle(.tertiary)
                             .multilineTextAlignment(.center)

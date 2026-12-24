@@ -92,7 +92,7 @@ struct DiagnosticsDetailView: View {
             } label: {
                 HStack(spacing: 8) {
                     if loadingTasks { ProgressView().controlSize(.mini) }
-                    Text("读取当前账号的任务列表")
+                    Text("读取第一个账号的任务列表")
                 }
             }
             .disabled(loadingTasks)
@@ -358,7 +358,7 @@ struct AboutDetailView: View {
             } header: {
                 Text("本项目")
             } footer: {
-                Text("iOS 端由 dzt4y8b8mm-rgb 用 Swift + SwiftUI 编写（界面、快捷指令、实时活动、Widget），以 MIT 许可开源。每一版的改动都记在仓库的 CHANGELOG.md 里；上游协议与算法不是原创，见下一栏。")
+                Text("iOS 端由 dzt4y8b8mm-rgb 用 Swift + SwiftUI 编写（界面、小黑盒 / 哔哩哔哩 / 米游社三个驱动、快捷指令、实时活动、Widget），以 MIT 许可开源。每一版的改动都记在仓库的 CHANGELOG.md 里；上游协议与算法不是原创，见下一栏。")
             }
 
             Section {
@@ -423,7 +423,7 @@ struct AboutDetailView: View {
             }
 
             Section("免责声明") {
-                Text("盒签是非官方工具，与小黑盒及其运营方无任何关联，也未获得任何授权。\n\n签到与分享由程序模拟官方客户端的请求完成，可能不符合平台的用户协议。账号被限制、封禁或数据异常的风险由使用者自行承担。\n\n本项目仅限个人学习与自用，不得用于代签、售卖等盈利行为，请勿传播或分发。因使用本工具产生的任何后果，与作者及本 App 的开发者无关。")
+                Text("盒签是非官方工具，与小黑盒、哔哩哔哩、米游社及其运营方无任何关联，也未获得任何授权。\n\n签到与分享由程序模拟官方客户端的请求完成，可能不符合平台的用户协议。账号被限制、封禁或数据异常的风险由使用者自行承担。\n\n本项目仅限个人学习与自用，不得用于代签、售卖等盈利行为，请勿传播或分发。因使用本工具产生的任何后果，与作者及本 App 的开发者无关。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineSpacing(3)

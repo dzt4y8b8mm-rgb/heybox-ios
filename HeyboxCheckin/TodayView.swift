@@ -228,7 +228,7 @@ struct TodayView: View {
         VStack(spacing: 12) {
             PlatformIcon(size: 44)
             Text("还没有账号").font(.headline)
-            Text("小黑盒用手机号收验证码登录；哔哩哔哩用扫码登录。登录后这里会显示每个账号今天的任务进度。")
+            Text("小黑盒用手机号收验证码登录；哔哩哔哩、米游社用扫码登录。登录后这里会显示每个账号今天的任务进度。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

@@ -287,7 +287,7 @@ struct PlatformAccountRow: View {
 
 // MARK: - 平台账号二级页
 
-/// 平台账号详情：余额 / 今日经验、任务开关、最近七天、停用与删除。
+/// 平台账号详情：余额 / 今日经验、任务开关、停用与删除。
 struct PlatformDetailView: View {
 
     let accountId: String
@@ -526,7 +526,7 @@ struct PlatformDetailView: View {
                 PlatformAccountStore.remove(stray.id)
                 PlatformTaskPrefs.remove(stray.id)
             }
-            message = "扫的是另一个米游社账号，和当前账号不一样，这次没改。要新增请回账号页点「+」。"
+            message = "扫的是另一个米游社账号，和这个账号不一样，这次没改。要新增请回账号页点「+」。"
             LogStore.warn("mihoyo", "补登录扫到别的账号，撤掉 \(strays.count) 条临时记录")
         }
     }

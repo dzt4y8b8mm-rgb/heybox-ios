@@ -2,7 +2,8 @@ import Foundation
 
 // MARK: - 任务范围
 
-/// 每个平台账号跑哪些任务。默认全部执行；「账号」页进详情页可以逐项关掉。
+/// 每个平台账号跑哪些任务。默认按平台的 defaultOffSlots 算（B 站分享、米游社崩坏3 默认关）；
+/// 「账号」页进详情页可以逐项开关，动过之后以保存的选择为准。
 /// 首页点进去是只读的，只看得到状态。关掉的项不计入完成度分母。
 enum PlatformTaskPrefs {
 
@@ -13,7 +14,7 @@ enum PlatformTaskPrefs {
             // 只认这个平台还存在的槽，平台增减任务时不会留下幽灵项。
             return Set(saved).intersection(Set(platform.taskSlots))
         }
-        return Set(platform.taskSlots)
+        return Set(platform.taskSlots).subtracting(platform.defaultOffSlots)
     }
 
     static func setEnabled(_ platform: PlatformKind, account: String, slot: String, _ on: Bool) {

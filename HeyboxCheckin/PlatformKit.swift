@@ -101,12 +101,18 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    /// 默认不跑的任务。
+    /// 默认不跑的任务。账号第一次进来（还没动过开关）时按这个算；
+    /// 用户手动开过之后以保存的选择为准，这里不再影响。
     ///
-    /// 以前这里给 B 站分享、米游社崩坏3 设了默认关，配合详情页的开关用。开关取消之后
-    /// 就变成了「这几项永远不算」：明明完成了也不进分母，界面看着就是少一项。
-    /// 现在全部跑，真跑不了的（没开通大会员、没绑角色）由驱动标成 skip，分母自动剔除。
-    var defaultOffSlots: Set<String> { [] }
+    /// B 站「分享视频」会发一条公开动态，米游社「崩坏3」没角色就白占一格完成度，
+    /// 这两项默认关，和账号页添加时的说明一致。
+    var defaultOffSlots: Set<String> {
+        switch self {
+        case .bilibili: return ["share"]
+        case .mihoyo: return ["bh3"]
+        default: return []
+        }
+    }
 
     /// 收益单位（余额卡上的那行小字）。
     var balanceUnit: String {

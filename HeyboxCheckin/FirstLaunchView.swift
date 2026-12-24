@@ -24,7 +24,7 @@ struct FirstLaunchView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("使用前请读一下")
                         .font(.system(size: 30, weight: .bold))
-                    Text("盒签 · 小黑盒 / 哔哩哔哩每日签到")
+                    Text("盒签 · 小黑盒 / 哔哩哔哩 / 米游社每日签到")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -69,7 +69,7 @@ struct FirstLaunchView: View {
                     title: "还有几点要知道",
                     tint: .orange
                 ) {
-                    bullet("非官方工具，与小黑盒、哔哩哔哩及其运营方无任何关联，也没有获得授权。")
+                    bullet("非官方工具，与小黑盒、哔哩哔哩、米游社及其运营方无任何关联，也没有获得授权。")
                     bullet("签到由程序模拟官方客户端的请求完成，可能不符合平台用户协议，账号被限制或封禁的风险由你自己承担。")
                     bullet("仅限个人学习与自用，不要拿去做代签、售卖等盈利行为。")
                     bullet("登录凭据只存在这台手机的钥匙串里，不上传任何服务器；本项目没有后端。")

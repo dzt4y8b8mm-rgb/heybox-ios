@@ -33,7 +33,7 @@ struct AccountView: View {
                                 .foregroundStyle(.secondary)
                         }
                     } footer: {
-                        Text("点一行进账号详情；左滑可以改名、停用、移除，或把某个账号设为「当前账号」（快捷指令和通知默认用它）。停用的账号不参与一键执行和快捷指令自动化，本地登录态仍然保留。")
+                        Text("点一行进账号详情；左滑可以改名、停用、移除。停用的账号不参与一键执行和快捷指令自动化，本地登录态仍然保留。")
                     }
 
                 }
@@ -274,7 +274,7 @@ struct AccountView: View {
                 .font(.system(size: 34))
                 .foregroundStyle(.secondary)
             Text("还没有账号").font(.headline)
-            Text("点右上角的「+」添加账号：小黑盒用手机号验证码，哔哩哔哩用扫码。")
+            Text("点右上角的「+」添加账号：小黑盒用手机号验证码；哔哩哔哩、米游社用扫码（米游社要补游戏签到的再网页登录一次）。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -515,7 +515,7 @@ struct AddAccountView: View {
 
     private var heyboxPanel: some View {
         VStack(spacing: 14) {
-            Text("输入手机号收验证码即可登录；登录后会自动加入账号列表并设为当前账号。")
+            Text("输入手机号收验证码即可登录；登录后会自动加入账号列表并默认参与签到。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
