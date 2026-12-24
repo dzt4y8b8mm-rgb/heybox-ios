@@ -453,7 +453,11 @@ struct PlatformDetailView: View {
 
             if editable {
                 Toggle("", isOn: Binding(
-                    get: { enabled },
+                    // get 每次实时读 UserDefaults：写回页面求值时的常量会让开关点一下弹回，
+                    // 表现为「点了没反应，退出再进来才变」。
+                    get: {
+                        PlatformTaskPrefs.enabledSlots(account.platform, account: account.id).contains(slot)
+                    },
                     set: { value in
                         PlatformTaskPrefs.setEnabled(account.platform, account: account.id, slot: slot, value)
                         reload()

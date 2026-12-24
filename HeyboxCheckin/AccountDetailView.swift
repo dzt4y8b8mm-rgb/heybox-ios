@@ -127,13 +127,28 @@ struct AccountDetailView: View {
                     Spacer()
 
                     // 「账号」页进来的可以开关；首页进来的只读。
-                    if editable, kind != .sign {
-                        Toggle("", isOn: Binding(
-                            get: { TaskPrefs.isEnabled(kind, account: accountId) },
-                            set: { TaskPrefs.setEnabled(kind, account: accountId, $0) }
-                        ))
-                        .labelsHidden()
-                        .tint(.orange)
+                    if editable {
+                        if kind == .sign {
+                            // 签到是每日必做项，不让关。给一个上锁的开关，明确「不可调整」。
+                            HStack(spacing: 5) {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                Toggle("", isOn: .constant(true))
+                                    .labelsHidden()
+                                    .tint(.orange)
+                                    .disabled(true)
+                                    .opacity(0.5)
+                            }
+                            .accessibilityLabel("签到任务固定执行，不可关闭")
+                        } else {
+                            Toggle("", isOn: Binding(
+                                get: { TaskPrefs.isEnabled(kind, account: accountId) },
+                                set: { TaskPrefs.setEnabled(kind, account: accountId, $0) }
+                            ))
+                            .labelsHidden()
+                            .tint(.orange)
+                        }
                     }
                 }
                 .padding(.vertical, 13)
