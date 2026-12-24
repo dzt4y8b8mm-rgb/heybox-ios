@@ -137,12 +137,22 @@ struct TodayView: View {
         .padding(.bottom, 4)
     }
 
+    /// 所有启用账号都做完了。
+    private var allAccountsDone: Bool {
+        totalAccounts > 0 && doneAccounts >= totalAccounts
+    }
+
+    private var buttonTitle: String {
+        if running { return "执行中…" }
+        return allAccountsDone ? "今日已完成所有项目" : "一键执行"
+    }
+
     private var doneAccounts: Int {
-        let heybox = accounts.filter { account in
+        let heybox = enabledAccounts.filter { account in
             let total = heyboxTotal(account)
             return total > 0 && heyboxDone(account) >= total
         }.count
-        let others = platformAccounts.filter { account in
+        let others = enabledPlatformAccounts.filter { account in
             let total = platformTotal(account)
             return total > 0 && platformDone(account) >= total
         }.count
@@ -157,7 +167,11 @@ struct TodayView: View {
         }
     }
 
-    private var totalAccounts: Int { accounts.count + platformAccounts.count }
+    /// 总进度只算启用中的账号：停用的账号不参与一键执行，也不该永远拖着「还差几个」。
+    private var enabledAccounts: [StoredAccount] { accounts.filter { $0.enabled } }
+    private var enabledPlatformAccounts: [PlatformAccount] { platformAccounts.filter { $0.enabled } }
+
+    private var totalAccounts: Int { enabledAccounts.count + enabledPlatformAccounts.count }
 
     // MARK: - 进度卡
 
@@ -181,15 +195,15 @@ struct TodayView: View {
                 Button {
                     runAll()
                 } label: {
-                    Text(running ? "执行中…" : "一键执行")
+                    Text(buttonTitle)
                         .font(.subheadline.bold())
                         .padding(.horizontal, 18)
                         .padding(.vertical, 10)
-                        .background(Color(.label))
-                        .foregroundStyle(Color(.systemBackground))
+                        .background(allAccountsDone ? Color.green.opacity(0.16) : Color(.label))
+                        .foregroundStyle(allAccountsDone ? Color.green : Color(.systemBackground))
                         .clipShape(Capsule())
                 }
-                .disabled(running || totalAccounts == 0)
+                .disabled(running || totalAccounts == 0 || allAccountsDone)
             }
 
             GeometryReader { geo in
@@ -337,8 +351,16 @@ struct TodayView: View {
         }
 
         let appState = state
-        let allIds = heyboxAccounts.map(\.id) + platformAccounts.map(\.id)
-        state.beginQueue(allIds)
+        // 排队集合只放「还没做完」的账号，已经全部完成的账号不进队列，也不显示「等待」。
+        let heyboxPending = heyboxAccounts.filter { account in
+            let total = heyboxTotal(account)
+            return total == 0 || heyboxDone(account) < total
+        }
+        let platformPending = platformAccounts.filter { account in
+            let total = platformTotal(account)
+            return total == 0 || platformDone(account) < total
+        }
+        state.beginQueue(heyboxPending.map(\.id) + platformPending.map(\.id))
 
         Task {
             let heyboxText = await CheckinService.runAll(

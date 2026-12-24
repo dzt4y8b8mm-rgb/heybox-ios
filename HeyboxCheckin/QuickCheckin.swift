@@ -83,8 +83,17 @@ enum QuickCheckin {
 
     private static func runPlatform(_ account: PlatformAccount) async -> Failure? {
         let label = "\(account.platform.label)｜\(account.display)"
+        // 只补没做完的槽：今天已完成的不再打请求，省时间也少一次风控机会。
+        let wanted = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+        let finished = Set(
+            (PlatformRecordStore.today(account: account.id)?.tasks ?? [:])
+                .filter { $0.value == PlatformTaskState.finish.rawValue }
+                .map(\.key)
+        )
+        let options = wanted.subtracting(finished)
+        guard !options.isEmpty else { return nil }
         let result = await platformWithTimeout {
-            await PlatformCheckinService.run(account)
+            await PlatformCheckinService.run(account, options: options)
         }
         guard let result else { return nil }
         if let reason = platformReason(result, account: account) {

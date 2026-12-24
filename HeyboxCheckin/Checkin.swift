@@ -76,15 +76,19 @@ enum CheckinService {
                 }
             }
 
-            // 2. 每日签到。
-            emit(.sign, .running, "正在签到")
-            let signResult = await runSign(client: client)
-            outcome.results[.sign] = signResult.status
-            outcome.notes[.sign] = signResult.note
-            outcome.coin = signResult.coin
-            outcome.exp = signResult.exp
-            outcome.streak = signResult.streak
-            emit(.sign, signResult.status, signResult.note)
+            // 2. 每日签到。今天已经签过就不再打接口，直接按已完成算。
+            if outcome.results[.sign] == .done {
+                emit(.sign, .done, "之前已完成")
+            } else {
+                emit(.sign, .running, "正在签到")
+                let signResult = await runSign(client: client)
+                outcome.results[.sign] = signResult.status
+                outcome.notes[.sign] = signResult.note
+                outcome.coin = signResult.coin
+                outcome.exp = signResult.exp
+                outcome.streak = signResult.streak
+                emit(.sign, signResult.status, signResult.note)
+            }
 
             // 3. 三个分享任务。分享游戏与分享评论共用一份推荐列表。
             let cache = GameCache(client: client)

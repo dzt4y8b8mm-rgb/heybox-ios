@@ -53,7 +53,22 @@ enum PlatformCheckinService {
         for account in accounts {
             guard let driver = PlatformRegistry.driver(for: account.platform) else { continue }
             onAccount?(account.id)
-            let options = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+
+            // 一键执行只补没做完的：今天已经记成完成（完成状态只增不减）的槽不再打请求。
+            let wanted = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+            let finished = Set(
+                (PlatformRecordStore.today(account: account.id)?.tasks ?? [:])
+                    .filter { $0.value == PlatformTaskState.finish.rawValue }
+                    .map(\.key)
+            )
+            let options = wanted.subtracting(finished)
+            if options.isEmpty {
+                LogStore.info("平台", "跳过 \(account.platform.label)｜\(account.display)：今日已完成")
+                lines.append("\(account.platform.label)｜\(account.display)：今日已完成，跳过")
+                onAccountEnd?(account.id)
+                continue
+            }
+
             let started = Date()
             LogStore.info("平台", "开始 \(account.platform.label)｜\(account.display) 槽=\(options.sorted())")
             // 先把要跑的槽标成「等待」，跑到哪一项再改哪一项
@@ -76,13 +91,14 @@ enum PlatformCheckinService {
     /// 单独跑一个账号。
     static func run(
         _ account: PlatformAccount,
+        options overrideOptions: Set<String>? = nil,
         onStep: (@Sendable (String, String, TaskStatus) -> Void)? = nil
     ) async -> PlatformRunResult {
         guard let driver = PlatformRegistry.driver(for: account.platform) else {
             LogStore.warn("平台", "\(account.platform.label) 还没移植")
             return .failure("这个平台还没移植")
         }
-        let options = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+        let options = overrideOptions ?? PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
         let started = Date()
         LogStore.info("平台", "开始 \(account.platform.label)｜\(account.display) 槽=\(options.sorted())")
         for slot in options.sorted() { onStep?(account.id, slot, .pending) }
