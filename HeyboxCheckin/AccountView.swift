@@ -623,7 +623,7 @@ struct AddAccountView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
 
-            Text("登录后默认执行：社区打卡、原神、崩铁、绝区零。崩坏3 默认关，没玩就别开，免得占完成度。没绑定的游戏可以在账号详情里关掉。")
+            Text("网页登录不会记住登录状态，每次都要重新输一次密码，换号也不会自动登进上一个。\n\n登录后默认执行：社区打卡、原神、崩铁、绝区零。崩坏3 默认关，没玩就别开，免得占完成度。没绑定的游戏可以在账号详情里关掉。")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)

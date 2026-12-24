@@ -5,6 +5,34 @@ import WebKit
 /// App 盯着 WKWebView 的 Cookie，凑齐必需字段就把凭据交回来。
 ///
 /// 为什么不用接口拼表单：米游社的网页登录要过滑块 / 短信验证，客户端自己造请求必被风控拒掉。
+///
+/// 每次打开都用「不落盘」的新会话：网页上勾了「保持登录」也存不下来。
+/// 否则下次加第二个账号时，页面会直接带着上一次的登录态进来，自动登成老账号，
+/// 用户连输另一个号的机会都没有。
+final class WebLoginSession: ObservableObject {
+    let store = WKWebsiteDataStore.nonPersistent()
+    lazy var configuration: WKWebViewConfiguration = {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = store
+        return config
+    }()
+
+    /// 只取目标域名下的 cookie，避免把别的站点的东西一起带走。
+    func readCookies(domains: [String]) async -> [String: String] {
+        await withCheckedContinuation { continuation in
+            store.httpCookieStore.getAllCookies { list in
+                var out: [String: String] = [:]
+                for cookie in list {
+                    guard domains.contains(where: { cookie.domain.contains($0) }) else { continue }
+                    guard !cookie.value.isEmpty else { continue }
+                    out[cookie.name] = cookie.value
+                }
+                continuation.resume(returning: out)
+            }
+        }
+    }
+}
+
 struct WebLoginSheet: View {
 
     let platform: PlatformKind
@@ -20,6 +48,9 @@ struct WebLoginSheet: View {
     @State private var hint = "在下面这个页面登录，登录成功会自动带回来"
     @State private var found = false
     @State private var probe: Timer?
+    @StateObject private var session = WebLoginSession()
+    /// 这个账号已经在列表里了：提示一次就够，别每秒弹。
+    @State private var duplicateNotified = false
 
     var body: some View {
         NavigationStack {
@@ -36,7 +67,7 @@ struct WebLoginSheet: View {
                 .padding(.vertical, 10)
                 .background(Color(.secondarySystemBackground))
 
-                WebView(url: startURL)
+                WebView(url: startURL, configuration: session.configuration)
                     .ignoresSafeArea(edges: .bottom)
             }
             .navigationTitle("登录\(platform.label)")
@@ -60,13 +91,26 @@ struct WebLoginSheet: View {
 
     private func check() async {
         guard !found else { return }
-        let cookies = await Self.readCookies(domains: cookieDomains)
+        let cookies = await session.readCookies(domains: cookieDomains)
         guard !cookies.isEmpty else { return }
         guard requiredCookieKeys.contains(where: { !(cookies[$0] ?? "").isEmpty }) else { return }
 
         let accountId = accountIdKeys.compactMap { cookies[$0] }.first { !$0.isEmpty } ?? ""
         guard !accountId.isEmpty else {
             hint = "已读到登录凭据，但还缺账号 id，稍等一下"
+            return
+        }
+
+        // 同一个账号再登一次没有意义，直接告诉用户，别把列表里的旧凭据悄悄覆盖掉。
+        let exists = PlatformAccountStore.all().contains {
+            $0.platform == platform && $0.accountId == accountId
+        }
+        if exists {
+            if !duplicateNotified {
+                duplicateNotified = true
+                LogStore.warn("weblogin", "\(platform.label) 账号 \(accountId) 已在列表里，跳过写入")
+            }
+            hint = "这个账号已经在列表里了（ID \(accountId)）。要加别的号请关掉重开，或者先在页面上退出登录换个号。"
             return
         }
 
@@ -78,30 +122,15 @@ struct WebLoginSheet: View {
         dismiss()
     }
 
-    /// 只取目标域名下的 cookie，避免把别的站点的东西一起带走。
-    static func readCookies(domains: [String]) async -> [String: String] {
-        await withCheckedContinuation { continuation in
-            WKWebsiteDataStore.default().httpCookieStore.getAllCookies { list in
-                var out: [String: String] = [:]
-                for cookie in list {
-                    guard domains.contains(where: { cookie.domain.contains($0) }) else { continue }
-                    guard !cookie.value.isEmpty else { continue }
-                    out[cookie.name] = cookie.value
-                }
-                continuation.resume(returning: out)
-            }
-        }
-    }
 }
 
 private struct WebView: UIViewRepresentable {
 
     let url: URL
+    let configuration: WKWebViewConfiguration
 
     func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
-        let view = WKWebView(frame: .zero, configuration: config)
+        let view = WKWebView(frame: .zero, configuration: configuration)
         view.customUserAgent =
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
             + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
