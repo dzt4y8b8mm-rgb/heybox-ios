@@ -301,6 +301,9 @@ struct PlatformDetailView: View {
     @State private var running = false
     @State private var message: String?
     @State private var showQR = false
+    /// 扫码补 stoken 的结果：扫完用弹窗告诉用户补到了什么，别只留一行小字。
+    @State private var noticeTitle = ""
+    @State private var noticeBody: String?
 
     private var platform: PlatformKind { account?.platform ?? .bilibili }
 
@@ -360,6 +363,14 @@ struct PlatformDetailView: View {
             QRLoginSheet(platform: .mihoyo) {
                 mergeScannedLogin()
             }
+        }
+        .alert(noticeTitle, isPresented: Binding(
+            get: { noticeBody != nil },
+            set: { if !$0 { noticeBody = nil } }
+        )) {
+            Button("好") { noticeBody = nil }
+        } message: {
+            Text(noticeBody ?? "")
         }
     }
 
@@ -518,6 +529,8 @@ struct PlatformDetailView: View {
             message = hasLToken
                 ? "已补上 stoken 和 ltoken，游戏签到可以直接跑"
                 : "已补上 stoken；没换到 ltoken，游戏签到还得网页登录"
+            noticeTitle = "已补上 stoken"
+            noticeBody = message
             LogStore.info("mihoyo", "补登录成功 \(before.accountId) 有 ltoken=\(hasLToken)")
         } else {
             // 扫的是另一个号：把刚被扫码页自动加的那条撤掉，别在列表里留个重复账号
@@ -527,6 +540,8 @@ struct PlatformDetailView: View {
                 PlatformTaskPrefs.remove(stray.id)
             }
             message = "扫的是另一个米游社账号，和这个账号不一样，这次没改。要新增请回账号页点「+」。"
+            noticeTitle = "这次没改动"
+            noticeBody = message
             LogStore.warn("mihoyo", "补登录扫到别的账号，撤掉 \(strays.count) 条临时记录")
         }
     }
