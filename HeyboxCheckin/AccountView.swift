@@ -29,7 +29,7 @@ struct AccountView: View {
                         HStack(spacing: 6) {
                             PlatformSectionTitle(platform: .heybox)
                             Text("\(accounts.count) 个 · 参与签到 \(accounts.filter { $0.enabled }.count) 个")
-                                .font(.caption2)
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     } footer: {
@@ -219,11 +219,11 @@ struct AccountView: View {
                         .background(account.platform.tint.opacity(0.14))
                         .clipShape(Capsule())
                     Text(account.subtitle)
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text("·").font(.caption2).foregroundStyle(.secondary)
+                    Text("·").font(.caption).foregroundStyle(.secondary)
                     Text(status.label)
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(status.isOnline ? .green : .secondary)
                 }
             }
@@ -269,18 +269,14 @@ struct AccountView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "person.crop.circle.badge.plus")
-                .font(.system(size: 34))
-                .foregroundStyle(.secondary)
-            Text("还没有账号").font(.headline)
-            Text("点右上角的「+」添加账号：小黑盒用手机号验证码；哔哩哔哩、米游社用扫码（米游社要补游戏签到的再网页登录一次）。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+        EmptyStateCard(
+            icon: "person.crop.circle.badge.plus",
+            title: "还没有账号",
+            message: "小黑盒用手机号验证码；哔哩哔哩、米游社用扫码。米游社要跑游戏签到的，再网页登录一次。",
+            actionTitle: "添加账号"
+        ) {
+            showAdd = true
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 34)
         .listRowBackground(Color.clear)
     }
 
@@ -317,11 +313,11 @@ struct AccountView: View {
                             .background(Color.orange.opacity(0.14))
                             .clipShape(Capsule())
                         Text(account.subtitle)
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text("·").font(.caption2).foregroundStyle(.secondary)
+                        Text("·").font(.caption).foregroundStyle(.secondary)
                         Text(status.label)
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(status.isOnline ? .green : .secondary)
                     }
                 }
@@ -425,7 +421,7 @@ struct AddAccountView: View {
                     if let message {
                         Text(message)
                             .font(.footnote)
-                            .foregroundStyle(isError ? .red : .green)
+                            .foregroundStyle(isError ? Color.red : Color.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
                             .background(Color(.secondarySystemBackground))
@@ -512,7 +508,7 @@ struct AddAccountView: View {
                 Spacer()
                 if !kind.available {
                     Text("即将支持")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 } else if platform == kind {
                     Image(systemName: "checkmark")
@@ -543,12 +539,9 @@ struct AddAccountView: View {
                 .background(Color(.secondarySystemBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
-            Button {
+            SecondaryButton("获取验证码", enabled: !busy) {
                 Task { await requestCode() }
-            } label: {
-                label("获取验证码")
             }
-            .disabled(busy)
 
             TextField("短信验证码", text: $code)
                 .keyboardType(.numberPad)
@@ -557,12 +550,9 @@ struct AddAccountView: View {
                 .background(Color(.secondarySystemBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
-            Button {
+            PrimaryButton("登录并添加", enabled: !busy) {
                 Task { await verify() }
-            } label: {
-                label("登录并添加")
             }
-            .disabled(busy)
         }
     }
 
@@ -575,22 +565,12 @@ struct AddAccountView: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button {
+            PrimaryButton("扫码登录") {
                 qrFlow = QRFlow(platform: .bilibili)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "qrcode")
-                    Text("扫码登录").bold()
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .background(Color(red: 0.00, green: 0.63, blue: 0.84))
-                .foregroundStyle(.white)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
             }
 
             Text("登录后默认执行：观看视频、漫画签到、大会员权益（有大会员才领）。分享视频会发公开动态，默认关闭，可在账号详情里打开。")
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -605,36 +585,16 @@ struct AddAccountView: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button {
+            SecondaryButton("扫码登录") {
                 qrFlow = QRFlow(platform: .mihoyo)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "qrcode")
-                    Text("扫码登录").bold()
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .background(Color(red: 0.29, green: 0.56, blue: 0.89))
-                .foregroundStyle(.white)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
             }
 
-            Button {
+            PrimaryButton("网页登录（推荐，游戏签到要用）") {
                 showWebLogin = true
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "safari")
-                    Text("网页登录（推荐，游戏签到要用）").bold()
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .background(Color(.secondarySystemBackground))
-                .foregroundStyle(.primary)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
             }
 
             Text("网页登录不会记住登录状态，每次都要重新输一次密码，换号也不会自动登进上一个。\n\n登录后默认执行：社区打卡、原神、崩铁、绝区零。崩坏3 默认关，没玩就别开，免得占完成度。没绑定的游戏可以在账号详情里关掉。")
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -654,18 +614,6 @@ struct AddAccountView: View {
         PlatformAccountStore.setCookies(saved.id, normalized)
         LogStore.info("mihoyo", "网页登录写入账号 \(accountId) 有 ltoken=\(normalized["ltoken"] != nil)")
         finish("米游社 \(accountId)", delay: 1.2)
-    }
-
-    private func label(_ title: String) -> some View {
-        HStack(spacing: 8) {
-            if busy { ProgressView().tint(.white) }
-            Text(title).bold()
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 13)
-        .background(Color.orange)
-        .foregroundStyle(.white)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
     private func requestCode() async {

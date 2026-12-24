@@ -22,7 +22,7 @@ struct PlatformIcon: View {
                 .fill(Color(red: 0.94, green: 0.62, blue: 0.28).opacity(0.18))
             Image(systemName: "shippingbox.fill")
                 .font(.system(size: size * 0.44, weight: .semibold))
-                .foregroundStyle(Color(red: 0.87, green: 0.55, blue: 0.22))
+                .foregroundStyle(Palette.accent)
         }
         .frame(width: size, height: size)
     }

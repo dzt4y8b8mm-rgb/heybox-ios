@@ -76,7 +76,7 @@ struct TodayView: View {
                     }
 
                     Text("每日定时请在「快捷指令 → 自动化」里加一条个人自动化，动作选「一键签到」；只执行启用的账号。")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.top, 2)                }
                 .padding(20)
@@ -225,30 +225,14 @@ struct TodayView: View {
     // MARK: - 空态
 
     private var emptyCard: some View {
-        VStack(spacing: 12) {
-            PlatformIcon(size: 44)
-            Text("还没有账号").font(.headline)
-            Text("小黑盒用手机号收验证码登录；哔哩哔哩、米游社用扫码登录。登录后这里会显示每个账号今天的任务进度。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-
-            Button {
-                showAdd = true
-            } label: {
-                Text("登录账号")
-                    .font(.subheadline.bold())
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(Color.orange)
-                    .foregroundStyle(.white)
-                    .clipShape(Capsule())
-            }
-            .padding(.top, 2)
+        EmptyStateCard(
+            icon: "person.crop.circle.badge.plus",
+            title: "还没有账号",
+            message: "小黑盒用手机号收验证码；哔哩哔哩、米游社用扫码。登录后这里按账号显示今天的进度。",
+            actionTitle: "登录账号"
+        ) {
+            showAdd = true
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 30)
-        .padding(.horizontal, 18)
         .background(CardStyle.background)
     }
 
@@ -460,9 +444,9 @@ struct AccountRowCard: View {
                     }
                 }
                 HStack(spacing: 4) {
-                    Text("小黑盒").font(.caption2).foregroundStyle(.secondary)
-                    Text("·").font(.caption2).foregroundStyle(.secondary)
-                    Text("\(done)/\(total)").font(.caption2).foregroundStyle(.secondary)
+                    Text("小黑盒").font(.caption).foregroundStyle(.secondary)
+                    Text("·").font(.caption).foregroundStyle(.secondary)
+                    Text("\(done)/\(total)").font(.caption).foregroundStyle(.secondary)
                 }
             }
 
@@ -472,7 +456,7 @@ struct AccountRowCard: View {
                 ProgressView().controlSize(.mini)
             } else if phase == .waiting {
                 Text("等待")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             } else if total > 0 && done >= total {
                 Image(systemName: "checkmark")

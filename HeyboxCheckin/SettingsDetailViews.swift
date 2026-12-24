@@ -71,7 +71,7 @@ struct DiagnosticsDetailView: View {
                         .font(.subheadline.bold())
                         .foregroundStyle(selfCheck.passed == selfCheck.total ? .green : .red)
                     ForEach(selfCheck.failures.prefix(4), id: \.self) { line in
-                        Text(line).font(.caption2).foregroundStyle(.secondary)
+                        Text(line).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .padding(.vertical, 2)

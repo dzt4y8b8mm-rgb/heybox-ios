@@ -21,6 +21,7 @@ struct ShareSheet: UIViewControllerRepresentable {
 /// 设置 → 已下载：列出应用内下过的文件，左滑能删除或交给别的 App。
 /// 右上角「选择」进多选，选完底部删除；「清空」一次删光。
 struct DownloadsView: View {
+    @Environment(\.dismiss) private var dismiss
 
     @ObservedObject private var center = DownloadCenter.shared
     @State private var items: [DownloadItem] = []
@@ -75,20 +76,14 @@ struct DownloadsView: View {
 
             if items.isEmpty {
                 Section {
-                    VStack(spacing: 8) {
-                        Image(systemName: "tray")
-                            .font(.system(size: 28))
-                            .foregroundStyle(.secondary)
-                        Text("还没有下载过文件")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Text("在设置里检查更新时点「下载到本地」，IPA 会存到这里，也能在「文件」App 的「盒签」文件夹里找到。")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                            .multilineTextAlignment(.center)
+                    EmptyStateCard(
+                        icon: "tray",
+                        title: "还没有下载过文件",
+                        message: "检查更新时点「下载到本地」，IPA 会存到这里，也能在「文件」App 的「盒签」文件夹里找到。",
+                        actionTitle: "回设置检查更新"
+                    ) {
+                        dismiss()
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
                     .listRowBackground(Color.clear)
                 }
             } else {

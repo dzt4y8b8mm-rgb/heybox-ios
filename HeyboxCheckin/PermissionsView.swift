@@ -66,7 +66,7 @@ struct PermissionsSection: View {
                 HStack(spacing: 2) {
                     Text(label(for: granted))
                     Image(systemName: "chevron.right")
-                        .font(.caption2)
+                        .font(.caption)
                 }
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(color(for: granted))
@@ -96,7 +96,7 @@ struct PermissionsSection: View {
                     } else {
                         Text(networkLabel)
                         Image(systemName: networkOK == false ? "chevron.right" : "arrow.clockwise")
-                            .font(.caption2)
+                            .font(.caption)
                     }
                 }
                 .font(.footnote.weight(.semibold))

@@ -31,14 +31,14 @@ struct PlatformRecordView: View {
                 statsCard
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("最近七天").font(.footnote).foregroundStyle(.secondary)
+                    GroupLabel("最近七天")
                     if let account {
                         PlatformWeekStrip(account: account.id, platform: account.platform)
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("每日明细").font(.footnote).foregroundStyle(.secondary)
+                    GroupLabel("每日明细")
                     if mine.isEmpty {
                         Text("还没有记录")
                             .font(.footnote)
@@ -119,7 +119,7 @@ struct PlatformRecordView: View {
             Text(value)
                 .font(.title3.weight(.semibold))
             Text(title)
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -138,7 +138,7 @@ struct PlatformRecordView: View {
                         Text(record.day)
                             .font(.subheadline.weight(.medium))
                         Text(dayProgressText(record))
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
 

@@ -100,7 +100,7 @@ struct QRLoginSheet: View {
                 Spacer(minLength: 0)
 
                 Text("二维码由\(platform.label)官方接口生成，扫码只是把登录凭据交给本机，不经过任何第三方服务器。")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
@@ -272,10 +272,10 @@ struct PlatformAccountRow: View {
                 }
                 HStack(spacing: 4) {
                     Text(account.platform.label)
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(account.platform.tint)
-                    Text("·").font(.caption2).foregroundStyle(.secondary)
-                    Text("\(done)/\(total)").font(.caption2).foregroundStyle(.secondary)
+                    Text("·").font(.caption).foregroundStyle(.secondary)
+                    Text("\(done)/\(total)").font(.caption).foregroundStyle(.secondary)
                 }
             }
 
@@ -285,7 +285,7 @@ struct PlatformAccountRow: View {
                 ProgressView().controlSize(.mini)
             } else if phase == .waiting {
                 Text("等待")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             } else if total > 0 && done >= total {
                 Image(systemName: "checkmark")
@@ -453,9 +453,7 @@ struct PlatformDetailView: View {
 
     private func tasksCard(_ account: PlatformAccount) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("每日任务")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            GroupLabel("每日任务")
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
                 .padding(.bottom, 6)
@@ -524,7 +522,7 @@ struct PlatformDetailView: View {
                             ? "社区打卡掉线就扫一次，会覆盖旧的 stoken，备注名不动"
                             : "现在缺 ltoken，扫完能换到就一起补；换不到要网页登录")
                          : "当前没有 stoken，社区打卡跑不了，扫一次补上")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)

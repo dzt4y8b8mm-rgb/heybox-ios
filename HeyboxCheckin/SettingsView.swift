@@ -340,7 +340,7 @@ struct SettingsView: View {
         Section {
             VStack(spacing: 6) {
                 Text(versionText)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.tertiary)
             }
             .frame(maxWidth: .infinity)
@@ -385,7 +385,7 @@ struct ShareTextView: View {
                     } else {
                         if totalLines > Self.maxLines {
                             Text("只显示最近 \(Self.maxLines) 行，共 \(totalLines) 行；完整内容用右上角「复制」或「分享」文件。")
-                                .font(.caption2)
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .padding(.bottom, 6)
                         }

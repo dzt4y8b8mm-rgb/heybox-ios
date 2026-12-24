@@ -134,18 +134,14 @@ struct RecordView: View {
     // MARK: - 空态
 
     private var emptyCard: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "tray")
-                .font(.system(size: 30))
-                .foregroundStyle(.secondary)
-            Text("还没有账号").font(.headline)
-            Text("到「今天」页登录一个账号，执行一次后这里就有记录了。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+        EmptyStateCard(
+            icon: "tray",
+            title: "还没有账号",
+            message: "登录一个账号、执行一次签到，这里就会开始记录每天的结果。",
+            actionTitle: "去「今天」登录"
+        ) {
+            state.tab = 0
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 36)
         .background(CardStyle.background)
     }
 
@@ -262,12 +258,12 @@ struct AccountRecordView: View {
                 statsCard
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("最近七天").font(.footnote).foregroundStyle(.secondary)
+                    GroupLabel("最近七天")
                     WeekStrip(accountId: accountId, records: records)
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("每日明细").font(.footnote).foregroundStyle(.secondary)
+                    GroupLabel("每日明细")
                     if mine.isEmpty {
                         Text("还没有记录")
                             .font(.footnote)
@@ -333,7 +329,7 @@ struct AccountRecordView: View {
             Text(value)
                 .font(.title3.weight(.semibold))
             Text(title)
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -349,7 +345,7 @@ struct AccountRecordView: View {
                         Text(record.day)
                             .font(.subheadline.weight(.medium))
                         Text("\(TaskPrefs.doneCount(record, account: accountId))/\(TaskPrefs.taskTotal(account: accountId)) 已完成")
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
 

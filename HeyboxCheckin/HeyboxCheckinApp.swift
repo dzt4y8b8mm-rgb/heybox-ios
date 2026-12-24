@@ -20,6 +20,8 @@ final class AppState: ObservableObject {
     @Published var isError = false
     /// 记录页刷新信号
     @Published var recordVersion = 0
+    /// 当前选中的标签页（0 今天 / 1 记录 / 2 账号 / 3 设置），空态里的按钮靠它跳页。
+    @Published var tab = 0
     /// 账号页 / 今天页刷新信号（新增、删除、切换账号后自增）
     @Published var accountVersion = 0
     /// 各账号的在线状态，key 是 heybox_id
@@ -150,18 +152,22 @@ struct RootView: View {
     }
 
     private var mainTabs: some View {
-        TabView {
+        TabView(selection: $state.tab) {
             TodayView()
                 .tabItem { Label("今天", systemImage: "checkmark.seal.fill") }
+                .tag(0)
 
             RecordView()
                 .tabItem { Label("记录", systemImage: "list.bullet.rectangle") }
+                .tag(1)
 
             AccountView()
                 .tabItem { Label("账号", systemImage: "person.crop.circle") }
+                .tag(2)
 
             SettingsView()
                 .tabItem { Label("设置", systemImage: "gearshape") }
+                .tag(3)
         }
         .environmentObject(state)
         .tint(.orange)
