@@ -380,7 +380,7 @@ struct ShareTextView: View {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     if rows.isEmpty {
                         Text("（空）")
-                            .font(.system(.caption2, design: .monospaced))
+                            .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(.secondary)
                     } else {
                         if totalLines > Self.maxLines {
@@ -391,7 +391,7 @@ struct ShareTextView: View {
                         }
                         ForEach(Array(rows.enumerated()), id: \.offset) { _, line in
                             Text(line.isEmpty ? " " : line)
-                                .font(.system(.caption2, design: .monospaced))
+                                .font(.system(.caption, design: .monospaced))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }

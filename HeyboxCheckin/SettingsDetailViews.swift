@@ -99,7 +99,7 @@ struct DiagnosticsDetailView: View {
 
             if let debugText {
                 Text(debugText)
-                    .font(.system(.caption2, design: .monospaced))
+                    .font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled)
             }
         } header: {
