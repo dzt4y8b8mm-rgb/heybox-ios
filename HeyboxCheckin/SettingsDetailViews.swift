@@ -311,6 +311,9 @@ struct AboutDetailView: View {
     // 参考项目
     private let dailyURL = URL(string: "https://github.com/Cansiny0320/heybox-daily")!
     private let coreURL = URL(string: "https://github.com/XiaHouSheng/heybox-core")!
+    // 界面规则参考（只借鉴规则，没有复制代码）
+    private let tasteSkillURL = URL(string: "https://github.com/Leonxlnx/taste-skill")!
+    private let impeccableURL = URL(string: "https://github.com/pbakaus/impeccable")!
 
     private var versionText: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -400,10 +403,22 @@ struct AboutDetailView: View {
                 } label: {
                     linkRow(icon: "book", title: "协议实现参考", value: "heybox-core")
                 }
+
+                Button {
+                    openURL(tasteSkillURL)
+                } label: {
+                    linkRow(icon: "paintpalette", title: "界面规则参考", value: "taste-skill")
+                }
+
+                Button {
+                    openURL(impeccableURL)
+                } label: {
+                    linkRow(icon: "square.on.circle", title: "界面反模式规则", value: "impeccable")
+                }
             } header: {
                 Text("参考项目")
             } footer: {
-                Text("小黑盒的签到、分享流程与请求签名实现，参考并移植自上面两个开源项目（均为 MIT 许可）。")
+                Text("前两个是签到与协议实现（MIT 许可）。后两个是界面规则：间距阶梯、字号下限、单一强调色、空态必须给下一步，以及「不要卡片套卡片」「不要大写的分组小标签」这类反模式清单；分别以 MIT 与 Apache-2.0 许可开源，只借鉴规则，没有复制代码。落到这个 App 的版本写在仓库根的 DESIGN.md。")
             }
 
             Section {

@@ -219,6 +219,8 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 | [**huututu939/heybox-checkin**](https://github.com/huututu939/heybox-checkin) | Kotlin + Compose | [@huututu939](https://github.com/huututu939) | **MIT**。Android 原版。本项目的请求签名、CRC32、设备指纹流程、签到与分享任务顺序、24 组黄金向量，都移植自它；界面结构也参考了它的「今天 / 账号 / 记录」三页 |
 | [Cansiny0320/heybox-daily](https://github.com/Cansiny0320/heybox-daily) | — | [@Cansiny0320](https://github.com/Cansiny0320) | **MIT**。签到流程参考 |
 | [XiaHouSheng/heybox-core](https://github.com/XiaHouSheng/heybox-core) | — | [@XiaHouSheng](https://github.com/XiaHouSheng) | **MIT**。协议实现参考 |
+| [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) | — | [@Leonxlnx](https://github.com/Leonxlnx) | **MIT**。界面规则来源：间距阶梯、字号体系、单一强调色、卡片不套卡片、空态给入口、可访问性下限。落地版本见 [DESIGN.md](DESIGN.md) |
+| [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | — | [@pbakaus](https://github.com/pbakaus) | **Apache-2.0**。反模式清单参考：禁嵌套卡片、禁大写加宽的分组小标签、正文对比度 4.5:1、功能文字 11pt 下限；用它的 `detect --list-rules` 核过 63 条规则 |
 
 本项目**新增**的部分：
 
@@ -226,6 +228,8 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 - 哔哩哔哩驱动（扫码登录、四项任务、经验流水对账）；
 - 米游社驱动（扫码 / 网页登录、社区打卡、四游戏签到、DS 签名）；
 - 并发执行与超时兜底、预约式本地通知、按天日志清理与脱敏。
+
+界面部分的取舍（为什么只取规则、不搬网页工具链）写在 [DESIGN.md](DESIGN.md)：手机端的字号和触控目标有系统规范，网页的 17px 正文档位换成了 `.subheadline` / `.footnote`。
 
 原项目的版权声明与许可详见 [NOTICE](NOTICE)，本项目同样以 MIT 发布。
 

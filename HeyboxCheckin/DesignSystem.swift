@@ -79,7 +79,7 @@ struct SecondaryButton: View {
             Text(title)
                 .font(.subheadline.weight(.medium))
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .background(Color(.secondarySystemBackground))
+                .background(Color(.tertiarySystemFill))
                 .foregroundStyle(enabled ? Color.primary : Color.secondary)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
