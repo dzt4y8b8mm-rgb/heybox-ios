@@ -399,6 +399,8 @@ struct PlatformDetailView: View {
         } message: {
             Text(noticeBody ?? "")
         }
+        // 进二级页就把底栏收起来，别让 tab 常驻在下面。
+        .toolbar(.hidden, for: .tabBar)
     }
 
     private func reload() {

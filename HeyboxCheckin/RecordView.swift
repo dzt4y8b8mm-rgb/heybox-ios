@@ -294,6 +294,7 @@ struct AccountRecordView: View {
             account = AccountStore.find(accountId)
             records = RecordStore.all()
         }
+        .toolbar(.hidden, for: .tabBar)
     }
 
     // MARK: - 统计

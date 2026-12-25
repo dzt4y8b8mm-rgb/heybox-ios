@@ -67,6 +67,7 @@ struct PlatformRecordView: View {
             }
         }
         .onAppear(perform: load)
+        .toolbar(.hidden, for: .tabBar)
     }
 
     private func load() {
