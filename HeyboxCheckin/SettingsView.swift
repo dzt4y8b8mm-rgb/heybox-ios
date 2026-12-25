@@ -168,7 +168,6 @@ struct SettingsView: View {
             NavigationLink {
                 DiagnosticsDetailView()
                     .toolbar(.hidden, for: .tabBar)
-                    .modifier(DetailDepthTracker())
             } label: {
                 entryLabel(icon: "waveform.path.ecg",
                            title: "诊断",
@@ -178,7 +177,6 @@ struct SettingsView: View {
             NavigationLink {
                 AboutDetailView()
                     .toolbar(.hidden, for: .tabBar)
-                    .modifier(DetailDepthTracker())
             } label: {
                 entryLabel(icon: "info.circle",
                            title: "关于",
@@ -261,7 +259,6 @@ struct SettingsView: View {
             NavigationLink {
                 DownloadsView()
                     .toolbar(.hidden, for: .tabBar)
-                    .modifier(DetailDepthTracker())
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "tray.and.arrow.down.fill")

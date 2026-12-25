@@ -295,7 +295,6 @@ struct AccountRecordView: View {
             records = RecordStore.all()
         }
         .toolbar(.hidden, for: .tabBar)
-        .modifier(DetailDepthTracker())
     }
 
     // MARK: - 统计

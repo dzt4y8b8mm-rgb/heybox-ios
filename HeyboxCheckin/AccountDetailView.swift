@@ -90,7 +90,6 @@ struct AccountDetailView: View {
         }
         .onChange(of: state.recordVersion) { _ in records = RecordStore.all() }
         .toolbar(.hidden, for: .tabBar)
-        .modifier(DetailDepthTracker())
     }
 
     // MARK: - H 币

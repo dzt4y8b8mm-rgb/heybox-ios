@@ -50,9 +50,6 @@ final class AppState: ObservableObject {
     @Published var recordVersion = 0
     /// 当前选中的标签页（0 今天 / 1 记录 / 2 账号 / 3 设置），空态里的按钮靠它跳页。
     @Published var tab = 0
-    /// 当前压在 Tab 之上的二级页层数（0 表示在一级页）。
-    /// 底部导航栏靠它决定是收起还是滑出来。
-    @Published var detailDepth = 0
     /// 账号页 / 今天页刷新信号（新增、删除、切换账号后自增）
     @Published var accountVersion = 0
     /// 各账号的在线状态，key 是 heybox_id
@@ -149,61 +146,6 @@ final class AppState: ObservableObject {
     }
 }
 
-/// 自绘的底部导航：系统 TabView 的底栏动画没法控制，
-/// 自己画一条才能做到「进二级页向下滑走、退回来向上滑入」。
-struct BottomBar: View {
-
-    @EnvironmentObject private var state: AppState
-
-    private let items: [(tag: Int, title: String, symbol: String)] = [
-        (0, "今天", "checkmark.seal.fill"),
-        (1, "记录", "list.bullet.rectangle"),
-        (2, "账号", "person.crop.circle"),
-        (3, "设置", "gearshape")
-    ]
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(items, id: \.tag) { item in
-                let selected = state.tab == item.tag
-                Button {
-                    state.tab = item.tag
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: item.symbol)
-                            .font(.system(size: 19, weight: .semibold))
-                        Text(item.title)
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .foregroundStyle(selected ? Palette.accent : Color.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .background {
-                        if selected {
-                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .fill(Palette.accent.opacity(0.12))
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(item.title)
-                .accessibilityAddTraits(selected ? [.isSelected] : [])
-            }
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 5)
-        .background(.ultraThinMaterial,
-                    in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .stroke(Color(.separator).opacity(0.5), lineWidth: 0.5)
-        )
-        .padding(.horizontal, 20)
-        .padding(.bottom, 2)
-    }
-}
-
 struct RootView: View {
 
     @StateObject private var state = AppState()
@@ -242,36 +184,22 @@ struct RootView: View {
 
     private var mainTabs: some View {
         TabView(selection: $state.tab) {
-            // 每页都保留 tabItem 定义，但系统底栏一律隐藏，
-            // 真正显示的是下面自绘的 BottomBar（只有它能控制滑入滑出）。
             TodayView()
                 .tabItem { Label("今天", systemImage: "checkmark.seal.fill") }
-                .toolbar(.hidden, for: .tabBar)
                 .tag(0)
 
             RecordView()
                 .tabItem { Label("记录", systemImage: "list.bullet.rectangle") }
-                .toolbar(.hidden, for: .tabBar)
                 .tag(1)
 
             AccountView()
                 .tabItem { Label("账号", systemImage: "person.crop.circle") }
-                .toolbar(.hidden, for: .tabBar)
                 .tag(2)
 
             SettingsView()
                 .tabItem { Label("设置", systemImage: "gearshape") }
-                .toolbar(.hidden, for: .tabBar)
                 .tag(3)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            // 一级页显示，进二级页向下滑走，退回来向上滑入。
-            if state.detailDepth == 0 {
-                BottomBar()
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.easeInOut(duration: 0.26), value: state.detailDepth)
         .environmentObject(state)
         .tint(.orange)
         .onAppear {
@@ -282,10 +210,6 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .replayOnboarding)) { _ in
             // 诊断页里点了「重看首次开屏提示」：标记已被清掉，这里直接把流程拉回第一步。
             withAnimation(.easeInOut(duration: 0.25)) { stage = .disclaimer }
-        }
-        .onChange(of: state.tab) { _ in
-            // 换 Tab 一定回到一级页，层数归零，底栏必现。
-            state.detailDepth = 0
         }
         .onChange(of: stage) { value in
             // 引导流程刚走完：补跑一次启动动作（写版本头、排提醒）。
