@@ -472,6 +472,20 @@ struct PlatformDetailView: View {
         .background(CardStyle.background)
     }
 
+    /// 下拉刷新：重新探一次登录态与服务端能确认的完成项，不动今天的记录。
+    private func pullRefresh() async {
+        guard let account else { return }
+        let result = await PlatformCheckinService.inspect(account)
+        state.platformStatus[account.id] = result.status
+        state.platformDone[account.id] = result.done
+        DailyCache.setPlatformDone(account.id, result.done)
+        reload()
+        record = PlatformRecordStore.today(account: accountId)
+        if account.platform == .kuro || account.platform == .mihoyo {
+            await checkBindings()
+        }
+    }
+
     private func checkBindings() async {
         guard let account else { return }
         checkingBindings = true
