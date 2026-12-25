@@ -79,7 +79,7 @@ struct NeteaseDriver: PlatformDriver {
                 cookies: cookies,
                 headers: headers
             )
-            guard let json = response.json else { return .pending }
+            guard let json = response.json else { return .unknown }
             if let account = json["account"] as? [String: Any],
                let id = JsonText.string(account, "id"), id != "0" {
                 return .ok

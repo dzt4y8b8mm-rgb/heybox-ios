@@ -132,7 +132,8 @@ struct SmzdmDriver: PlatformDriver {
         }
         LogStore.info("smzdm", "/checkin → HTTP \(response.status)")
 
-        if response.status == 401 || response.status == 403 || Self.isSession(JsonText.string(response.json, "error_msg")) {
+        if response.status == 401 || response.status == 403
+            || Self.isSession(JsonText.string(response.json ?? [:], "error_msg")) {
             onStep?("checkin", .failed)
             return PlatformRunResult.failure("什么值得买登录已过期，请重新登录", expired: true)
         }
