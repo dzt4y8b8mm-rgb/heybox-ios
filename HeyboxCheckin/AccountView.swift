@@ -282,7 +282,7 @@ struct AccountView: View {
         EmptyStateCard(
             icon: "person.crop.circle.badge.plus",
             title: "还没有账号",
-            message: "小黑盒、库街区用手机号验证码；哔哩哔哩、米游社用扫码。米游社要跑游戏签到的，再网页登录一次。",
+            message: "小黑盒用手机号验证码；哔哩哔哩用扫码或网页登录；米游社、库街区用网页登录。",
             actionTitle: "添加账号"
         ) {
             showAdd = true

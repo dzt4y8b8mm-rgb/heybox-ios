@@ -299,7 +299,7 @@ struct TodayView: View {
         EmptyStateCard(
             icon: "person.crop.circle.badge.plus",
             title: "还没有账号",
-            message: "小黑盒、库街区用手机号收验证码；哔哩哔哩、米游社用扫码。登录后这里按账号显示今天的进度。",
+            message: "小黑盒用手机号收验证码；哔哩哔哩扫码或网页登录；米游社、库街区走网页登录。登录后这里按账号显示今天的进度。",
             actionTitle: "登录账号"
         ) {
             showAdd = true
