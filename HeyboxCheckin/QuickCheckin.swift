@@ -29,12 +29,54 @@ enum QuickCheckin {
         }
         LogStore.info("quick", "===== 快捷指令开始 · \(total) 个账号 · fast=\(CheckinPace.fast) =====")
 
-        // 账号之间并发，总耗时取决于最慢的那个。
-        let failures = await withTaskGroup(of: Failure?.self, returning: [Failure].self) { group in
-            for account in heyboxAccounts {
+        let failures = await execute(heybox: heyboxAccounts, platforms: platformAccounts)
+        return await report(failures, total: total, finalize: true)
+    }
+
+    /// 只跑用户挑中的账号（「签到指定账号」这个动作）。
+    /// 一个动作跑一两个账号，在快捷指令里串几个动作，就不会整条超时。
+    static func run(ids: [String]) async -> String {
+        let heyboxAll = AccountStore.all()
+        let platformAll = PlatformAccountStore.all()
+
+        var heybox: [StoredAccount] = []
+        var platforms: [PlatformAccount] = []
+        var skipped: [Failure] = []
+        var seen: Set<String> = []
+
+        for id in ids where seen.insert(id).inserted {
+            if let account = heyboxAll.first(where: { "heybox:\($0.id)" == id }) {
+                if account.enabled {
+                    heybox.append(account)
+                } else {
+                    skipped.append(Failure(label: "小黑盒｜\(account.alias)", reason: "已停用，跳过"))
+                }
+            } else if let account = platformAll.first(where: { $0.id == id }) {
+                if account.enabled {
+                    platforms.append(account)
+                } else {
+                    skipped.append(Failure(label: "\(account.platform.label)｜\(account.display)", reason: "已停用，跳过"))
+                }
+            } else {
+                skipped.append(Failure(label: id, reason: "账号找不到了，可能已经删掉"))
+            }
+        }
+
+        let total = heybox.count + platforms.count + skipped.count
+        guard total > 0 else { return "没有选账号，先在动作里选要签到的账号" }
+        LogStore.info("quick", "===== 指定账号签到 · \(total) 个 · fast=\(CheckinPace.fast) =====")
+
+        let failures = await execute(heybox: heybox, platforms: platforms) + skipped
+        return await report(failures, total: total, finalize: false)
+    }
+
+    /// 账号之间并发跑，谁慢谁自己超时，整条指令总能按时返回。
+    private static func execute(heybox: [StoredAccount], platforms: [PlatformAccount]) async -> [Failure] {
+        await withTaskGroup(of: Failure?.self, returning: [Failure].self) { group in
+            for account in heybox {
                 group.addTask { await runHeybox(account) }
             }
-            for account in platformAccounts {
+            for account in platforms {
                 group.addTask { await runPlatform(account) }
             }
             var collected: [Failure] = []
@@ -43,20 +85,25 @@ enum QuickCheckin {
             }
             return collected
         }
+    }
 
+    /// 把结果收成一句话。finalize 只有「跑全部」才为真：
+    /// 只有整轮跑完，才有资格收掉锁屏实时活动和今天的提醒。
+    private static func report(_ failures: [Failure], total: Int, finalize: Bool) async -> String {
         let ordered = failures.sorted { $0.label < $1.label }
-        LogStore.info("quick", "一键执行结束：\(total) 个账号，未完成 \(ordered.count) 个")
+        LogStore.info("quick", "执行结束：\(total) 个账号，未完成 \(ordered.count) 个")
 
         if ordered.isEmpty {
-            await MissedActivityController.end()
-            await ReminderScheduler.cancelToday()
-            return "全部签到完成"
+            if finalize {
+                await MissedActivityController.end()
+                await ReminderScheduler.cancelToday()
+            }
+            return total == 1 ? "这个账号签到完成" : "全部签到完成"
         }
 
-        // 有漏的：只列没完成的账号和原因；提醒开关开着就同时在锁屏挂一条实时活动。
         let lines = ordered.map { "· \($0.label)：\($0.reason)" }
         // 到点才在锁屏挂实时活动；白天跑完没完成只是记一笔，不打扰。
-        if MissedReminder.isDueNow {
+        if finalize && MissedReminder.isDueNow {
             await MissedActivityController.show(
                 remaining: ordered.count,
                 total: total,
