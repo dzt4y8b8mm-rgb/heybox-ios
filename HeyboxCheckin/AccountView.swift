@@ -28,8 +28,6 @@ struct AccountView: View {
                         }
                     } header: {
                         PlatformSectionTitle(platform: .heybox, detail: heyboxDetail)
-                    } footer: {
-                        Text("点一行进账号详情；左滑可以改名、停用、移除。停用的账号不参与一键执行和快捷指令自动化，本地登录态仍然保留。")
                     }
 
                 }
@@ -70,10 +68,6 @@ struct AccountView: View {
                         }
                     } header: {
                         PlatformSectionTitle(platform: kind, detail: platformDetail(kind))
-                    } footer: {
-                        if kind == otherPlatforms.first {
-                            Text("这些账号走各自平台的官方接口签到，与小黑盒互不影响。点一行进账号详情。绿点＝登录正常，灰点＝登录失效或未检测。左滑可以改名、停用或移除。")
-                        }
                     }
                 }
             }
