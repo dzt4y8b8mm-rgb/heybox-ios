@@ -414,6 +414,9 @@ struct PlatformDetailView: View {
             Text(noticeBody ?? "")
         }
         .errorAlert($errorText)
+        .refreshable {
+            await pullRefresh()
+        }
         // 进二级页就把底栏收起来，别让 tab 常驻在下面。
         .toolbar(.hidden, for: .tabBar)
     }
@@ -460,6 +463,20 @@ struct PlatformDetailView: View {
         }
         .padding(16)
         .background(CardStyle.background)
+    }
+
+    /// 下拉刷新：重新探一次登录态与服务端能确认的完成项，不动今天的记录。
+    private func pullRefresh() async {
+        guard let account else { return }
+        let result = await PlatformCheckinService.inspect(account)
+        state.platformStatus[account.id] = result.status
+        state.platformDone[account.id] = result.done
+        DailyCache.setPlatformDone(account.id, result.done)
+        reload()
+        record = PlatformRecordStore.today(account: accountId)
+        if account.platform == .kuro {
+            await checkBindings()
+        }
     }
 
     private func checkBindings() async {

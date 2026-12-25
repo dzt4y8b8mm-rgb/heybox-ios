@@ -92,6 +92,11 @@ struct AccountDetailView: View {
         }
         .onChange(of: state.recordVersion) { _ in records = RecordStore.all() }
         .errorAlert($errorText)
+        .refreshable {
+            guard let account else { return }
+            await TodayRefresher.refresh(state, account: account)
+            load()
+        }
         .toolbar(.hidden, for: .tabBar)
     }
 
