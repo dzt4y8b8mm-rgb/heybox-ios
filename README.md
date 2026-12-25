@@ -113,7 +113,7 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 | `KuroDriver.swift` | 库街区：月度签到（鸣潮 / 战双）、角色绑定检测、登录态探测 |
 | `KuroWebLogin.swift` | 库街区网页登录：桌面 UA + 读 `localStorage.auth_token`，脚本与上游一致 |
 | `AddAccountFlow.swift` | 添加账号两级流程：平台 → 登录方式 → 独立登录页（短信 / 扫码 / 网页） |
-| `MiHoYoDriver.swift` | 米游社扫码 / stoken 换 ltoken / 社区打卡 / 四游戏签到 / DS 签名 |
+| `MiHoYoDriver.swift` | 米游社扫码 / stoken 换 ltoken / 社区打卡 / 四游戏签到 / 角色绑定检测 / DS 签名 |
 | `WebLoginSheet.swift` | 通用网页登录：WKWebView + 每秒读 cookie，凑齐凭据自动回写 |
 | `PlatformKit.swift` | 平台抽象、账号存储、HTTP 层（超时 / 日志 / 脱敏） |
 | `Pacing.swift` | 等待节奏：快捷指令走快档，App 内走原速 |
@@ -150,7 +150,9 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 - **扫码（米游社 App）**：走 `passport-api.mihoyo.com` 的 `createQRLogin` / `queryQRLoginStatus`。App 扫码经常只回 `stoken`（`token_type=1`），这已经够跑**社区打卡**（`bbs-api.miyoushe.com/apihub/app/api/signIn`，DS 签名）。拿到 stoken 后再调 `getLTokenBySToken` 尝试换 `ltoken`，换到就顺带能签游戏。
 - **网页登录（`user.mihoyo.com`）**：直接给 `ltoken_v2` / `cookie_token_v2`，**游戏签到必需**。滑块和短信验证都在官方页面里过，App 只在旁边每秒读一次 `WKWebsiteDataStore` 的 cookie，凑齐就写进 Keychain。
 
-游戏签到三步：`getUserGameRolesByCookie` 取角色 → `event/luna/{path}/info` 看 `is_sign` → `event/luna/{path}/sign` 提交。绝区零的 `act_id` / `region` / `uid` 要放 JSON body，其余三个放 query。请求带 `DS` 签名（`md5(salt=..&t=..&r=..&b=..&q=..)`）。
+游戏签到三步：`getUserGameRolesByCookie` 取角色 → `event/luna/{path}/info` 看 `is_sign` → `event/luna/{path}/sign` 提交。
+
+- **角色绑定检测**：账号页的「角色绑定」卡片会把原神 / 崩铁 / 绝区零 / 崩坏3 分开列出来，写清绑了哪个号（昵称·区服），和签到用同一个 `getUserGameRolesByCookie`，显示未绑定就一定会跳过。没补 stoken 的账号单独提示去补，不误报成「未绑定」。绝区零的 `act_id` / `region` / `uid` 要放 JSON body，其余三个放 query。请求带 `DS` 签名（`md5(salt=..&t=..&r=..&b=..&q=..)`）。
 
 ### 4. 库街区：网页登录 + 月度签到
 

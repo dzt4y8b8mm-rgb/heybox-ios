@@ -339,8 +339,9 @@ struct PlatformDetailView: View {
     /// 扫码补 stoken 的结果：扫完用弹窗告诉用户补到了什么，别只留一行小字。
     @State private var noticeTitle = ""
     @State private var noticeBody: String?
-    /// 库街区：角色绑定检测结果。
-    @State private var bindings: [KuroDriver.BindingReport] = []
+    /// 角色绑定检测结果（库街区、米游社共用一套卡片）。
+    @State private var bindings: [BindingRow] = []
+    @State private var bindingsNeedStoken = false
     @State private var checkingBindings = false
 
     private var platform: PlatformKind { account?.platform ?? .bilibili }
@@ -355,8 +356,8 @@ struct PlatformDetailView: View {
                     if account.platform == .mihoyo {
                         mihoyoLoginCard(account)
                     }
-                    if account.platform == .kuro {
-                        kuroRoleCard
+                    if account.platform == .kuro || account.platform == .mihoyo {
+                        bindingsCard
                     }
 
                     if let message {
@@ -421,8 +422,8 @@ struct PlatformDetailView: View {
         .toolbar(.hidden, for: .tabBar)
     }
 
-    /// 库街区角色绑定：签到只对绑定了角色的游戏生效，先把这件事摆到明面上。
-    private var kuroRoleCard: some View {
+    /// 角色绑定：签到只对绑定了角色的游戏生效，先把这件事摆到明面上。
+    private var bindingsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("角色绑定").font(.subheadline.weight(.semibold))
@@ -440,43 +441,35 @@ struct PlatformDetailView: View {
             }
 
             if bindings.isEmpty {
-                Text("点右上角「重新检测」查一下这个库街区账号绑了哪些角色。")
+                Text("点右上角「重新检测」查一下这个账号绑了哪些角色。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(bindings, id: \.game.slot) { report in
+                ForEach(bindings) { row in
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: report.bound ? "checkmark.circle.fill" : "circle.dashed")
-                            .foregroundStyle(report.bound ? Color.green : Color.secondary)
+                        Image(systemName: row.bound ? "checkmark.circle.fill" : "circle.dashed")
+                            .foregroundStyle(row.bound ? Color.green : Color.secondary)
                             .font(.footnote)
                             .padding(.top, 2)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(report.game.label).font(.footnote.weight(.medium))
-                            Text(report.detail)
+                            Text(row.label).font(.footnote.weight(.medium))
+                            Text(row.detail)
                                 .font(.caption)
-                                .foregroundStyle(report.bound ? Color.secondary : Color.orange)
+                                .foregroundStyle(row.bound ? Color.secondary : Color.orange)
                         }
                         Spacer(minLength: 0)
                     }
                 }
             }
+
+            if bindingsNeedStoken {
+                Text("有几项查不到：米游社的游戏角色需要 ltoken，先去「补扫码 stoken」补一次再检测。")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
         }
         .padding(16)
         .background(CardStyle.background)
-    }
-
-    /// 下拉刷新：重新探一次登录态与服务端能确认的完成项，不动今天的记录。
-    private func pullRefresh() async {
-        guard let account else { return }
-        let result = await PlatformCheckinService.inspect(account)
-        state.platformStatus[account.id] = result.status
-        state.platformDone[account.id] = result.done
-        DailyCache.setPlatformDone(account.id, result.done)
-        reload()
-        record = PlatformRecordStore.today(account: accountId)
-        if account.platform == .kuro {
-            await checkBindings()
-        }
     }
 
     private func checkBindings() async {
@@ -484,7 +477,33 @@ struct PlatformDetailView: View {
         checkingBindings = true
         defer { checkingBindings = false }
         do {
-            bindings = try await KuroDriver.roleBindings(account.cookies)
+            switch account.platform {
+            case .kuro:
+                let reports = try await KuroDriver.roleBindings(account.cookies)
+                bindings = reports.map { report in
+                    BindingRow(
+                        id: report.game.slot,
+                        label: report.game.label,
+                        bound: report.bound,
+                        detail: report.detail
+                    )
+                }
+                bindingsNeedStoken = false
+            case .mihoyo:
+                let result = await MiHoYoDriver.roleBindings(account.cookies)
+                bindings = result.reports.map { report in
+                    BindingRow(
+                        id: report.game.rawValue,
+                        label: report.game.label,
+                        bound: report.bound,
+                        detail: report.detail
+                    )
+                }
+                bindingsNeedStoken = result.needsStoken
+            default:
+                bindings = []
+                bindingsNeedStoken = false
+            }
         } catch {
             bindings = []
             errorText = error.localizedDescription
@@ -495,7 +514,7 @@ struct PlatformDetailView: View {
         account = PlatformAccountStore.find(accountId)
         record = PlatformRecordStore.today(account: accountId)
         slots = PlatformTaskPrefs.enabledSlots(platform, account: accountId)
-        if let account, account.platform == .kuro {
+        if let account, account.platform == .kuro || account.platform == .mihoyo {
             Task { await checkBindings() }
         }
     }
@@ -747,4 +766,12 @@ struct PlatformWeekStrip: View {
         }
         .onAppear { records = PlatformRecordStore.records(account: account) }
     }
+}
+
+/// 角色绑定卡片的一行：两个平台共用，字段各自映射过来。
+struct BindingRow: Identifiable {
+    let id: String
+    let label: String
+    let bound: Bool
+    let detail: String
 }

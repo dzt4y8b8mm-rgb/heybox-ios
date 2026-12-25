@@ -289,6 +289,42 @@ struct MiHoYoDriver: PlatformDriver {
         )
     }
 
+    // MARK: - 角色绑定检测
+
+    /// 一个游戏下的绑定情况：绑了哪些号。
+    struct BindingReport {
+        let game: Game
+        let roles: [Role]
+        var bound: Bool { !roles.isEmpty }
+        var detail: String {
+            guard let first = roles.first else { return "未绑定\(game.label)角色，签到会跳过" }
+            let server = first.region.isEmpty ? "" : "·\(first.region)"
+            let extra = roles.count > 1 ? " 等 \(roles.count) 个" : ""
+            let name = first.nickname.isEmpty ? first.uid : first.nickname
+            return "\(name)\(server)\(extra)"
+        }
+    }
+
+    /// 逐个游戏查绑定角色，给账号页「角色绑定」卡片用。
+    /// 和游戏签到走同一个 `fetchRoles`：这里显示未绑定，签到时就会跳过。
+    static func roleBindings(_ cookies: [String: String]) async -> (reports: [BindingReport], needsStoken: Bool) {
+        var reports: [BindingReport] = []
+        var needsStoken = false
+        for game in Game.allCases {
+            do {
+                let roles = try await fetchRoles(game, cookies: cookies)
+                LogStore.info("mihoyo", "绑定检测 \(game.label) 角色 \(roles.count) 个")
+                reports.append(BindingReport(game: game, roles: roles))
+            } catch {
+                // 没有 ltoken / 登录态过期：这不能算「没绑定」，单独提示去补 stoken。
+                needsStoken = true
+                LogStore.warn("mihoyo", "绑定检测 \(game.label) 失败：\(error.localizedDescription)")
+                reports.append(BindingReport(game: game, roles: []))
+            }
+        }
+        return (reports, needsStoken)
+    }
+
     // MARK: - 在线检测
 
     /// 账号页的「检测登录」：打一次绑定角色接口，看它认不认这套凭据。
