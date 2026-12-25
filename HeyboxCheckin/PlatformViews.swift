@@ -318,6 +318,7 @@ struct PlatformAccountRow: View {
 // MARK: - 平台账号二级页
 
 /// 平台账号详情：余额 / 今日经验、任务开关、停用与删除。
+@MainActor
 struct PlatformDetailView: View {
 
     let accountId: String
@@ -588,12 +589,16 @@ struct PlatformDetailView: View {
         }
     }
 
-    /// 库街区一个账号能同时签鸣潮和战双，两家的货币不是一回事：
-    /// 鸣潮是星声，战双是螺母。所以这张卡的单位必须按「这次真签了的游戏」来定，不能写死。
-    private var kuroGains: [(label: String, value: Int64, unit: String)] {
-        KuroDriver.games.compactMap { game in
+    /// 库街区每天的奖励材料会变（今天是星声，明天可能是贝币／经验），
+    /// 所以这里只显示记录里存下的真实名字，绝不写死「星声 / 螺母」。
+    private var kuroRewardLines: [(game: String, detail: String)] {
+        guard platform == .kuro else { return [] }
+        return KuroDriver.games.compactMap { game in
             let value = record?.rewards["goods_\(game.slot)"] ?? 0
-            return value > 0 ? (game.label, value, game.unit) : nil
+            guard value > 0 else { return nil }
+            let stored = record?.labels["goods_\(game.slot)"] ?? ""
+            let detail = stored.isEmpty ? "\(game.unit) ×\(value)" : stored
+            return (game.label, detail)
         }
     }
 
@@ -601,17 +606,16 @@ struct PlatformDetailView: View {
         if record?.balance != nil { return platform.balanceUnit }
         // 贴吧签到不产货币，这张卡上只报今天签了多少个吧。
         if platform == .tieba { return "今日签到" }
-        if platform == .kuro, !kuroGains.isEmpty {
-            let units = kuroGains.map(\.unit).joined(separator: " / ")
-            return "今日获得 · \(units)"
+        if platform == .kuro, !kuroRewardLines.isEmpty {
+            return "今日获得"
         }
         return todayGain > 0 ? "今日获得 · \(platform.balanceUnit)" : platform.balanceUnit
     }
 
     private var balanceText: String {
         if let balance = record?.balance { return "\(balance)" }
-        if platform == .kuro, !kuroGains.isEmpty {
-            return kuroGains.map { "+\($0.value)" }.joined(separator: " / ")
+        if platform == .kuro, !kuroRewardLines.isEmpty {
+            return kuroRewardLines.map(\.detail).joined(separator: " / ")
         }
         guard todayGain > 0 else { return "—" }
         return platform == .tieba ? "\(todayGain) 个吧" : "+\(todayGain)"
@@ -623,10 +627,28 @@ struct PlatformDetailView: View {
                 Text(balanceTitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text(balanceText)
-                    .font(.system(size: 34, weight: .bold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
+                if platform == .kuro, !kuroRewardLines.isEmpty {
+                    // 材料名每天不一样，用逐条小行显示：星声 ×32、螺母 ×1500。
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(kuroRewardLines.enumerated()), id: \.offset) { _, line in
+                            HStack(spacing: 6) {
+                                Text(line.game)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text(line.detail)
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                            }
+                        }
+                    }
+                    .padding(.top, 1)
+                } else {
+                    Text(balanceText)
+                        .font(.system(size: 34, weight: .bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.55)
+                }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 3) {

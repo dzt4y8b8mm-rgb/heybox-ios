@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// 「账号」页：多账号列表、在线状态（绿点正常 / 灰点掉线）、切换、改名、删除、新增。
+@MainActor
 struct AccountView: View {
 
     @EnvironmentObject private var state: AppState

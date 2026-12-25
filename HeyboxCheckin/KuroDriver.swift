@@ -187,6 +187,7 @@ struct KuroDriver: PlatformDriver {
         var tasks: [String: PlatformTaskState] = [:]
         var notes: [String] = []
         var rewards: [String: Int64] = [:]
+        var labels: [String: String] = [:]
         var signed = 0
         var goodsTotal = Int64(0)
         var anySuccess = false
@@ -202,7 +203,7 @@ struct KuroDriver: PlatformDriver {
                     devCode: devCode,
                     distinct: distinct
                 ) {
-                case .done(let already, let summary, let goods):
+                case .done(let already, let summary, let goods, let label):
                     tasks[game.slot] = .finish
                     onStep?(game.slot, .done)
                     signed += 1
@@ -210,6 +211,8 @@ struct KuroDriver: PlatformDriver {
                     notes.append(summary)
                     goodsTotal += goods
                     if goods > 0 { rewards["goods_\(game.slot)"] = goods }
+                    // 奖励名按当天接口返回的真实材料名，不写死「星声 / 螺母」。
+                    if !label.isEmpty { labels["goods_\(game.slot)"] = label }
                     _ = already
                 case .noRole:
                     // 没绑角色 = 这项今天跑不了，不算失败、也不算进分母。
@@ -242,12 +245,14 @@ struct KuroDriver: PlatformDriver {
             success: true,
             summary: notes.joined(separator: " · "),
             tasks: tasks,
-            rewards: rewards
+            rewards: rewards,
+            labels: labels
         )
     }
 
     private enum GameOutcome {
-        case done(already: Bool, summary: String, goods: Int64)
+        /// label：当天奖励的真实名字与数量（如「星声 ×32」「螺母 ×1500」），多个奖励用「、」连接。
+        case done(already: Bool, summary: String, goods: Int64, label: String)
         case noRole
     }
 
@@ -305,7 +310,12 @@ struct KuroDriver: PlatformDriver {
             throw KuroError.message("库街区没有返回\(game.label)签到状态，稍后再试")
         }
         if (info["isSigIn"] as? Bool) == true {
-            return .done(already: true, summary: "\(game.label) 今日已签到", goods: 0)
+            return .done(
+                already: true,
+                summary: "\(game.label) 今日已签到",
+                goods: 0,
+                label: Self.rewardLabel(info["todayList"] as? [[String: Any]] ?? [])
+            )
         }
         guard info["isSigIn"] != nil else {
             throw KuroError.message("库街区没有返回\(game.label)签到状态，稍后再试")
@@ -322,7 +332,7 @@ struct KuroDriver: PlatformDriver {
             distinct: distinct
         )
         if code(of: signed) == codeAlready {
-            return .done(already: true, summary: "\(game.label) 今日已签到", goods: 0)
+            return .done(already: true, summary: "\(game.label) 今日已签到", goods: 0, label: "")
         }
         try checkCode(signed)
 
@@ -335,6 +345,7 @@ struct KuroDriver: PlatformDriver {
             let name = text(item["goodsName"])
             return name.isEmpty ? nil : name
         }.first ?? game.unit
+        let rewardLabel = Self.rewardLabel(todayList)
         let codeText = code(of: signed)
         let msgText = text(signed["msg"])
         LogStore.info("kuro", "\(game.label) signIn/v2 code=\(codeText) msg=\(msgText) 奖励条数=\(todayList.count)")
@@ -357,7 +368,7 @@ struct KuroDriver: PlatformDriver {
             )
         }
         let summary = goods > 0 ? "\(game.label) \(goodsName) ×\(goods)" : "\(game.label) 签到成功"
-        return .done(already: false, summary: summary, goods: goods)
+        return .done(already: false, summary: summary, goods: goods, label: rewardLabel)
     }
 
     /// 一个游戏下的绑定情况：有没有绑角色、绑了谁。
@@ -515,6 +526,18 @@ struct KuroDriver: PlatformDriver {
             throw KuroError.message("库街区要求人工验证：\(raw)")
         }
         throw KuroError.message(raw.isEmpty ? "库街区返回 code \(value)" : raw)
+    }
+
+    /// 把 todayList 拼成可读的奖励串：一天可能给好几种材料，名字必须按接口返回的走。
+    /// 例：「星声 ×32」「螺母 ×1500、构造体经验 ×5」。
+    private static func rewardLabel(_ todayList: [[String: Any]]) -> String {
+        let parts: [String] = todayList.compactMap { item in
+            let name = text(item["goodsName"])
+            let num = (item["goodsNum"] as? NSNumber)?.int64Value ?? 0
+            guard !name.isEmpty else { return nil }
+            return num > 0 ? "\(name) ×\(num)" : name
+        }
+        return parts.joined(separator: "、")
     }
 
     /// 月份取活动开始 / 服务器时间的月份（MM）；取不到用本机月份。

@@ -247,6 +247,8 @@ struct PlatformRunResult {
     var summary: String
     var tasks: [String: PlatformTaskState] = [:]
     var rewards: [String: Int64] = [:]
+    /// 奖励的显示名（键与 rewards 对应）：库街区每天的奖励材料会变，不能把名字写死。
+    var labels: [String: String] = [:]
     var balance: Int64? = nil
     var error: String? = nil
     var sessionExpired: Bool = false
@@ -490,6 +492,8 @@ struct PlatformDailyRecord: Codable, Identifiable {
     var balance: Int64?
     /// 今日实际到手的东西（星声、米游币之类）；余额接口不存在时拿它顶上。
     var rewards: [String: Int64] = [:]
+    /// 奖励的真实名字（键与 rewards 对应），接口当天给什么就显示什么。
+    var labels: [String: String] = [:]
     var updatedAt: Date
 
     var id: String { "\(account)-\(day)" }
@@ -505,7 +509,7 @@ struct PlatformDailyRecord: Codable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case account, day, tasks, summary, balance, rewards, updatedAt
+        case account, day, tasks, summary, balance, rewards, labels, updatedAt
     }
 
     /// 缺字段按默认值补，避免旧记录整批解码失败被当成「没有记录」。
@@ -517,6 +521,7 @@ struct PlatformDailyRecord: Codable, Identifiable {
         summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
         balance = try c.decodeIfPresent(Int64.self, forKey: .balance)
         rewards = try c.decodeIfPresent([String: Int64].self, forKey: .rewards) ?? [:]
+        labels = try c.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
         updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)).flatMap { $0 } ?? Date()
     }
 
@@ -605,6 +610,7 @@ enum PlatformRecordStore {
         if !result.summary.isEmpty { record.summary = result.summary }
         if let balance = result.balance { record.balance = balance }
         for (key, value) in result.rewards { record.rewards[key] = value }
+        for (key, value) in result.labels where !value.isEmpty { record.labels[key] = value }
         record.updatedAt = Date()
 
         list.removeAll { $0.account == account && $0.day == day }

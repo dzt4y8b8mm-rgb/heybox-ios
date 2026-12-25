@@ -4,6 +4,7 @@ import SwiftUI
 ///
 /// 从「账号」页点进去时可以逐项开关任务（`editable = true`）；
 /// 从首页（今天）点进去只读，只看状态，避免误触。
+@MainActor
 struct AccountDetailView: View {
 
     let accountId: String

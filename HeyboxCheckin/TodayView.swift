@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 「今天」页：总进度 + 已登录账号列表。点账号进二级页看明细。
 /// 每次打开 App 都会自动刷一遍每个账号的今日完成情况；完成的打勾，没完成的画圈。
+@MainActor
 struct TodayView: View {
 
     @EnvironmentObject private var state: AppState
@@ -92,14 +93,16 @@ struct TodayView: View {
             .toolbar(.hidden, for: .navigationBar)
             .refreshable {
                 // 用独立任务跑，别让刷新手势的取消把网络请求一起掐掉。
-                let work = Task { await fullRefresh() }
+                // 整个刷新在主线程上跑：`reload()` 写的是 @State，跑到后台线程会被丢掉，
+                // 表现就是「签完了不下数，退出页面再进来才对」。
+                let work = Task { @MainActor in await fullRefresh() }
                 await work.value
             }
             .onAppear {
                 reload()
                 // 一天只自动检测一次：今天已经刷过就直接用缓存，跨天才重新打接口。
                 guard DailyCache.needsAutoRefresh else { return }
-                Task { await fullRefresh() }
+                Task { @MainActor in await fullRefresh() }
             }
             .onChange(of: state.accountVersion) { _ in
                 reload()
@@ -116,7 +119,7 @@ struct TodayView: View {
                     message = result.message
                     reload()
                     state.accountVersion += 1
-                    Task { await fullRefresh() }
+                    Task { @MainActor in await fullRefresh() }
                 }
             }
             .onChange(of: scenePhase) { phase in
@@ -419,7 +422,7 @@ struct TodayView: View {
         }
         state.beginQueue(heyboxPending.map(\.id) + platformPending.map(\.id))
 
-        Task {
+        Task { @MainActor in
             let heyboxText = await CheckinService.runAll(
                 onAccountStart: { accountId in
                     Task { @MainActor in appState.markRunning(accountId) }
