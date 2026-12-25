@@ -209,10 +209,13 @@ struct AccountView: View {
                         .padding(.vertical, 1)
                         .background(account.platform.tint.opacity(0.14))
                         .clipShape(Capsule())
-                    Text(account.subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("·").font(.caption).foregroundStyle(.secondary)
+                    if !account.subtitle.isEmpty {
+                        Text(account.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Text("·").font(.caption).foregroundStyle(.secondary)
+                    }
                     Text(status.label)
                         .font(.caption)
                         .foregroundStyle(status.isOnline ? .green : .secondary)
@@ -294,6 +297,9 @@ struct AccountView: View {
             HStack(spacing: 12) {
                 statusDot(status)
 
+                // 和其它平台的行保持同一套外观：状态点 + 平台图标 + 名字 + 平台标签 + 状态。
+                PlatformBadge(platform: .heybox, size: 30)
+
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(account.displayName)
@@ -317,10 +323,13 @@ struct AccountView: View {
                             .padding(.vertical, 1)
                             .background(Color.orange.opacity(0.14))
                             .clipShape(Capsule())
-                        Text(account.subtitle)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("·").font(.caption).foregroundStyle(.secondary)
+                        if !account.subtitle.isEmpty {
+                            Text(account.subtitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Text("·").font(.caption).foregroundStyle(.secondary)
+                        }
                         Text(status.label)
                             .font(.caption)
                             .foregroundStyle(status.isOnline ? .green : .secondary)
@@ -329,6 +338,7 @@ struct AccountView: View {
 
                 Spacer(minLength: 0)
             }
+            .padding(.vertical, 3)
             .contentShape(Rectangle())
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {

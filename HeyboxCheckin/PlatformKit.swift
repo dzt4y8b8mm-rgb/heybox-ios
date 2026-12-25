@@ -146,11 +146,22 @@ struct PlatformAccount: Codable, Identifiable, Equatable {
     var id: String { "\(platform.rawValue):\(accountId)" }
 
     var display: String {
-        displayName.isEmpty ? "\(platform.label) \(accountId)" : displayName
+        if !displayName.isEmpty { return displayName }
+        // 贴吧的 accountId 是 BDUSS 哈希，读不出来源，别塞进名字里。
+        return platform == .tieba ? "百度贴吧账号" : "\(platform.label) \(accountId.shortId)"
     }
 
+    /// 太长的 id 中间截断，别把整行撑变形（贴吧 ID 是 16 位哈希）。
     var subtitle: String {
-        "ID \(accountId)"
+        platform == .tieba ? "" : "ID \(accountId.shortId)"
+    }
+}
+
+extension String {
+    /// 超过 14 个字符就在中间省略，列表/标题里够看又不撑行。
+    var shortId: String {
+        guard count > 14 else { return self }
+        return String(prefix(6)) + "…" + String(suffix(4))
     }
 }
 
