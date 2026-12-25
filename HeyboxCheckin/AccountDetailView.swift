@@ -17,6 +17,8 @@ struct AccountDetailView: View {
     @State private var enabledRaw: Set<String> = []
     @State private var running = false
     @State private var message: String?
+    /// 执行失败走弹窗；成功的摘要仍留在页面里。
+    @State private var errorText: String?
 
     private var snapshot: TaskSnapshot? { state.snapshots[accountId] }
 
@@ -89,6 +91,7 @@ struct AccountDetailView: View {
             }
         }
         .onChange(of: state.recordVersion) { _ in records = RecordStore.all() }
+        .errorAlert($errorText)
         .toolbar(.hidden, for: .tabBar)
     }
 
@@ -200,7 +203,12 @@ struct AccountDetailView: View {
             records = RecordStore.all()
             state.recordVersion += 1
             await TodayRefresher.refresh(state, account: account)
-            message = outcome.message
+            if outcome.ok {
+                message = outcome.message
+            } else {
+                message = nil
+                errorText = outcome.message
+            }
             running = false
         }
     }

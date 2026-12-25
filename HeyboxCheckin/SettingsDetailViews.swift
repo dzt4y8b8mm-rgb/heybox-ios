@@ -20,6 +20,8 @@ struct DiagnosticsDetailView: View {
     @State private var logLines = 0
 
     @State private var toast: String?
+    /// 权限没开、通知发不出去这类失败用弹窗说清楚。
+    @State private var errorText: String?
 
     var body: some View {
         Form {
@@ -28,6 +30,7 @@ struct DiagnosticsDetailView: View {
             debugSection
             logSection
         }
+        .errorAlert($errorText)
         .navigationTitle("诊断")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { logLines = LogStore.lineCount }
@@ -257,7 +260,7 @@ struct DiagnosticsDetailView: View {
         Task {
             let granted = await MissedReminder.requestAuthorizationIfNeeded()
             guard granted else {
-                flash("通知未授权，去「关于 → 权限」里打开")
+                errorText = "通知未授权。去「设置 → 关于 → 权限」里把通知打开，再回来测一次。"
                 return
             }
 
@@ -278,7 +281,7 @@ struct DiagnosticsDetailView: View {
                 flash("5 秒后弹，先退回桌面看")
             } catch {
                 LogStore.error("debug", "测试通知失败：\(error.localizedDescription)")
-                flash("发送失败：\(error.localizedDescription)")
+                errorText = "测试通知发送失败：\(error.localizedDescription)"
             }
         }
     }

@@ -415,7 +415,8 @@ struct AddAccountView: View {
     @State private var kuroCaptcha = false
     @State private var busy = false
     @State private var message: String?
-    @State private var isError = false
+    /// 报错统一走弹窗，不再在页面里挂一行红字。
+    @State private var errorText: String?
     /// 验证码登录后发现这个号早就加过：弹窗说清，关掉留在「添加账号」页。
     @State private var duplicateId: String?
 
@@ -438,7 +439,7 @@ struct AddAccountView: View {
                     if let message {
                         Text(message)
                             .font(.footnote)
-                            .foregroundStyle(isError ? Color.red : Color.primary)
+                            .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
                             .background(Color(.secondarySystemBackground))
@@ -447,6 +448,7 @@ struct AddAccountView: View {
                 }
                 .padding(20)
             }
+            .errorAlert($errorText)
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationTitle("添加账号")
             .navigationBarTitleDisplayMode(.inline)
@@ -512,8 +514,8 @@ struct AddAccountView: View {
     private func pickerRow(_ kind: PlatformKind) -> some View {
         Button {
             guard kind.available else {
-                message = "\(kind.label) 还在移植中，现在支持小黑盒、哔哩哔哩、米游社、库街区。"
-                isError = true
+                message = nil
+                errorText = "\(kind.label) 还在移植中，现在支持小黑盒、哔哩哔哩、米游社、库街区。"
                 return
             }
             platform = kind
@@ -668,24 +670,21 @@ struct AddAccountView: View {
     private func requestKuroCode() async {
         let phone = kuroPhone.trimmingCharacters(in: .whitespaces)
         guard phone.count >= 11 else {
-            message = "手机号要填 11 位"
-            isError = true
+            errorText = "手机号要填 11 位"
             return
         }
         busy = true
-        isError = false
         message = "正在发送验证码…"
         defer { busy = false }
         switch await KuroDriver.requestSms(phone: phone) {
         case .sent:
             message = "验证码已发出，收到后填在下面"
-            isError = false
-        case .needCaptcha:
+            case .needCaptcha:
             message = nil
             kuroCaptcha = true
         case .failed(let text):
-            message = text
-            isError = true
+            message = nil
+            errorText = text
         }
     }
 
@@ -693,12 +692,10 @@ struct AddAccountView: View {
         let phone = kuroPhone.trimmingCharacters(in: .whitespaces)
         let sms = kuroCode.trimmingCharacters(in: .whitespaces)
         guard phone.count >= 11, !sms.isEmpty else {
-            message = "手机号和验证码都要填"
-            isError = true
+            errorText = "手机号和验证码都要填"
             return
         }
         busy = true
-        isError = false
         defer { busy = false }
         do {
             let payload = try await KuroDriver.login(phone: phone, code: sms)
@@ -707,8 +704,6 @@ struct AddAccountView: View {
                 $0.platform == .kuro && $0.accountId == payload.accountId
             }
             if exists {
-                message = "这个账号已经添加过了"
-                isError = true
                 duplicateId = payload.accountId
                 return
             }
@@ -730,8 +725,8 @@ struct AddAccountView: View {
                 message = nil
                 kuroCaptcha = true
             } else {
-                message = text
-                isError = true
+                message = nil
+                errorText = text
             }
         }
     }
@@ -755,20 +750,18 @@ struct AddAccountView: View {
     private func requestCode() async {
         busy = true
         message = "正在准备设备指纹，首次需要十几秒…"
-        isError = false
         defer { busy = false }
         do {
             message = try await login.requestCode(rawPhone: phone)
         } catch {
-            message = error.localizedDescription
-            isError = true
+            message = nil
+            errorText = error.localizedDescription
         }
     }
 
     /// 添加成功后的统一收尾：先记名字，稍等让下层 sheet 自己关掉，再关自己。
     private func finish(_ name: String, delay: Double) {
         message = "已添加：\(name)"
-        isError = false
         onAdded(name)
         Task {
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
@@ -785,15 +778,13 @@ struct AddAccountView: View {
             let config = try await login.verify(code: code)
             code = ""
             if before.contains(config.session.heyboxId) {
-                message = "这个账号已经添加过了"
-                isError = true
                 duplicateId = config.session.heyboxId
                 return
             }
             finish(AccountStore.defaultAlias(config.session.heyboxId), delay: 0.4)
         } catch {
-            message = error.localizedDescription
-            isError = true
+            message = nil
+            errorText = error.localizedDescription
         }
     }
 }

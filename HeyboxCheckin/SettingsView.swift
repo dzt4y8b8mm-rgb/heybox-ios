@@ -10,6 +10,8 @@ struct SettingsView: View {
     @State private var reminderTime = Date()
     @State private var liveActivityEnabled = true
     @State private var toast: String?
+    /// 失败一律弹窗；toast 只留成功后的轻提示。
+    @State private var errorText: String?
     /// 外观偏好，改完立刻生效（根视图读的是同一个 key）。
     @AppStorage(AppearanceMode.storageKey) private var appearanceRaw = AppearanceMode.system.rawValue
 
@@ -75,6 +77,7 @@ struct SettingsView: View {
             } message: {
                 Text(readyAlertMessage)
             }
+            .errorAlert($errorText)
             .alert("正在下载", isPresented: $showInterruptAlert) {
                 Button("中断并重新下载", role: .destructive) {
                     interruptAndDownload()
@@ -371,7 +374,8 @@ struct SettingsView: View {
             }
         case .failed(let message):
             LogStore.warn("update", "检查更新失败：\(message)")
-            if manual { flash("检查失败：\(message)") }
+            LogStore.warn("update", "检查更新失败，已弹窗告知")
+            errorText = "检查更新失败：\(message)"
         }
     }
 
@@ -394,7 +398,7 @@ struct SettingsView: View {
                     shareFile = ShareTarget(url: url)
                 }
             case .failure(let error):
-                flash("下载失败：\(error.localizedDescription)")
+                errorText = "下载失败：\(error.localizedDescription)"
             }
         }
     }

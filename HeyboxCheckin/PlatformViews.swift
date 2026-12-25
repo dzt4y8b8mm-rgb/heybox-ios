@@ -26,6 +26,8 @@ struct QRLoginSheet: View {
     @State private var qrKey = ""
     @State private var phase: Phase = .loading
     @State private var hint = "正在生成二维码…"
+    /// 扫码突然失败时弹窗说，不再只改下面那行小字。
+    @State private var errorText: String?
     @State private var pollTask: Task<Void, Never>?
     /// 扫到已经添加过的账号：弹窗告诉用户，关掉后回到「添加账号」页。
     @State private var duplicateId: String?
@@ -118,6 +120,7 @@ struct QRLoginSheet: View {
             }
             .onAppear { restart() }
             .onDisappear { pollTask?.cancel() }
+            .errorAlert($errorText)
             .alert("这个账号已经添加过了", isPresented: Binding(
                 get: { duplicateId != nil },
                 set: { if !$0 { duplicateId = nil } }
@@ -150,6 +153,7 @@ struct QRLoginSheet: View {
         guard let driver = PlatformRegistry.driver(for: platform) else {
             phase = .failed("这个平台还没移植")
             hint = "这个平台还没移植"
+            errorText = "这个平台还没移植"
             return
         }
         do {
@@ -162,6 +166,7 @@ struct QRLoginSheet: View {
         } catch {
             phase = .failed(error.localizedDescription)
             hint = error.localizedDescription
+            errorText = error.localizedDescription
         }
     }
 
@@ -224,6 +229,7 @@ struct QRLoginSheet: View {
             case .failed(let message):
                 phase = .failed(message)
                 hint = message
+                errorText = message
                 return
             }
         }
@@ -327,6 +333,8 @@ struct PlatformDetailView: View {
     @State private var slots: Set<String> = []
     @State private var running = false
     @State private var message: String?
+    /// 单次执行失败走弹窗；成功的摘要仍然写在页面里。
+    @State private var errorText: String?
     @State private var showQR = false
     /// 扫码补 stoken 的结果：扫完用弹窗告诉用户补到了什么，别只留一行小字。
     @State private var noticeTitle = ""
@@ -399,6 +407,7 @@ struct PlatformDetailView: View {
         } message: {
             Text(noticeBody ?? "")
         }
+        .errorAlert($errorText)
         // 进二级页就把底栏收起来，别让 tab 常驻在下面。
         .toolbar(.hidden, for: .tabBar)
     }
@@ -589,7 +598,12 @@ struct PlatformDetailView: View {
             }
         }
         reload()
-        message = result.summary
+        if result.success {
+            message = result.summary
+        } else {
+            message = nil
+            errorText = result.summary
+        }
         running = false
     }
 }

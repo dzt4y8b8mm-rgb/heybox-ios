@@ -250,3 +250,30 @@ struct PlatformSectionTitle: View {
         return "\(platform.label) · \(detail)"
     }
 }
+
+
+// MARK: - 统一报错弹窗
+
+/// App 里所有「报错」都走这里：弹窗说明，不再用行内小字。
+/// 进度、成功摘要这类「结果」仍然留页面里，因为这些不是错误。
+private struct ErrorAlertModifier: ViewModifier {
+    @Binding var text: String?
+
+    func body(content: Content) -> some View {
+        content.alert("出错了", isPresented: Binding(
+            get: { text != nil },
+            set: { if !$0 { text = nil } }
+        )) {
+            Button("知道了", role: .cancel) { text = nil }
+        } message: {
+            Text(text ?? "")
+        }
+    }
+}
+
+extension View {
+    /// 把 String? 绑成弹窗：赋非空值就弹，点「知道了」清空。
+    func errorAlert(_ text: Binding<String?>) -> some View {
+        modifier(ErrorAlertModifier(text: text))
+    }
+}
