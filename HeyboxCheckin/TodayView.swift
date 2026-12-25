@@ -91,7 +91,9 @@ struct TodayView: View {
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .refreshable {
-                await fullRefresh()
+                // 用独立任务跑，别让刷新手势的取消把网络请求一起掐掉。
+                let work = Task { await fullRefresh() }
+                await work.value
             }
             .onAppear {
                 reload()

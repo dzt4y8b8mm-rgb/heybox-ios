@@ -277,3 +277,14 @@ extension View {
         modifier(ErrorAlertModifier(text: text))
     }
 }
+
+extension Error {
+    /// 下拉刷新时 SwiftUI 会取消刷新任务，URLSession 随之抛 NSURLErrorCancelled。
+    /// 这不是用户的错，也不该弹「出错了」，直接当没发生。
+    var isCancellation: Bool {
+        if self is CancellationError { return true }
+        let ns = self as NSError
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return true }
+        return localizedDescription.lowercased() == "cancelled"
+    }
+}

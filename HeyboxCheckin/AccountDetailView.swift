@@ -94,8 +94,11 @@ struct AccountDetailView: View {
         .errorAlert($errorText)
         .refreshable {
             guard let account else { return }
-            await TodayRefresher.refresh(state, account: account)
-            load()
+            let work = Task {
+                await TodayRefresher.refresh(state, account: account)
+                load()
+            }
+            await work.value
         }
         .toolbar(.hidden, for: .tabBar)
     }

@@ -416,7 +416,8 @@ struct PlatformDetailView: View {
         }
         .errorAlert($errorText)
         .refreshable {
-            await pullRefresh()
+            let work = Task { await pullRefresh() }
+            await work.value
         }
         // 进二级页就把底栏收起来，别让 tab 常驻在下面。
         .toolbar(.hidden, for: .tabBar)
@@ -487,7 +488,7 @@ struct PlatformDetailView: View {
     }
 
     private func checkBindings() async {
-        guard let account else { return }
+        guard let account, !checkingBindings else { return }
         checkingBindings = true
         defer { checkingBindings = false }
         do {
@@ -520,7 +521,7 @@ struct PlatformDetailView: View {
             }
         } catch {
             bindings = []
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -533,8 +534,14 @@ struct PlatformDetailView: View {
         }
     }
 
-    /// 分母只算启用中的任务：关掉的任务不参与完成度。
-    private var enabledSlots: Set<String> { slots }
+    /// 检测结果里明确「没绑角色」的槽。它今天根本跑不了：不进分母，行上标「不适用」。
+    /// 只认已拿到结果的情况（bindings 为空说明还没检测，别乱剔）。
+    private var notApplicableSlots: Set<String> {
+        Set(bindings.filter { !$0.bound }.map(\.id))
+    }
+
+    /// 分母只算启用中的任务：关掉的任务、今天不适用的任务都不参与完成度。
+    private var enabledSlots: Set<String> { slots.subtracting(notApplicableSlots) }
 
     /// 分母按今天的记录算：没开通大会员、没绑角色这类跳过的项要剔掉。
     private var progressNow: (done: Int, total: Int) {
@@ -598,9 +605,10 @@ struct PlatformDetailView: View {
     }
 
     private func taskRow(_ account: PlatformAccount, slot: String) -> some View {
-        let enabled = enabledSlots.contains(slot)
+        let enabled = slots.contains(slot)
         let phase = state.stepPhase(account.id, slot: slot)
         let done = record?.tasks[slot] == PlatformTaskState.finish.rawValue
+        let notApplicable = notApplicableSlots.contains(slot) && !done
 
         return HStack(spacing: 8) {
             Text(platform.taskTitles[slot] ?? slot)
@@ -609,8 +617,15 @@ struct PlatformDetailView: View {
 
             Spacer()
 
-            TaskStateMark(phase: phase, done: done, enabled: enabled)
-                .padding(.trailing, editable ? 6 : 0)
+            if notApplicable {
+                Text("不适用")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, editable ? 6 : 0)
+            } else {
+                TaskStateMark(phase: phase, done: done, enabled: enabled)
+                    .padding(.trailing, editable ? 6 : 0)
+            }
 
             if editable {
                 Toggle("", isOn: Binding(
