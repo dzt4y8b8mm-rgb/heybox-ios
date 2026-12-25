@@ -1,0 +1,23 @@
+name: 提个需求
+description: 想要新平台、新功能，或者觉得哪里不好用
+title: "[需求] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 你想要什么
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: 为什么需要它
+      description: 说清使用场景，比只写一句「加上 XX 平台」有用得多
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 你的盒签版本（可选）
+      placeholder: 0.19.3（69）

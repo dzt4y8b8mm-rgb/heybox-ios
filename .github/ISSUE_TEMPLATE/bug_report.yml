@@ -1,0 +1,75 @@
+name: 报告一个问题
+description: 签到失败、界面异常、崩溃等等，用这个
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先看一眼 README 的「已知限制」，有些现象是系统或平台本身的限制，不是 bug。
+        日志里可能带账号信息，贴之前请把昵称、手机号、Cookie 值这一类涂掉。
+  - type: input
+    id: version
+    attributes:
+      label: 盒签版本
+      description: 设置页最下面那行「版本 x.y.z（build）」
+      placeholder: 0.19.3（69）
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 机型与系统版本
+      placeholder: iPhone 15 Pro / iOS 26.1
+    validations:
+      required: true
+  - type: input
+    id: install
+    attributes:
+      label: 怎么装的
+      description: SideStore / AltStore / LiveContainer / 其他
+      placeholder: SideStore 0.7.x
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 涉及哪个平台
+      multiple: true
+      options:
+        - 小黑盒
+        - 哔哩哔哩
+        - 米游社
+        - App 本身（界面、设置、灵动岛、快捷指令）
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎么复现
+      description: 按顺序写你点了什么，越具体越好
+      placeholder: |
+        1. 打开「今天」页
+        2. 点「一键执行」
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 你期望的结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际发生了什么
+      description: 有截图就贴截图
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志（可选但很有用）
+      description: 设置 → 诊断 → 运行日志，复制相关几行，记得先涂掉敏感信息
+      render: text
