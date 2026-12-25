@@ -43,7 +43,8 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
     /// 这个平台在 iOS 版里是否已经能登录 + 跑日常。
     var available: Bool {
         switch self {
-        case .heybox, .bilibili, .mihoyo, .kuro, .tieba: return true
+        case .heybox, .bilibili, .mihoyo, .kuro, .tieba, .weibo, .sonkwo, .smzdm, .skland,
+             .netease, .cloud189: return true
         default: return false
         }
     }
@@ -88,6 +89,12 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .mihoyo: return ["bbs", "genshin", "hkrpg", "zzz", "bh3"]
         case .kuro: return ["wuthering", "pgr"]
         case .tieba: return ["sign"]
+        case .weibo: return ["topics"]
+        case .sonkwo: return ["clock_in"]
+        case .smzdm: return ["checkin"]
+        case .skland: return ["arknights", "endfield"]
+        case .netease: return ["sign", "yunbei"]
+        case .cloud189: return ["sign"]
         default: return []
         }
     }
@@ -107,6 +114,18 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
             return ["wuthering": "鸣潮", "pgr": "战双"]
         case .tieba:
             return ["sign": "贴吧签到"]
+        case .weibo:
+            return ["topics": "超话签到"]
+        case .sonkwo:
+            return ["clock_in": "每日签到"]
+        case .smzdm:
+            return ["checkin": "每日签到"]
+        case .skland:
+            return ["arknights": "明日方舟", "endfield": "终末地"]
+        case .netease:
+            return ["sign": "成长值签到", "yunbei": "云贝签到"]
+        case .cloud189:
+            return ["sign": "每日签到"]
         default:
             return [:]
         }
@@ -134,6 +153,8 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         // 库街区一个账号可能两个游戏都签，货币不同，不能只写星声。
         case .kuro: return "星声 / 螺母"
         case .tieba: return "已签到吧"
+        case .weibo: return "已签超话"
+        case .sonkwo: return "果豆"
         case .smzdm: return "积分"
         default: return "余额"
         }
@@ -326,6 +347,12 @@ enum PlatformRegistry {
         case .mihoyo: return MiHoYoDriver()
         case .kuro: return KuroDriver()
         case .tieba: return TiebaDriver()
+        case .weibo: return WeiboDriver()
+        case .sonkwo: return SonkwoDriver()
+        case .smzdm: return SmzdmDriver()
+        case .skland: return SklandDriver()
+        case .netease: return NeteaseDriver()
+        case .cloud189: return Cloud189Driver()
         default: return nil
         }
     }

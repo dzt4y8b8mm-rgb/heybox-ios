@@ -133,6 +133,24 @@ enum PlatformCheckinService {
         case .tieba:
             let probe = await TiebaDriver.probe(account.cookies)
             return (probe, [])
+        case .weibo:
+            let probe = await WeiboDriver.probe(account.cookies)
+            return (probe, [])
+        case .sonkwo:
+            let probe = await SonkwoDriver.probe(account.cookies)
+            return (probe, [])
+        case .smzdm:
+            let probe = await SmzdmDriver.probe(account.cookies)
+            return (probe, [])
+        case .skland:
+            let probe = await SklandDriver.probe(account.cookies)
+            return (probe, [])
+        case .netease:
+            let probe = await NeteaseDriver.probe(account.cookies)
+            return (probe, [])
+        case .cloud189:
+            let probe = await Cloud189Driver.probe(account.cookies)
+            return (probe, [])
         case .bilibili:
             guard let nav = try? await BilibiliDriver.nav(cookies: account.cookies) else {
                 return (.failed("网络异常"), [])
@@ -163,6 +181,18 @@ enum PlatformCheckinService {
             return await KuroDriver.probe(account.cookies)
         case .tieba:
             return await TiebaDriver.probe(account.cookies)
+        case .weibo:
+            return await WeiboDriver.probe(account.cookies)
+        case .sonkwo:
+            return await SonkwoDriver.probe(account.cookies)
+        case .smzdm:
+            return await SmzdmDriver.probe(account.cookies)
+        case .skland:
+            return await SklandDriver.probe(account.cookies)
+        case .netease:
+            return await NeteaseDriver.probe(account.cookies)
+        case .cloud189:
+            return await Cloud189Driver.probe(account.cookies)
         default:
             return .unknown
         }

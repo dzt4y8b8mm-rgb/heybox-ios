@@ -585,6 +585,12 @@ struct PlatformDetailView: View {
         switch platform {
         case .kuro: return record?.rewards["goods"] ?? 0
         case .tieba: return record?.rewards["forums"] ?? 0
+        case .weibo: return record?.rewards["signed"] ?? 0
+        case .sonkwo: return record?.rewards["beans"] ?? 0
+        case .smzdm: return record?.rewards["points_add"] ?? 0
+        case .skland: return record?.rewards["signed"] ?? 0
+        case .netease: return record?.rewards["point"] ?? 0
+        case .cloud189: return record?.rewards["bonus"] ?? 0
         default: return record?.rewards["coin"] ?? 0
         }
     }
@@ -604,8 +610,11 @@ struct PlatformDetailView: View {
 
     private var balanceTitle: String {
         if record?.balance != nil { return platform.balanceUnit }
-        // 贴吧签到不产货币，这张卡上只报今天签了多少个吧。
-        if platform == .tieba { return "今日签到" }
+        // 贴吧／微博签到不产货币，这张卡上只报今天签了多少个吧 / 超话。
+        if platform == .tieba || platform == .weibo || platform == .sonkwo || platform == .smzdm
+            || platform == .skland || platform == .netease || platform == .cloud189 {
+            return "今日签到"
+        }
         if platform == .kuro, !kuroRewardLines.isEmpty {
             return "今日获得"
         }
@@ -618,7 +627,17 @@ struct PlatformDetailView: View {
             return kuroRewardLines.map(\.detail).joined(separator: " / ")
         }
         guard todayGain > 0 else { return "—" }
-        return platform == .tieba ? "\(todayGain) 个吧" : "+\(todayGain)"
+        if platform == .tieba { return "\(todayGain) 个吧" }
+        if platform == .weibo { return "\(todayGain) 个超话" }
+        if platform == .sonkwo { return "\(todayGain) 果豆" }
+        if platform == .smzdm { return "\(todayGain) 积分" }
+        if platform == .skland {
+            let roles = record?.rewards["roles"] ?? 0
+            return "\(todayGain)/\(roles) 角色"
+        }
+        if platform == .netease { return "成长值 +\(todayGain)" }
+        if platform == .cloud189 { return "\(todayGain) MB" }
+        return "+\(todayGain)"
     }
 
     private func balanceCard(_ account: PlatformAccount) -> some View {

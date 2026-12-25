@@ -47,6 +47,15 @@ extension PlatformKind {
         case .kuro: return [.web]
         // 贴吧上游也是网页登录取 BDUSS，外加粘 Cookie 兜底。
         case .tieba: return [.web]
+        // 微博照上游走网页登录：Cookie 里的 SUB 就是登录态。
+        case .weibo: return [.web]
+        case .sonkwo: return [.web]
+        case .smzdm: return [.web]
+        // 森空岛照上游走 App 扫码：扫完换 OAuth token 再换 cred。
+        case .skland: return [.qr]
+        case .netease: return [.web]
+        // 天翼云盘上游走官方扫码换 accessToken / refreshToken。
+        case .cloud189: return [.qr]
         default: return []
         }
     }
@@ -245,6 +254,58 @@ struct AddAccountLoginView: View {
                         writeTiebaAccount(cookies: cookies, accountId: accountId, name: nil)
                     }
                 )
+            } else if platform == .weibo {
+                WebLoginSheet(
+                    platform: .weibo,
+                    startURL: URL(string: "https://weibo.com/")!,
+                    requiredCookieKeys: ["SUB"],
+                    accountIdKeys: ["SUB"],
+                    cookieDomains: ["weibo.com"],
+                    initialHint: "在下面的微博登录页登录，成功后自动带回登录凭据，不用手动关",
+                    accountIdBuilder: { cookies in WeiboDriver.accountId(for: cookies) },
+                    onSuccess: { cookies, accountId in
+                        writeWeiboAccount(cookies: cookies, accountId: accountId)
+                    }
+                )
+            } else if platform == .sonkwo {
+                WebLoginSheet(
+                    platform: .sonkwo,
+                    startURL: URL(string: "https://www.sonkwo.cn/")!,
+                    requiredCookieKeys: ["access_token"],
+                    accountIdKeys: ["id"],
+                    cookieDomains: ["sonkwo.cn"],
+                    initialHint: "在下面的杉果登录页登录，成功后自动带回登录凭据，不用手动关",
+                    accountIdBuilder: { cookies in SonkwoDriver.accountId(for: cookies) },
+                    onSuccess: { cookies, accountId in
+                        writeSonkwoAccount(cookies: cookies, accountId: accountId)
+                    }
+                )
+            } else if platform == .smzdm {
+                WebLoginSheet(
+                    platform: .smzdm,
+                    startURL: URL(string: "https://zhiyou.smzdm.com/user/")!,
+                    requiredCookieKeys: ["sess"],
+                    accountIdKeys: ["smzdm_id"],
+                    cookieDomains: ["smzdm.com"],
+                    initialHint: "在下面的什么值得买登录页登录，成功后自动带回 sess 凭据，不用手动关",
+                    accountIdBuilder: { cookies in SmzdmDriver.accountId(for: cookies) },
+                    onSuccess: { cookies, accountId in
+                        writeSmzdmAccount(cookies: cookies, accountId: accountId)
+                    }
+                )
+            } else if platform == .netease {
+                WebLoginSheet(
+                    platform: .netease,
+                    startURL: URL(string: "https://music.163.com/")!,
+                    requiredCookieKeys: ["MUSIC_U"],
+                    accountIdKeys: ["userId"],
+                    cookieDomains: ["163.com"],
+                    initialHint: "在下面的网易云网页登录，成功后自动带回 MUSIC_U 登录态，不用手动关",
+                    accountIdBuilder: { cookies in NeteaseDriver.accountId(for: cookies) },
+                    onSuccess: { cookies, accountId in
+                        writeNeteaseAccount(cookies: cookies, accountId: accountId)
+                    }
+                )
             } else if platform == .bilibili {
                 WebLoginSheet(
                     platform: .bilibili,
@@ -290,6 +351,98 @@ struct AddAccountLoginView: View {
             }
             }
         }
+    }
+
+    /// 网易云账号落库：MUSIC_U 是登录态，id 先用派生值，真实数字 id 与昵称后台补。
+    private func writeNeteaseAccount(cookies: [String: String], accountId: String) {
+        let clean = cookies.filter { !$0.value.isEmpty }
+        let account = PlatformAccount(
+            platform: .netease,
+            accountId: accountId,
+            displayName: "网易云账号",
+            cookies: clean,
+            addedAt: Date(),
+            enabled: true
+        )
+        let saved = PlatformAccountStore.upsert(account)
+        PlatformAccountStore.setCookies(saved.id, clean)
+        LogStore.info("netease", "网页登录写入账号 \(accountId)")
+        Task {
+            if let info = await NeteaseDriver.account(clean) {
+                if let nickname = info.nickname, !nickname.isEmpty {
+                    PlatformAccountStore.rename(saved.id, nickname)
+                }
+                LogStore.info("netease", "读到账号 uid=\(info.id)")
+            }
+        }
+        onFinished(saved.display)
+    }
+
+    /// 什么值得买账号落库：只需要一枚 sess；真实 smzdm_id 与昵称后台补。
+    private func writeSmzdmAccount(cookies: [String: String], accountId: String) {
+        let clean = cookies.filter { !$0.value.isEmpty }
+        let account = PlatformAccount(
+            platform: .smzdm,
+            accountId: accountId,
+            displayName: "什么值得买账号",
+            cookies: clean,
+            addedAt: Date(),
+            enabled: true
+        )
+        let saved = PlatformAccountStore.upsert(account)
+        PlatformAccountStore.setCookies(saved.id, clean)
+        LogStore.info("smzdm", "网页登录写入账号 \(accountId)")
+        Task {
+            if case .ok(let profile) = await SmzdmDriver.profileState(clean) {
+                if let name = profile.name, !name.isEmpty {
+                    PlatformAccountStore.rename(saved.id, name)
+                    LogStore.info("smzdm", "读到昵称 \(name)")
+                }
+                PlatformAccountStore.setCookies(saved.id, profile.cookies)
+            }
+        }
+        onFinished(saved.display)
+    }
+
+    /// 杉果账号落库：access_token 是 Bearer，Cookie 里的 id 就是账号标识。
+    private func writeSonkwoAccount(cookies: [String: String], accountId: String) {
+        let clean = cookies.filter { !$0.value.isEmpty }
+        let account = PlatformAccount(
+            platform: .sonkwo,
+            accountId: accountId,
+            displayName: "杉果账号",
+            cookies: clean,
+            addedAt: Date(),
+            enabled: true
+        )
+        let saved = PlatformAccountStore.upsert(account)
+        PlatformAccountStore.setCookies(saved.id, clean)
+        LogStore.info("sonkwo", "网页登录写入账号 \(accountId)")
+        onFinished(saved.display)
+    }
+
+    /// 微博账号落库：SUB 是密码等价物，id 用它的哈希；昵称后台补，拿不到不影响签到。
+    private func writeWeiboAccount(cookies: [String: String], accountId: String) {
+        let clean = cookies.filter { !$0.value.isEmpty }
+        let account = PlatformAccount(
+            platform: .weibo,
+            accountId: accountId,
+            displayName: "微博账号",
+            cookies: clean,
+            addedAt: Date(),
+            enabled: true
+        )
+        let saved = PlatformAccountStore.upsert(account)
+        PlatformAccountStore.setCookies(saved.id, clean)
+        LogStore.info("weibo", "网页登录写入账号 \(accountId)")
+        Task {
+            // 昵称必须真读到才算登录成功，所以这里只是补显示名。
+            if let profile = await WeiboDriver.profile(clean), !profile.name.isEmpty {
+                PlatformAccountStore.rename(saved.id, profile.name)
+                LogStore.info("weibo", "读到微博昵称 \(profile.name) uid=\(profile.uid)")
+            }
+        }
+        onFinished(saved.display)
     }
 
     /// 贴吧账号落库：BDUSS 是密码等价物，id 用它的哈希，显示名取不到昵称就用 id 尾号。

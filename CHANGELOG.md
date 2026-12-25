@@ -1,3 +1,16 @@
+## 0.21.6
+
+一次性补完上游剩下的 6 个平台，协议逐项照 `huututu939/heybox-checkin` 搬，登录方式也照上游：
+
+- **微博**（`WeiboClient.kt`）：网页登录拿 `SUB`；从 `/ajax/profile/topicContent?tabid=231093_-_chaohua` 分页拉关注的超话（最多 20 页），逐个 `POST /ajax_proxy/chaohua/page/checkin`（`scene_id=pc_checkin`）；`100000 / 382004 / 382010` 都算成功，`382004` 记「今日已签」，`100003` 判登录过期。
+- **杉果**（`SonkwoClient.kt`）：网页登录拿 `access_token / refresh_token / id`；先读 `clockIn/clockInfo` 的 `lastClockInAt` 判断今天签没签，再打 `clockIn/doClockIn`；令牌快到期（Cookie 里的绝对毫秒）先刷新，遇到 401 再刷一次，`greater_than` 记「今日已签到」。
+- **什么值得买**（`SmzdmClient.kt`）：网页登录拿 `sess`；签到走 App 接口 `/checkin`，表单按字母序 + 固定盐做 MD5 大写签名，`sk` 是 `DES-ECB(userId + deviceId)` 的 Base64，`device_rid` 与设备串对齐；签名时间优先取服务器 `Date` 头（缓存 5 分钟）。
+- **森空岛**（`SklandClient.kt`）：扫码登录（`gen_scan/login` → `scan_status` → `token_by_scan_code` → `oauth2/v2/grant` → `generate_cred_by_code`）；按绑定角色签明日方舟（`/api/v1/game/attendance`）与终末地（`/web/v1/game/endfield/attendance`），签名头是 `md5(hex(hmac_sha256(signToken, path + body + timestamp + headers)))`；`cred` 约两小时过期，过期时用长期 OAuth token 自动换新。
+- **网易云音乐**（`NeteaseClient.kt`）：网页登录拿 `MUSIC_U`；成长值签到 `GET /api/point/dailyTask?type=1`（必须看到 `point` 才算签上，只有 `code=200` 不算），云贝签到 `POST /api/pointmall/user/sign`；服务端轮换的 `MUSIC_U` 每次回写。**黑胶乐签那套 weapi 加密接口本版没做**，`vipSign` 开关不出现。
+- **天翼云盘**（`Cloud189Client.kt`）：官方扫码（登录页票据 `lt/paramId/reqId` + `getUUID` + 轮询 `qrcodeLoginState`），扫完用回调地址换 `accessToken / refreshToken`；每天先换一张 `sessionKey`（accessToken 被拒就用 refreshToken 续），再打 `mkt/userSign.action` 签到，顺带读总容量。
+- 「添加账号」不再有「还没移植」分组：十个平台的登录方式照上游走（微博 / 杉果 / 什么值得买 / 网易云走网页登录，森空岛 / 天翼云盘走扫码），一键签到和快捷指令都会带上它们。
+- 首页与账号详情页的完成度按平台真实项数算：微博、杉果、什么值得买、天翼云盘各 1 项，森空岛、网易云各 2 项；余额卡按平台显示「N 个超话 / N 果豆 / N 积分 / N/M 角色 / 成长值 +N / N MB」。
+
 ## 0.21.5
 
 - 账号页：列表里的 ID 统一遮成「前 2 位***后 2 位」（如 `ID 49***42`），所有账号看起来一样长，贴吧那串 16 位哈希不会再撑行，也不再单独留空。
