@@ -134,18 +134,8 @@ struct AccountDetailView: View {
                     // 「账号」页进来的可以开关；首页进来的只读。
                     if editable {
                         if kind == .sign {
-                            // 签到是每日必做项，不让关。给一个上锁的开关，明确「不可调整」。
-                            HStack(spacing: 5) {
-                                Image(systemName: "lock.fill")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                                Toggle("", isOn: .constant(true))
-                                    .labelsHidden()
-                                    .tint(.orange)
-                                    .disabled(true)
-                                    .opacity(0.5)
-                            }
-                            .accessibilityLabel("签到任务固定执行，不可关闭")
+                            // 签到是每日必做项，不让关：开关照常画在开的位置，锁就画在滑块上。
+                            LockedToggle()
                         } else {
                             Toggle("", isOn: Binding(
                                 get: { isEnabled(kind) },

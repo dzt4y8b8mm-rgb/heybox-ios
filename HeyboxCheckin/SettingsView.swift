@@ -10,6 +10,8 @@ struct SettingsView: View {
     @State private var reminderTime = Date()
     @State private var liveActivityEnabled = true
     @State private var toast: String?
+    /// 外观偏好，改完立刻生效（根视图读的是同一个 key）。
+    @AppStorage(AppearanceMode.storageKey) private var appearanceRaw = AppearanceMode.system.rawValue
 
     @State private var checkingUpdate = false
     @State private var newVersion: String?
@@ -33,6 +35,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                appearanceSection
                 reminderSection
                 entrySection
                 updateSection
@@ -100,6 +103,21 @@ struct SettingsView: View {
     }
 
     // MARK: - 签到提醒
+
+    private var appearanceSection: some View {
+        Section {
+            Picker("外观", selection: $appearanceRaw) {
+                ForEach(AppearanceMode.allCases) { mode in
+                    Text(mode.label).tag(mode.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
+        } header: {
+            Text("显示")
+        } footer: {
+            Text("跟随系统时，手机切到深色，盒签也跟着变。")
+        }
+    }
 
     private var reminderSection: some View {
         Section {

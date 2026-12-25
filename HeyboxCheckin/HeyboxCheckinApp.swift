@@ -1,6 +1,34 @@
 import SwiftUI
 import UIKit
 
+/// 外观偏好：跟随系统 / 强制浅色 / 强制深色。存的是一个字符串，方便 @AppStorage 用。
+enum AppearanceMode: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    /// nil 表示跟随系统，交给系统自己决定。
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    static let storageKey = "appearance-mode"
+}
+
 @main
 struct HeyboxCheckinApp: App {
     var body: some Scene {
@@ -122,6 +150,8 @@ struct RootView: View {
 
     @StateObject private var state = AppState()
     @Environment(\.scenePhase) private var scenePhase
+    /// 外观设置改一下就整棵树重绘，不需要重启 App。
+    @AppStorage(AppearanceMode.storageKey) private var appearanceRaw = AppearanceMode.system.rawValue
     /// 首次启动流程：免责声明 → 权限引导 → 主界面。
     enum LaunchStage { case disclaimer, permissions, done }
 
@@ -149,6 +179,7 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.25), value: stage)
+        .preferredColorScheme(AppearanceMode(rawValue: appearanceRaw)?.colorScheme)
     }
 
     private var mainTabs: some View {
