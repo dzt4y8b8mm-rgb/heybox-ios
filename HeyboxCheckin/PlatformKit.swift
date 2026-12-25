@@ -361,7 +361,10 @@ enum PlatformHTTP {
         if let form {
             let body = form.map { "\(formEncode($0.key))=\(formEncode($0.value))" }.joined(separator: "&")
             request.httpBody = body.data(using: .utf8)
-            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            // 调用方显式写了 Content-Type（库街区要带 charset=UTF-8）就照它的来，不覆盖。
+            if request.value(forHTTPHeaderField: "Content-Type") == nil {
+                request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            }
         }
         // 每个请求都落一条：接口、状态码、耗时、脱敏后的响应体。
         // 排查"某个任务为什么没完成"时，缺的就是这一环。

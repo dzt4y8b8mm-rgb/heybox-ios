@@ -360,12 +360,13 @@ struct KuroDriver: PlatformDriver {
         devCode: String,
         distinct: String
     ) async throws -> [String: Any] {
+        // 与上游 KuroClient.post() 的请求头逐项一致：Content-Type(charset)、token、source、UA、
+        // devCode、distinct_id。上游这里不带 Referer，这里也不带。
         var headers = [
             "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
             "token": token,
             "source": "h5",
             "User-Agent": ua,
-            "Referer": "https://www.kurobbs.com/",
         ]
         if !devCode.isEmpty { headers["devCode"] = devCode }
         if !distinct.isEmpty { headers["distinct_id"] = distinct }

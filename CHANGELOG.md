@@ -1,4 +1,13 @@
-## 0.20.2
+## 0.20.3
+
+- 库街区的登录与签到严格照抄上游 `KuroClient`，不再自己加东西：
+  - 只保留上游那条 H5 短信通道（`getSmsCodeForH5` → `loginForH5`），没有另造网页登录或扫码。
+  - 请求头与上游 `post()` 逐项一致：`Content-Type: application/x-www-form-urlencoded;charset=UTF-8`、`token`、`source: h5`、`User-Agent`，有 devCode / distinct_id 才带。之前 `PlatformHTTP` 会把调用方写的 Content-Type 覆盖成不带 charset 的版本，现在按调用方的来。
+  - 去掉了上游请求里没有的 `Referer`，避免多带一个头。
+  - Cookie 组成（`token` / `user_id` / `distinct_id`）、账号 id 兜底（token 的 MD5 前 16 位）、失败文案（「验证码不正确或已过期」）都照上游。
+- 这条改动只影响风格与头部，不改签到逻辑；`PlatformHTTP` 的默认 Content-Type 行为对其它平台不变。
+
+## 0.20.2（未单独发布，合并进 0.20.3）
 
 - 全 App 的报错统一改成弹窗，不再用页面上那行小字：
   - 添加账号页：手机号位数不对、验证码发送失败、验证码不对、账号重复、平台还没移植、网络错误，都弹「出错了」。
