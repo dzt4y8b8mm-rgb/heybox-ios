@@ -256,6 +256,10 @@ struct KuroDriver: PlatformDriver {
         devCode: String,
         distinct: String
     ) async throws -> GameOutcome {
+        LogStore.info(
+            "kuro",
+            "\(game.label) 设备信息 devCode=\(devCode.isEmpty ? "空" : "\(devCode.count)位") distinct_id=\(distinct.isEmpty ? "空" : "\(distinct.count)位")"
+        )
         let rolesJSON = try await send(
             "/gamer/role/list",
             form: ["gameId": game.gameId],
@@ -339,8 +343,75 @@ struct KuroDriver: PlatformDriver {
         let codeText = code(of: signed)
         let msgText = text(signed["msg"])
         LogStore.info("kuro", "\(game.label) signIn/v2 code=\(codeText) msg=\(msgText) 奖励条数=\(todayList.count)")
+
+        // 库街区有时返回 200 却不入账（设备信息不全、角色未绑定等情况）。签完立刻回查一次状态，
+        // 没变成已签到就当失败，不能再给用户一个假的「签到成功」。
+        let after = try await send(
+            "/encourage/signIn/initSignInV2",
+            form: base,
+            token: token,
+            devCode: devCode,
+            distinct: distinct
+        )
+        try checkCode(after)
+        let signedAfter = (after["data"] as? [String: Any])?["isSigIn"] as? Bool
+        LogStore.info("kuro", "\(game.label) 签到后复核 isSigIn=\(String(describing: signedAfter))")
+        guard signedAfter == true else {
+            throw KuroError.message(
+                "库街区返回“成功”但今天\(game.label)仍是未签到。多半是网页登录读到的设备信息不全，请在账号里重新用网页登录一次再试。"
+            )
+        }
         let summary = goods > 0 ? "\(game.label) \(goodsName) ×\(goods)" : "\(game.label) 签到成功"
         return .done(already: false, summary: summary, goods: goods)
+    }
+
+    /// 一个游戏下的绑定情况：有没有绑角色、绑了谁。
+    struct BindingReport {
+        let game: Game
+        let roles: [(name: String, server: String, roleId: String)]
+        var bound: Bool { !roles.isEmpty }
+        /// 卡片上显示的一行说明。
+        var detail: String {
+            guard let first = roles.first else {
+                return "未绑定\(game.label)角色，签到会跳过"
+            }
+            let server = first.server.isEmpty ? "" : "·\(first.server)"
+            let extra = roles.count > 1 ? " 等 \(roles.count) 个" : ""
+            return "\(first.name.isEmpty ? game.label : first.name)\(server)\(extra)"
+        }
+    }
+
+    /// 逐个游戏查角色绑定情况，给账号页的「角色绑定」卡片用。
+    /// 和签到走同一个 `/gamer/role/list`，所以这里显示「未绑定」，签到就一定会跳过。
+    static func roleBindings(_ cookies: [String: String]) async throws -> [BindingReport] {
+        let token = cookies["token"] ?? ""
+        guard !token.isEmpty else { throw KuroError.sessionExpired }
+        var reports: [BindingReport] = []
+        for game in games {
+            let json = try await send(
+                "/gamer/role/list",
+                form: ["gameId": game.gameId],
+                token: token,
+                devCode: cookies["devcode"] ?? "",
+                distinct: cookies["distinct_id"] ?? ""
+            )
+            try checkCode(json)
+            let list: [[String: Any]] = {
+                if let raw = json["data"] as? [[String: Any]] { return raw }
+                if let nested = (json["data"] as? [String: Any])?["data"] as? [[String: Any]] { return nested }
+                return []
+            }()
+            let mine = list.filter { item in
+                let gid = text(item["gameId"])
+                return gid.isEmpty || gid == game.gameId
+            }
+            let roles = mine.map { item in
+                (name: text(item["roleName"]), server: text(item["serverName"]), roleId: text(item["roleId"]))
+            }
+            LogStore.info("kuro", "绑定检测 \(game.label) 角色 \(roles.count) 个")
+            reports.append(BindingReport(game: game, roles: roles))
+        }
+        return reports
     }
 
     /// 只读探测登录态：角色列表接口会走统一的 220 / 230 过期码。

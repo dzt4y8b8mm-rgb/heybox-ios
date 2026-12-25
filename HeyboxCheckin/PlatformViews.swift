@@ -339,6 +339,9 @@ struct PlatformDetailView: View {
     /// 扫码补 stoken 的结果：扫完用弹窗告诉用户补到了什么，别只留一行小字。
     @State private var noticeTitle = ""
     @State private var noticeBody: String?
+    /// 库街区：角色绑定检测结果。
+    @State private var bindings: [KuroDriver.BindingReport] = []
+    @State private var checkingBindings = false
 
     private var platform: PlatformKind { account?.platform ?? .bilibili }
 
@@ -351,6 +354,9 @@ struct PlatformDetailView: View {
                     tasksCard(account)
                     if account.platform == .mihoyo {
                         mihoyoLoginCard(account)
+                    }
+                    if account.platform == .kuro {
+                        kuroRoleCard
                     }
 
                     if let message {
@@ -412,10 +418,69 @@ struct PlatformDetailView: View {
         .toolbar(.hidden, for: .tabBar)
     }
 
+    /// 库街区角色绑定：签到只对绑定了角色的游戏生效，先把这件事摆到明面上。
+    private var kuroRoleCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("角色绑定").font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                Button {
+                    Task { await checkBindings() }
+                } label: {
+                    if checkingBindings {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text("重新检测").font(.footnote.weight(.medium))
+                    }
+                }
+                .disabled(checkingBindings)
+            }
+
+            if bindings.isEmpty {
+                Text("点右上角「重新检测」查一下这个库街区账号绑了哪些角色。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(bindings, id: \.game.slot) { report in
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: report.bound ? "checkmark.circle.fill" : "circle.dashed")
+                            .foregroundStyle(report.bound ? Color.green : Color.secondary)
+                            .font(.footnote)
+                            .padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(report.game.label).font(.footnote.weight(.medium))
+                            Text(report.detail)
+                                .font(.caption)
+                                .foregroundStyle(report.bound ? Color.secondary : Color.orange)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(CardStyle.background)
+    }
+
+    private func checkBindings() async {
+        guard let account else { return }
+        checkingBindings = true
+        defer { checkingBindings = false }
+        do {
+            bindings = try await KuroDriver.roleBindings(account.cookies)
+        } catch {
+            bindings = []
+            errorText = error.localizedDescription
+        }
+    }
+
     private func reload() {
         account = PlatformAccountStore.find(accountId)
         record = PlatformRecordStore.today(account: accountId)
         slots = PlatformTaskPrefs.enabledSlots(platform, account: accountId)
+        if let account, account.platform == .kuro {
+            Task { await checkBindings() }
+        }
     }
 
     /// 分母只算启用中的任务：关掉的任务不参与完成度。
