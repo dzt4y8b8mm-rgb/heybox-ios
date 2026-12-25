@@ -68,7 +68,7 @@ struct AccountView: View {
                             }
                         }
                     } header: {
-                        PlatformSectionTitle(platform: kind)
+                        PlatformSectionTitle(platform: kind, detail: platformDetail(kind))
                     } footer: {
                         if kind == otherPlatforms.first {
                             Text("这些账号走各自平台的官方接口签到，与小黑盒互不影响。点一行进账号详情。绿点＝登录正常，灰点＝登录失效或未检测。左滑可以改名、停用或移除。")
@@ -265,8 +265,16 @@ struct AccountView: View {
 
     /// 只有真被停用的账号才值得说一句；全都参与时不写字，因为「2 个 · 参与签到 2 个」等于把账号数说了两遍。
     private var heyboxDetail: String? {
-        let paused = accounts.filter { !$0.enabled }.count
-        return paused > 0 ? "\(paused) 个已停用" : nil
+        pausedDetail(accounts.filter { !$0.enabled }.count)
+    }
+
+    /// 其他平台同一个口径：平时只显示平台名，有停用的才补「N 个已停用」。
+    private func platformDetail(_ kind: PlatformKind) -> String? {
+        pausedDetail(platformAccounts.filter { $0.platform == kind && !$0.enabled }.count)
+    }
+
+    private func pausedDetail(_ paused: Int) -> String? {
+        paused > 0 ? "\(paused) 个已停用" : nil
     }
 
     private var emptyState: some View {
