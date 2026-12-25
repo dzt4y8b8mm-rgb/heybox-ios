@@ -44,7 +44,7 @@ extension PlatformKind {
         case .bilibili: return [.qr, .web]
         // 米游社上游只做网页通行证登录；扫码是「补 stoken」那个例外用的，不放在这里。
         case .mihoyo: return [.web]
-        case .kuro: return [.web, .sms]
+        case .kuro: return [.web]
         default: return []
         }
     }
@@ -165,7 +165,6 @@ struct AddAccountLoginView: View {
     @State private var showQR = false
     @State private var showWebLogin = false
     /// 风控（人机验证）单独弹一次，按钮是「再试一次」。
-    @State private var captchaAlert = false
 
     var body: some View {
         ScrollView {
@@ -204,13 +203,6 @@ struct AddAccountLoginView: View {
             Button("好") { duplicateId = nil }
         } message: {
             Text("ID \(duplicateId ?? "") 已经在账号列表里，不会重复添加。要加别的号，换一个手机号或换一个账号再登一次。")
-        }
-        .alert("库街区要求人机验证", isPresented: $captchaAlert) {
-            Button("去网页登录") { dismiss() }
-            Button("再试一次") { Task { await requestSms() } }
-            Button("知道了", role: .cancel) {}
-        } message: {
-            Text("请切到「网页登录」：官方网页自带人机验证，滑块在网页里完成后 App 直接读回登录态。这也是上游的做法。")
         }
         .sheet(isPresented: $showQR) {
             QRLoginSheet(platform: platform) {
@@ -306,8 +298,6 @@ struct AddAccountLoginView: View {
             return "输入手机号收验证码即可登录；登录后自动加入账号列表并默认参与签到。"
         case (.kuro, .web):
             return "在库街区官方网页里登录（页面自带人机验证，滑块在网页里完成），App 从登录态里读回 token。这是上游推荐的方式。登录后按绑定的角色签到：鸣潮、战双各算一项，没绑角色的那项自动跳过。"
-        case (.kuro, _):
-            return "备用方式：手机号收验证码。H5 发码接口现在经常要求人机验证，被拦住就改用「网页登录」。"
         case (.bilibili, .qr):
             return "用手机上的哔哩哔哩 App 扫二维码，不需要输入密码。登录后默认执行：观看视频、漫画签到、大会员权益；分享视频默认关。"
         case (.bilibili, _):
@@ -359,20 +349,6 @@ struct AddAccountLoginView: View {
         message = "正在发送验证码…"
         defer { busy = false }
 
-        if platform == .kuro {
-            switch await KuroDriver.requestSms(phone: raw) {
-            case .sent:
-                message = "验证码已发出，收到后填在下面"
-            case .needCaptcha:
-                message = nil
-                captchaAlert = true
-            case .failed(let text):
-                message = nil
-                errorText = text
-            }
-            return
-        }
-
         // 小黑盒：设备指纹在首次要十几秒
         do {
             message = try await heyboxLogin.requestCode(rawPhone: raw)
@@ -391,41 +367,6 @@ struct AddAccountLoginView: View {
         }
         busy = true
         defer { busy = false }
-
-        if platform == .kuro {
-            do {
-                let payload = try await KuroDriver.login(phone: raw, code: sms)
-                code = ""
-                let exists = PlatformAccountStore.all().contains {
-                    $0.platform == .kuro && $0.accountId == payload.accountId
-                }
-                if exists {
-                    duplicateId = payload.accountId
-                    return
-                }
-                let account = PlatformAccount(
-                    platform: .kuro,
-                    accountId: payload.accountId,
-                    displayName: payload.displayName ?? "库街区 \(payload.accountId)",
-                    cookies: payload.cookies,
-                    addedAt: Date(),
-                    enabled: true
-                )
-                let saved = PlatformAccountStore.upsert(account)
-                PlatformAccountStore.setCookies(saved.id, payload.cookies)
-                LogStore.info("kuro", "短信登录写入账号 \(payload.accountId)")
-                onFinished(saved.display)
-                return
-            } catch {
-                let text = error.localizedDescription
-                if text.contains("人工验证") {
-                    captchaAlert = true
-                } else {
-                    errorText = text
-                }
-                return
-            }
-        }
 
         do {
             // 先记下登录前有哪些号：登录成功本身会写一次钥匙串，写完之后就分不清新旧了。

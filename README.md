@@ -211,7 +211,7 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 | 小黑盒 | 手机号验证码（`onBack`，不给网页入口） | 手机号验证码 | 上游注释：给个网页只会让用户多输一遍 |
 | 哔哩哔哩 | 扫码 / 手机号（`BilibiliLoginScreen`，手机号走网页） | 扫码 / 网页登录 | 网页登录停在 `passport.bilibili.com/login`，读 SESSDATA + DedeUserID |
 | 米游社 | 只有网页通行证（`MihoyoLoginScreen` → `WebLoginPane`） | 网页登录 | 扫码**只**用于补 stoken，不放在登录列表里 |
-| 库街区 | 网页登录（主）/ 手机号（备） | 网页 + 手机号 | 网页登录用桌面 UA 打开 `www.kurobbs.com/mc/home/9`，页内极验由用户自己滑，App 从 `localStorage.auth_token` 读回登录态 |
+| 库街区 | 网页登录（主）/ 手机号（备） | 只保留网页登录 | 网页登录用桌面 UA 打开 `www.kurobbs.com/mc/home/9`，页内极验由用户自己滑，App 从 `localStorage.auth_token` 读回登录态。手机号那条本 App 已移除（H5 发码接口常被人机验证拦，留着只会误导） |
 | 森空岛 | 扫码 / 官方网页登录 | 未移植 | 移植时照这个顺序 |
 | 网易云音乐 | 扫码（常被风控 8821 拦）/ 手机号备用 | 未移植 | |
 | 天翼云盘 | 网页登录 | 未移植 | |
