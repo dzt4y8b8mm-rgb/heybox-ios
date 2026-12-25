@@ -588,15 +588,31 @@ struct PlatformDetailView: View {
         }
     }
 
+    /// 库街区一个账号能同时签鸣潮和战双，两家的货币不是一回事：
+    /// 鸣潮是星声，战双是螺母。所以这张卡的单位必须按「这次真签了的游戏」来定，不能写死。
+    private var kuroGains: [(label: String, value: Int64, unit: String)] {
+        KuroDriver.games.compactMap { game in
+            let value = record?.rewards["goods_\(game.slot)"] ?? 0
+            return value > 0 ? (game.label, value, game.unit) : nil
+        }
+    }
+
     private var balanceTitle: String {
         if record?.balance != nil { return platform.balanceUnit }
         // 贴吧签到不产货币，这张卡上只报今天签了多少个吧。
         if platform == .tieba { return "今日签到" }
+        if platform == .kuro, !kuroGains.isEmpty {
+            let units = kuroGains.map(\.unit).joined(separator: " / ")
+            return "今日获得 · \(units)"
+        }
         return todayGain > 0 ? "今日获得 · \(platform.balanceUnit)" : platform.balanceUnit
     }
 
     private var balanceText: String {
         if let balance = record?.balance { return "\(balance)" }
+        if platform == .kuro, !kuroGains.isEmpty {
+            return kuroGains.map { "+\($0.value)" }.joined(separator: " / ")
+        }
         guard todayGain > 0 else { return "—" }
         return platform == .tieba ? "\(todayGain) 个吧" : "+\(todayGain)"
     }
@@ -609,6 +625,8 @@ struct PlatformDetailView: View {
                     .foregroundStyle(.secondary)
                 Text(balanceText)
                     .font(.system(size: 34, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 3) {

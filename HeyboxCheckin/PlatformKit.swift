@@ -126,7 +126,8 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .heybox: return "H 币"
         case .bilibili: return "B 币"
         case .mihoyo: return "米游币"
-        case .kuro: return "星声"
+        // 库街区一个账号可能两个游戏都签，货币不同，不能只写星声。
+        case .kuro: return "星声 / 螺母"
         case .tieba: return "已签到吧"
         default: return "余额"
         }
