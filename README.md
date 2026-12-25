@@ -1,6 +1,6 @@
 # 盒签 · HeyboxCheckin iOS
 
-小黑盒、哔哩哔哩、米游社、库街区、百度贴吧的每日签到，做成一个原生 iOS App。
+小黑盒、哔哩哔哩、米游社、库街区、百度贴吧、微博、杉果、什么值得买、森空岛、网易云音乐、天翼云盘的每日签到，做成一个原生 iOS App。
 
 纯本地运行：没有服务器、没有云端账号、没有埋点。登录凭据只存在你自己的钥匙串里。
 
@@ -185,7 +185,52 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 - **节奏与上限**：两个吧之间固定停 1.2 秒（和上游一致，连着打会被限流）；单次最多签关注列表里的前 100 个吧，剩下的写进摘要提醒。部分吧失败不算整次失败，签上了就算今天完成。
 - **关注贴吧卡片**：账号页把关注列表摆出来（第一个吧 + 总数），签到时用的就是这份列表，口径一致。
 
-### 6. 一键执行为什么不会超时
+### 6. 微博：网页登录 + 逐超话签到
+
+- **登录**：网页登录取 `SUB`（等价于密码，账号 id 用它的 SHA-256 前 16 位，列表里不出现明文）。会话校验走 `ajax/setting/getPrivacy`，`ok == -100` 才判过期；昵称必须真读到（`ajax/profile/info`）才算登录态可用。
+- **超话列表**：`/ajax/profile/topicContent?tabid=231093_-_chaohua&page=N`，读 `data.list[].oid`，`data.max_page` 决定翻页，最多 20 页；页与页之间停 800 ms。
+- **签到**：`POST /ajax_proxy/chaohua/page/checkin`，表单 `scene_id=pc_checkin`、`page_id`、`timezone=Asia/Shanghai`、`lang=zh-cn`、`ua=<桌面 UA>`，Referer 指向 `https://weibo.com/p/<pageId>/super_index`，请求带 `X-Xsrf-Token`。超话之间停 1.2 秒。
+- **返回码**：`100000` 成功 / `382004` 今日已签 / `382010` 也算成功 / `100003` 登录过期；`432` 是限流。
+- **完成度**：一轮签完所有超话算 1 项（1/1），不随关注数量改分母。
+
+### 7. 杉果：网页登录 + 任务中心打卡
+
+- **登录**：网页登录取 `access_token`（Bearer）、`refresh_token`、`id`，请求带 `Accept: application/vnd.sonkwo.v2+json`、`X-STAGING-REGION: cn`。
+- **判重**：先读 `activity/clockIn/clockInfo` 的 `lastClockInAt`（毫秒、秒、日期字符串三种形状都认），是今天就跳过，不再提交。
+- **签到**：`POST activity/clockIn/doClockIn`，`data.score` 就是这一趟拿到的果豆；服务端回 `messages.operation` 含 `greater_than` 即「今日已签」，不算失败。
+- **续期**：Cookie 里 `access_token_expires_in` 是绝对毫秒，5 分钟内到期就先刷；之后遇到 401 再刷一次。刷新请求体字段是**驼峰** `refreshToken`——发下划线版服务端会当成没令牌，回「未登录」。网络异常、5xx、429 一律按「暂时问不到」重试，不标成过期。
+
+### 8. 什么值得买：网页登录 + App 接口签到
+
+- **登录**：网页登录取 `sess`；账号 id 优先 `smzdm_id`，其次网页 `user` cookie 里的那串数字。
+- **签到**：`POST user-api.smzdm.com/checkin`，表单 `basic_v/f/time/v/weixin/token/sk/captcha/touchstone_event`，`sign` 是字段按字母序、去空值、值去空格后拼 `&key=<固定盐>` 的 MD5 大写。
+- **`sk` 与设备串**：`sk = Base64(DES-ECB-PKCS7(userId + deviceId))`；`deviceId` 由 `SHA-256("smzdm_script_device_v1:" + userId)` 映射到 62 字符集取 32 位，`device_rid` 用它的 MD5，Cookie 里 `device_type` 保持「空值但存在」。
+- **时间对齐**：签名里的 `time` 优先取 `app-api.smzdm.com/get_server_time` 的 `Date` 头（缓存 5 分钟），取不到才用本机时间，两者都对齐到秒——本机时钟偏差超过 5 分钟会被判签名过期。
+- **返回**：`cpoints` 是签到后积分余额、`cpadd`/`add_point` 是当日增量、`daily_num` 是连签天数；成功文案「什么值得买 签到成功 · 积分 +N · 连签 N 天」。
+
+### 9. 森空岛：扫码换证 + HMAC 签名
+
+- **登录**：`general/v1/gen_scan/login` 出码 → 轮询 `general/v1/scan_status` 拿 `scanCode` → `user/auth/v1/token_by_scan_code` 换 OAuth token → `user/oauth2/v2/grant` 换 grant code → `web/v1/user/auth/generate_cred_by_code` 换 `cred` 与签名 token。
+- **签名**：`sign = md5(hex(hmac_sha256(signToken, path + body + timestamp + headersJson)))`，时间戳比真实时间早 2 秒；请求带 `cred`、`platform: 1`、`vName: 1.21.0`、`dId`（本机固定 UUID，存在 UserDefaults 里）。
+- **角色**：`api/v1/game/player/binding`，明日方舟读 `bindingList`，终末地读 `characters[].roles`。
+- **签到**：方舟 `api/v1/game/attendance`——先 GET 查今天签没签（只看当天时间戳的记录），再 POST 提交，body 用 `{"gameId": "...", "uid": "..."}` 这种带空格的格式，签名才对得上；终末地 `web/v1/game/endfield/attendance`，头里额外带 `sk-game-role: 3_<roleId>_<serverId>`。`10001` 是今日已签。
+- **cred 两小时过期**：过期时用长期 OAuth token 自动换一张，不用重扫；两个游戏各算一项，游戏内多角色合并计数。
+
+### 10. 网易云音乐：网页登录 + 两笔签到
+
+- **登录**：网页登录取 `MUSIC_U`（服务端会轮换它，每次响应都把新的回写）。上游的扫码通道最近常被风控拦（8821），本 App 只留网页登录这一条稳的路。
+- **成长值**：`GET api/point/dailyTask?type=1`（安卓端 `type=0` 已停用）。必须看到 `point` 才算签上——服务端关掉入口时也给 `code=200`，只拿 `msg` 说「功能暂不支持」，不能当成功；`-2` 是今日已签，`301` 是登录过期。
+- **云贝**：`POST api/pointmall/user/sign`，`data.yunbeiNum` 是当天云贝。
+- **黑胶乐签没做**：那套 `weapi/vip-center-bff/*` 接口要 weapi 加密（两层 AES-128-CBC + RSA 模幂），本版只做上面两笔。
+
+### 11. 天翼云盘：官方扫码 + 每日签到
+
+- **登录**：先开登录页抓 `lt` / `paramId` / `reqId`，`getUUID.do` 拿 `uuid` / `encryuuid`，轮询 `qrcodeLoginState.do`；`status=0` 时用响应里的 `redirectUrl` 调 `getSessionForPC.action` 换 `accessToken` / `refreshToken`。回调地址是一次性的，确认太慢只能重扫。
+- **每天先换 `sessionKey`**：用 accessToken 调 `getSessionForPC.action`；被拒（`UserInvalidOpenToken`、`InvalidSessionKey` 这类明确码）再拿 refreshToken 调 `oauth2/refreshToken.do`。网络异常、5xx、429 按「暂时问不到」重试，不标成过期。
+- **签到**：`GET cloud.189.cn/api/portal/mkt/userSign.action`（旧路径 `/mkt/userSign.action` 会 302，直接走新路径）。`isSign` 说的是**调之前**签没签过——`false` 表示这一下签上了，`netdiskBonus` 是奖励 MB；顺带读 `getUserSizeInfo.action` 拿总容量。
+- **账号 id**：登录名多半是手机号，存 `SHA-256(小写登录名)` 前 16 位，界面上只露头尾。
+
+### 12. 一键执行为什么不会超时
 
 iOS 给快捷指令（AppIntent）的执行时间有上限，上游 Android 版跑在常驻服务里可以慢慢等，一个账号几十秒，串行跑必然被系统掐断——表现就是报 `timeout`。
 
@@ -196,7 +241,7 @@ iOS 给快捷指令（AppIntent）的执行时间有上限，上游 Android 版�
 - **两档节奏**（`CheckinPace`）：快捷指令模式等待压到最短，App 内保持上游原速，尽量降低风控风险；
 - **拆动作**：「签到指定账号」一个动作只跑勾中的账号，账号特别多时把它串几个，等于把一条长指令拆成几条短指令，每条各自享受自己的执行时间上限。
 
-### 7. 到点提醒为什么不靠快捷指令
+### 13. 到点提醒为什么不靠快捷指令
 
 iOS 不允许 App 在后台准点醒来，但**允许提前预约未来的本地通知**，到点由系统自己弹，App 不用在运行。
 
@@ -208,13 +253,13 @@ iOS 不允许 App 在后台准点醒来，但**允许提前预约未来的本地
 
 参数没变就用「签名」跳过重排，避免每次回前台都刷 30 条。
 
-### 8. 实时活动与灵动岛
+### 14. 实时活动与灵动岛
 
 - 主 App 用 `ActivityKit` 起 / 更新 / 结束活动，界面由 Widget 扩展渲染，通过 `Shared/MissedActivityAttributes.swift` 共享数据结构。
 - 锁屏卡片：图标 + 进度条 + 未完成清单 + 更新时间。
 - **灵动岛的展开尺寸由系统固定**，第三方只能填内容，改不了宽高——能撑到「外卖那种卡片大小」的是锁屏实时活动，不是灵动岛。
 
-### 9. 日志
+### 15. 日志
 
 - 每个 HTTP 请求一条：`方法 脱敏路径 → 状态码 耗时ms 响应体前 240 字`。
 - 脱敏是字符串扫描，不是正则：`pkey`、`SESSDATA`、`bili_jct`、`access_key`、`cookie` 这类键的值一律换成 `***`，键名和结构保留，方便对账又不泄漏。
@@ -251,12 +296,13 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 | 哔哩哔哩 | 扫码 / 手机号（`BilibiliLoginScreen`，手机号走网页） | 扫码 / 网页登录 | 网页登录停在 `passport.bilibili.com/login`，读 SESSDATA + DedeUserID |
 | 米游社 | 只有网页通行证（`MihoyoLoginScreen` → `WebLoginPane`） | 网页登录 | 扫码**只**用于补 stoken，不放在登录列表里 |
 | 库街区 | 网页登录（主）/ 手机号（备） | 只保留网页登录 | 网页登录用桌面 UA 打开 `www.kurobbs.com/mc/home/9`，页内极验由用户自己滑，App 从 `localStorage.auth_token` 读回登录态。手机号那条本 App 已移除（H5 发码接口常被人机验证拦，留着只会误导） |
-| 森空岛 | 扫码 / 官方网页登录 | 未移植 | 移植时照这个顺序 |
-| 网易云音乐 | 扫码（常被风控 8821 拦）/ 手机号备用 | 未移植 | |
-| 天翼云盘 | 网页登录 | 未移植 | |
-| 微博 | 网页登录（短信验证码报「系统错误」时改扫码 / 粘 Cookie） | 未移植 | |
 | 百度贴吧 | 网页登录（`BDUSS`）+ 粘贴 Cookie | 网页登录 / 粘贴 Cookie | 网页登录直接停百度登录页（`wappass.baidu.com/passport/?login&tpl=tb`，贴吧模板），读 `BDUSS` 后立即哈希成账号 id；两条路都走同一个写入函数 |
-| 杉果、什么值得买 | 网页登录（部分支持粘贴 Cookie） | 未移植 | |
+| 微博 | 网页登录 | 网页登录 | 停 `weibo.com`，读 `SUB`；`X-Xsrf-Token` 从 cookie 里带 |
+| 杉果 | 网页登录 | 网页登录 | 读 `access_token` / `refresh_token` / `id`，快到期自动续 |
+| 什么值得买 | 网页登录 | 网页登录 | 读 `sess`，账号 id 取 `smzdm_id`；`device_type` 空值也要保留 |
+| 森空岛 | 扫码 | 扫码 | 扫完换 OAuth token → `cred`，两小时过期自动换，不用重扫 |
+| 网易云音乐 | 扫码（常被风控 8821 拦）/ 手机号备用 | 网页登录 | 只留网页登录这条稳的路，扫码不放进列表 |
+| 天翼云盘 | 扫码 | 扫码 | 登录页票据 + `getUUID` + 轮询，扫完换 token |
 
 ## 已知限制
 
@@ -324,7 +370,7 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 
 ## 免责声明
 
-- 本项目是**非官方工具**，与小黑盒、哔哩哔哩及其运营方无任何关联，也未获得任何授权。
+- 本项目是**非官方工具**，与所接入平台（小黑盒、哔哩哔哩、米游社、库街区、百度贴吧、微博、杉果、什么值得买、森空岛、网易云音乐、天翼云盘）的运营方均无任何关联，也未获得任何授权。
 - 签到由程序模拟官方客户端的请求完成，**可能不符合平台的用户协议**。账号被限制、封禁或数据异常的风险由使用者自行承担。
 - 仅限个人学习与自用，**不得用于代签、售卖等盈利行为**。
 - 请自行判断所在地区的法律法规与平台条款，因使用本工具产生的任何后果与作者无关。

@@ -8,7 +8,7 @@ import AppIntents
 struct HeyboxCheckinIntent: AppIntent {
 
     static var title: LocalizedStringResource = "一键签到"
-    static var description = IntentDescription("为所有启用的账号（小黑盒、哔哩哔哩、米游社、库街区）执行每日任务")
+    static var description = IntentDescription("为所有启用的账号执行每日签到（覆盖 App 里已添加的全部平台）")
     static var openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
