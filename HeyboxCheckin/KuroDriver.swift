@@ -275,6 +275,10 @@ struct KuroDriver: PlatformDriver {
             return gid.isEmpty || gid == game.gameId
         }
         let role = mine.first { ($0["isDefault"] as? Bool) == true } ?? mine.first
+        LogStore.info(
+            "kuro",
+            "\(game.label) 角色 \(mine.count) 个，选中 roleId=\(text(role?["roleId"])) serverId=\(text(role?["serverId"]))"
+        )
 
         let serverId = text(role?["serverId"])
         let roleId = text(role?["roleId"])
@@ -323,9 +327,18 @@ struct KuroDriver: PlatformDriver {
         }
         try checkCode(signed)
 
-        let today = (signed["data"] as? [String: Any])?["todayList"] as? [String: Any]
-        let goods = (today?["goodsNum"] as? NSNumber)?.int64Value ?? 0
-        let goodsName = text(today?["goodsName"]).isEmpty ? game.unit : text(today?["goodsName"])
+        let data = signed["data"] as? [String: Any]
+        let todayList = data?["todayList"] as? [[String: Any]] ?? []
+        let goods = todayList.reduce(Int64(0)) { sum, item in
+            sum + ((item["goodsNum"] as? NSNumber)?.int64Value ?? 0)
+        }
+        let goodsName = todayList.compactMap { item -> String? in
+            let name = text(item["goodsName"])
+            return name.isEmpty ? nil : name
+        }.first ?? game.unit
+        let codeText = code(of: signed)
+        let msgText = text(signed["msg"])
+        LogStore.info("kuro", "\(game.label) signIn/v2 code=\(codeText) msg=\(msgText) 奖励条数=\(todayList.count)")
         let summary = goods > 0 ? "\(game.label) \(goodsName) ×\(goods)" : "\(game.label) 签到成功"
         return .done(already: false, summary: summary, goods: goods)
     }

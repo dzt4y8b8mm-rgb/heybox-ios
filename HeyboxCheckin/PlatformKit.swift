@@ -383,7 +383,7 @@ enum PlatformHTTP {
         let status = http?.statusCode ?? 0
         let text = String(data: data, encoding: .utf8) ?? ""
         let ms = Int(Date().timeIntervalSince(startedAt) * 1000)
-        let snippet = LogStore.redact(String(text.prefix(240)))
+        let snippet = LogStore.redact(String(text.prefix(2000)))
         if status >= 400 || status == 0 {
             LogStore.warn("http", "\(label) → \(status) \(ms)ms \(snippet)")
         } else {
@@ -435,7 +435,7 @@ enum PlatformHTTP {
         let status = http?.statusCode ?? 0
         let text = String(data: data, encoding: .utf8) ?? ""
         let ms = Int(Date().timeIntervalSince(startedAt) * 1000)
-        let snippet = LogStore.redact(String(text.prefix(240)))
+        let snippet = LogStore.redact(String(text.prefix(2000)))
         if status >= 400 || status == 0 {
             LogStore.warn("http", "\(label) → \(status) \(ms)ms \(snippet)")
         } else {
