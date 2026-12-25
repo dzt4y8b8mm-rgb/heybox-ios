@@ -572,7 +572,7 @@ struct PlatformDetailView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(account.display)
                 .font(.system(size: 34, weight: .bold))
-            Text(account.subtitle)
+            Text(account.fullIdText)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }

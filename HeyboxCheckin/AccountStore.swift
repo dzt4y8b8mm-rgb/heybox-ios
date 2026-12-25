@@ -36,8 +36,9 @@ struct StoredAccount: Codable, Identifiable {
     }
 
     /// 列表里的副标题：ID + 手机号不一定有，就只显示 ID。
+    /// 列表里只给遮过的 id；完整 id 在二级页显示。
     var subtitle: String {
-        "ID \(config.session.heyboxId)"
+        "ID \(config.session.heyboxId.maskedId)"
     }
 }
 

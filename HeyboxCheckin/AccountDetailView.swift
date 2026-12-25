@@ -31,9 +31,17 @@ struct AccountDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                Text(account?.displayName ?? "账号")
-                    .font(.system(size: 38, weight: .bold))
-                    .padding(.top, 4)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(account?.displayName ?? "账号")
+                        .font(.system(size: 38, weight: .bold))
+                    if let id = account?.config.session.heyboxId, !id.isEmpty {
+                        // 列表里是遮过的 id，完整值只在这里给。
+                        Text("ID \(id)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.top, 4)
 
                 coinCard
 

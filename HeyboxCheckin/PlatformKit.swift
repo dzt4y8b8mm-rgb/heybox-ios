@@ -18,6 +18,8 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
     case kuro
     case sonkwo
     case weibo
+    /// 上游新增的平台（什么值得买），iOS 版还没写驱动，先出现在「还没移植」里。
+    case smzdm
     case cloud189
 
     var id: String { rawValue }
@@ -33,6 +35,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .kuro: return "库街区"
         case .sonkwo: return "杉果"
         case .weibo: return "微博"
+        case .smzdm: return "什么值得买"
         case .cloud189: return "天翼云盘"
         }
     }
@@ -56,6 +59,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .kuro: return "waveform.path"
         case .sonkwo: return "bag.fill"
         case .weibo: return "eye.fill"
+        case .smzdm: return "tag.fill"
         case .cloud189: return "cloud.fill"
         }
     }
@@ -71,6 +75,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .kuro: return Color(red: 0.15, green: 0.32, blue: 0.55)
         case .sonkwo: return Color(red: 0.90, green: 0.35, blue: 0.20)
         case .weibo: return Color(red: 0.90, green: 0.25, blue: 0.15)
+        case .smzdm: return Color(red: 0.93, green: 0.28, blue: 0.26)
         case .cloud189: return Color(red: 0.13, green: 0.45, blue: 0.85)
         }
     }
@@ -129,6 +134,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         // 库街区一个账号可能两个游戏都签，货币不同，不能只写星声。
         case .kuro: return "星声 / 螺母"
         case .tieba: return "已签到吧"
+        case .smzdm: return "积分"
         default: return "余额"
         }
     }
@@ -151,13 +157,24 @@ struct PlatformAccount: Codable, Identifiable, Equatable {
         return platform == .tieba ? "百度贴吧账号" : "\(platform.label) \(accountId.shortId)"
     }
 
-    /// 太长的 id 中间截断，别把整行撑变形（贴吧 ID 是 16 位哈希）。
+    /// 列表里统一遮成「前 2 位***后 2 位」：长短一致、不撑行，也顺带不把完整账号 id 摊在屏幕上。
     var subtitle: String {
-        platform == .tieba ? "" : "ID \(accountId.shortId)"
+        "ID \(accountId.maskedId)"
+    }
+
+    /// 二级页才显示完整 id。
+    var fullIdText: String {
+        "ID \(accountId)"
     }
 }
 
 extension String {
+    /// 列表里的 id：前 2 位 + `***` + 后 2 位，所有账号看起来一样长。
+    var maskedId: String {
+        guard count > 5 else { return self }
+        return String(prefix(2)) + "***" + String(suffix(2))
+    }
+
     /// 超过 14 个字符就在中间省略，列表/标题里够看又不撑行。
     var shortId: String {
         guard count > 14 else { return self }
