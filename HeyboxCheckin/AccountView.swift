@@ -411,6 +411,8 @@ struct AddAccountView: View {
     /// 库街区走自己的短信通道，和上面小黑盒的两个输入框互不串值。
     @State private var kuroPhone = ""
     @State private var kuroCode = ""
+    /// 库街区的风控提示用弹窗说，别再塞进下面那行红字里。
+    @State private var kuroCaptcha = false
     @State private var busy = false
     @State private var message: String?
     @State private var isError = false
@@ -648,10 +650,18 @@ struct AddAccountView: View {
                 Task { await verifyKuro() }
             }
 
-            Text("偶尔会要求人机验证，遇到就等几分钟再试一次。\n\n登录后默认执行：鸣潮、战双的月度签到。这两项都是「今天签过就跳过」，重复点一键执行不会多领。")
+            Text("登录后默认执行：鸣潮、战双的月度签到。这两项都是「今天签过就跳过」，重复点一键执行不会多领。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .alert("库街区要求人机验证", isPresented: $kuroCaptcha) {
+            Button("再试一次") {
+                Task { await requestKuroCode() }
+            }
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("这一步 App 里过不了。等 3–5 分钟再点「获取验证码」，通常就放行了。")
         }
     }
 
@@ -671,8 +681,8 @@ struct AddAccountView: View {
             message = "验证码已发出，收到后填在下面"
             isError = false
         case .needCaptcha:
-            message = "库街区这次要求人机验证，App 里过不了。等几分钟再点一次，通常就放行了。"
-            isError = true
+            message = nil
+            kuroCaptcha = true
         case .failed(let text):
             message = text
             isError = true
@@ -715,8 +725,14 @@ struct AddAccountView: View {
             LogStore.info("kuro", "短信登录写入账号 \(payload.accountId)")
             finish(saved.display, delay: 1.2)
         } catch {
-            message = error.localizedDescription
-            isError = true
+            let text = error.localizedDescription
+            if text.contains("人工验证") {
+                message = nil
+                kuroCaptcha = true
+            } else {
+                message = text
+                isError = true
+            }
         }
     }
 
