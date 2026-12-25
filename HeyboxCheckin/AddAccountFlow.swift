@@ -45,6 +45,8 @@ extension PlatformKind {
         // 米游社上游只做网页通行证登录；扫码是「补 stoken」那个例外用的，不放在这里。
         case .mihoyo: return [.web]
         case .kuro: return [.web]
+        // 贴吧上游也是网页登录取 BDUSS，外加粘 Cookie 兜底。
+        case .tieba: return [.web]
         default: return []
         }
     }
@@ -228,6 +230,18 @@ struct AddAccountLoginView: View {
                     LogStore.info("kuro", "网页登录写入账号 \(accountId)")
                     onFinished(saved.display)
                 }
+            } else if platform == .tieba {
+                WebLoginSheet(
+                    platform: .tieba,
+                    startURL: URL(string: "https://tieba.baidu.com/")!,
+                    requiredCookieKeys: ["BDUSS"],
+                    accountIdKeys: ["STOKEN"],
+                    cookieDomains: ["baidu.com"],
+                    accountIdBuilder: { cookies in TiebaDriver.accountId(for: cookies) },
+                    onSuccess: { cookies, accountId in
+                        writeTiebaAccount(cookies: cookies, accountId: accountId, name: nil)
+                    }
+                )
             } else if platform == .bilibili {
                 WebLoginSheet(
                     platform: .bilibili,
@@ -273,6 +287,30 @@ struct AddAccountLoginView: View {
             }
             }
         }
+    }
+
+    /// 贴吧账号落库：BDUSS 是密码等价物，id 用它的哈希，显示名取不到昵称就用 id 尾号。
+    private func writeTiebaAccount(cookies: [String: String], accountId: String, name: String?) {
+        let clean = cookies.filter { !$0.value.isEmpty }
+        let account = PlatformAccount(
+            platform: .tieba,
+            accountId: accountId,
+            displayName: name ?? "百度贴吧 \(accountId.prefix(6))",
+            cookies: clean,
+            addedAt: Date(),
+            enabled: true
+        )
+        let saved = PlatformAccountStore.upsert(account)
+        PlatformAccountStore.setCookies(saved.id, clean)
+        LogStore.info("tieba", "网页登录写入账号 \(accountId)")
+        // 昵称能拿到就补上，拿不到不影响签到。
+        Task {
+            if let name = await TiebaDriver.userName(clean), !name.isEmpty {
+                PlatformAccountStore.rename(saved.id, name)
+                LogStore.info("tieba", "读到贴吧昵称 \(name)")
+            }
+        }
+        onFinished(saved.display)
     }
 
     // MARK: 上半部分

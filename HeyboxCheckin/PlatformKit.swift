@@ -82,6 +82,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .bilibili: return ["watch", "manga", "vip", "share"]
         case .mihoyo: return ["bbs", "genshin", "hkrpg", "zzz", "bh3"]
         case .kuro: return ["wuthering", "pgr"]
+        case .tieba: return ["sign"]
         default: return []
         }
     }
@@ -99,6 +100,8 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
             ]
         case .kuro:
             return ["wuthering": "鸣潮", "pgr": "战双"]
+        case .tieba:
+            return ["sign": "贴吧签到"]
         default:
             return [:]
         }
@@ -124,6 +127,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .bilibili: return "B 币"
         case .mihoyo: return "米游币"
         case .kuro: return "星声"
+        case .tieba: return "已签到吧"
         default: return "余额"
         }
     }
@@ -290,6 +294,7 @@ enum PlatformRegistry {
         case .bilibili: return BilibiliDriver()
         case .mihoyo: return MiHoYoDriver()
         case .kuro: return KuroDriver()
+        case .tieba: return TiebaDriver()
         default: return nil
         }
     }

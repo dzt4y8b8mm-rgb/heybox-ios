@@ -42,6 +42,9 @@ struct WebLoginSheet: View {
     /// 账号 id 从哪几个 cookie 里取。
     let accountIdKeys: [String]
     let cookieDomains: [String]
+    /// 账号 id 的自定义算法：贴吧这类凭据本身就是密码的，必须哈希后再当 id。
+    /// 放在 onSuccess 之前，尾随闭包才会稳定绑到 onSuccess。
+    var accountIdBuilder: (([String: String]) -> String?)? = nil
     let onSuccess: ([String: String], String) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -51,6 +54,10 @@ struct WebLoginSheet: View {
     @StateObject private var session = WebLoginSession()
     /// 这个账号已经在列表里了：弹窗提示，关掉后退回「添加账号」页。
     @State private var duplicateId: String?
+    /// 手工粘贴 Cookie：网页登录被风控卡住时的备用入口，上游也留了这条路。
+    @State private var showPaste = false
+    @State private var pasteText = ""
+    @State private var pasteError: String?
 
     var body: some View {
         NavigationStack {
@@ -76,9 +83,16 @@ struct WebLoginSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("粘贴 Cookie") {
+                        pasteError = nil
+                        showPaste = true
+                    }
+                }
             }
             .onAppear { startProbe() }
             .onDisappear { probe?.invalidate() }
+            .sheet(isPresented: $showPaste) { pasteSheet }
             .alert("这个账号已经添加过了", isPresented: Binding(
                 get: { duplicateId != nil },
                 set: { if !$0 { duplicateId = nil } }
@@ -91,6 +105,70 @@ struct WebLoginSheet: View {
                 Text("ID \(duplicateId ?? "") 已经在账号列表里，不会重复添加。要加别的号，关掉后重新点一次登录。")
             }
         }
+    }
+
+    /// 粘贴面板：接受 `k=v; k=v` 或每行一个，多余字符自动忽略。
+    private var pasteSheet: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("在浏览器里登录 \(platform.label)，把 Cookie 整段复制进来。至少要有 \(requiredCookieKeys.joined(separator: " / "))。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+
+                TextEditor(text: $pasteText)
+                    .font(.system(.footnote, design: .monospaced))
+                    .frame(minHeight: 150)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(Color(uiColor: .separator), lineWidth: 1)
+                    )
+
+                if let pasteError {
+                    Text(pasteError).font(.footnote).foregroundStyle(.orange)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            .navigationTitle("粘贴 Cookie")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showPaste = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("确定") { applyPaste() }
+                }
+            }
+        }
+    }
+
+    private func applyPaste() {
+        let cookies = Self.parseCookies(pasteText)
+        guard requiredCookieKeys.contains(where: { !(cookies[$0] ?? "").isEmpty }) else {
+            pasteError = "没找到 \(requiredCookieKeys.joined(separator: " / "))，检查一下是不是复制全了。"
+            return
+        }
+        let derived = accountIdBuilder?(cookies) ?? cookies.accountId(accountIdKeys)
+        guard let accountId = derived, !accountId.isEmpty else {
+            pasteError = "凭据有了，但算不出账号 id，检查是否漏了 \(accountIdKeys.joined(separator: " / "))。"
+            return
+        }
+        showPaste = false
+        commit(cookies: cookies, accountId: accountId)
+    }
+
+    /// `a=1; b=2` 与逐行 `a=1` 两种写法都吃，值里带 `=` 也不截断。
+    static func parseCookies(_ text: String) -> [String: String] {
+        var out: [String: String] = [:]
+        for chunk in text.split(whereSeparator: { $0 == ";" || $0 == "\n" }) {
+            let line = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty, let index = line.firstIndex(of: "=") else { continue }
+            let name = String(line[line.startIndex..<index]).trimmingCharacters(in: .whitespaces)
+            let value = String(line[line.index(after: index)...]).trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty, !value.isEmpty else { continue }
+            out[name] = value
+        }
+        return out
     }
 
     private func startProbe() {
@@ -106,12 +184,16 @@ struct WebLoginSheet: View {
         guard !cookies.isEmpty else { return }
         guard requiredCookieKeys.contains(where: { !(cookies[$0] ?? "").isEmpty }) else { return }
 
-        let accountId = accountIdKeys.compactMap { cookies[$0] }.first { !$0.isEmpty } ?? ""
-        guard !accountId.isEmpty else {
+        let derived = accountIdBuilder?(cookies) ?? cookies.accountId(accountIdKeys)
+        guard let accountId = derived, !accountId.isEmpty else {
             hint = "已读到登录凭据，但还缺账号 id，稍等一下"
             return
         }
+        commit(cookies: cookies, accountId: accountId)
+    }
 
+    /// 读到完整凭据后统一从这里写账号；网页轮询和粘贴 Cookie 两条路都走它。
+    private func commit(cookies: [String: String], accountId: String) {
         // 同一个账号再登一次没有意义，直接告诉用户，别把列表里的旧凭据悄悄覆盖掉。
         let exists = PlatformAccountStore.all().contains {
             $0.platform == platform && $0.accountId == accountId
@@ -132,6 +214,16 @@ struct WebLoginSheet: View {
         dismiss()
     }
 
+}
+
+extension Dictionary where Key == String, Value == String {
+    /// 从 cookie 里挑第一个非空的 id 字段。
+    func accountId(_ keys: [String]) -> String? {
+        for key in keys {
+            if let value = self[key], !value.isEmpty { return value }
+        }
+        return nil
+    }
 }
 
 private struct WebView: UIViewRepresentable {

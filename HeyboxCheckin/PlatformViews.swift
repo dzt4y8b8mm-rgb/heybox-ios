@@ -356,7 +356,7 @@ struct PlatformDetailView: View {
                     if account.platform == .mihoyo {
                         mihoyoLoginCard(account)
                     }
-                    if account.platform == .kuro || account.platform == .mihoyo {
+                    if account.platform == .kuro || account.platform == .mihoyo || account.platform == .tieba {
                         bindingsCard
                     }
 
@@ -427,7 +427,8 @@ struct PlatformDetailView: View {
     private var bindingsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("角色绑定").font(.subheadline.weight(.semibold))
+                Text(platform == .tieba ? "关注贴吧" : "角色绑定")
+                    .font(.subheadline.weight(.semibold))
                 Spacer(minLength: 0)
                 Button {
                     Task { await checkBindings() }
@@ -442,7 +443,9 @@ struct PlatformDetailView: View {
             }
 
             if bindings.isEmpty {
-                Text("点右上角「重新检测」查一下这个账号绑了哪些角色。")
+                Text(platform == .tieba
+                     ? "点右上角「重新检测」查一下这个账号关注了哪些吧。"
+                     : "点右上角「重新检测」查一下这个账号绑了哪些角色。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
@@ -482,7 +485,7 @@ struct PlatformDetailView: View {
         DailyCache.setPlatformDone(account.id, result.done)
         reload()
         record = PlatformRecordStore.today(account: accountId)
-        if account.platform == .kuro || account.platform == .mihoyo {
+        if account.platform == .kuro || account.platform == .mihoyo || account.platform == .tieba {
             await checkBindings()
         }
     }
@@ -515,6 +518,17 @@ struct PlatformDetailView: View {
                     )
                 }
                 bindingsNeedStoken = result.needsStoken
+            case .tieba:
+                let reports = try await TiebaDriver.bindings(account.cookies)
+                bindings = reports.map { report in
+                    BindingRow(
+                        id: "forums",
+                        label: "关注贴吧",
+                        bound: report.bound,
+                        detail: report.detail
+                    )
+                }
+                bindingsNeedStoken = false
             default:
                 bindings = []
                 bindingsNeedStoken = false
@@ -529,7 +543,7 @@ struct PlatformDetailView: View {
         account = PlatformAccountStore.find(accountId)
         record = PlatformRecordStore.today(account: accountId)
         slots = PlatformTaskPrefs.enabledSlots(platform, account: accountId)
-        if let account, account.platform == .kuro || account.platform == .mihoyo {
+        if let account, account.platform == .kuro || account.platform == .mihoyo || account.platform == .tieba {
             Task { await checkBindings() }
         }
     }
@@ -567,18 +581,24 @@ struct PlatformDetailView: View {
     /// 库街区/米游社都没有「余额」接口，上游也只在签到响应里给今日到手数量。
     /// 所以余额为空时不要摆一根横杠，改成显示今天实际拿了多少。
     private var todayGain: Int64 {
-        let key = platform == .kuro ? "goods" : "coin"
-        return record?.rewards[key] ?? 0
+        switch platform {
+        case .kuro: return record?.rewards["goods"] ?? 0
+        case .tieba: return record?.rewards["forums"] ?? 0
+        default: return record?.rewards["coin"] ?? 0
+        }
     }
 
     private var balanceTitle: String {
         if record?.balance != nil { return platform.balanceUnit }
+        // 贴吧签到不产货币，这张卡上只报今天签了多少个吧。
+        if platform == .tieba { return "今日签到" }
         return todayGain > 0 ? "今日获得 · \(platform.balanceUnit)" : platform.balanceUnit
     }
 
     private var balanceText: String {
         if let balance = record?.balance { return "\(balance)" }
-        return todayGain > 0 ? "+\(todayGain)" : "—"
+        guard todayGain > 0 else { return "—" }
+        return platform == .tieba ? "\(todayGain) 个吧" : "+\(todayGain)"
     }
 
     private func balanceCard(_ account: PlatformAccount) -> some View {

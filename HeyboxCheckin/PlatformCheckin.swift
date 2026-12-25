@@ -130,6 +130,9 @@ enum PlatformCheckinService {
         case .kuro:
             let probe = await KuroDriver.probe(account.cookies)
             return (probe, [])
+        case .tieba:
+            let probe = await TiebaDriver.probe(account.cookies)
+            return (probe, [])
         case .bilibili:
             guard let nav = try? await BilibiliDriver.nav(cookies: account.cookies) else {
                 return (.failed("网络异常"), [])
@@ -158,6 +161,8 @@ enum PlatformCheckinService {
             return nav.isLogin ? .ok : .expired
         case .kuro:
             return await KuroDriver.probe(account.cookies)
+        case .tieba:
+            return await TiebaDriver.probe(account.cookies)
         default:
             return .unknown
         }
