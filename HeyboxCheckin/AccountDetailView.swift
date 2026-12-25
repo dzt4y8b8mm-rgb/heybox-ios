@@ -134,8 +134,12 @@ struct AccountDetailView: View {
                     // 「账号」页进来的可以开关；首页进来的只读。
                     if editable {
                         if kind == .sign {
-                            // 签到是每日必做项，不让关：开关照常画在开的位置，锁就画在滑块上。
-                            LockedToggle()
+                            // 签到是每日必做项，不让关：就是一个普通开关停在开的位置，
+                            // 禁用后系统会自动变灰，不用额外挂锁。
+                            Toggle("", isOn: .constant(true))
+                                .labelsHidden()
+                                .tint(Color(.systemGray3))
+                                .disabled(true)
                         } else {
                             Toggle("", isOn: Binding(
                                 get: { isEnabled(kind) },

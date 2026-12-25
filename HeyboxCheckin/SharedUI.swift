@@ -177,40 +177,6 @@ struct WeekStrip: View {
     }
 }
 
-/// 固定开启、不允许关闭的任务用这个：外形就是一个开着的小开关，
-/// 但白色滑块上画着一把小锁，一眼就知道「这项锁住了」。
-/// 系统 Toggle 的滑块塞不进自定义内容，所以只能自绘轨道和滑块。
-struct LockedToggle: View {
-
-    var on: Bool = true
-
-    private let trackWidth: CGFloat = 51
-    private let trackHeight: CGFloat = 31
-    private let knob: CGFloat = 27
-
-    var body: some View {
-        ZStack(alignment: on ? .trailing : .leading) {
-            Capsule()
-                .fill(on ? Color.orange : Color(.systemFill))
-
-            Circle()
-                .fill(.white)
-                .frame(width: knob, height: knob)
-                .overlay {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Color(.systemGray))
-                }
-                .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
-                .padding(2)
-        }
-        .frame(width: trackWidth, height: trackHeight)
-        .opacity(0.8)
-        .accessibilityElement()
-        .accessibilityLabel("这项任务固定执行，不可关闭")
-    }
-}
-
 /// 单个任务的完成标记：完成是勾，没完成是圈。
 /// 任务行右侧的实时状态：正在签到转圈、已签打勾、失败橙叹号、没签空心圈。
 /// 首页一键执行时会逐项写 AppState.stepPhases，这里直接读，所以二级页和首页同步。
