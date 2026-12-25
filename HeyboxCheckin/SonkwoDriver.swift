@@ -44,7 +44,7 @@ struct SonkwoDriver: PlatformDriver {
     /// 账号标识：Cookie 里的 `id`；取不到就用 access_token 的哈希兜底（同样是稳定值）。
     static func accountId(for cookies: [String: String]) -> String? {
         if let id = cookies["id"], !id.isEmpty { return id }
-        return cookies["access_token"].flatMap { String.shortId($0) }
+        return cookies["access_token"].map { AccountHash.short($0) }
     }
 
     // MARK: - 日常
@@ -126,7 +126,7 @@ struct SonkwoDriver: PlatformDriver {
 
         if Self.signedToday(info) {
             LogStore.info("sonkwo", "lastClockInAt 是今天，直接算已签")
-            onStep?("clock_in", .finish)
+            onStep?("clock_in", .done)
             return PlatformRunResult(success: true, summary: "杉果 今日已签到",
                                      tasks: ["clock_in": .finish],
                                      rewards: ["signed": 1], labels: [:], balance: nil,
@@ -137,7 +137,7 @@ struct SonkwoDriver: PlatformDriver {
         do {
             score = try await Self.doClockIn(jar)
         } catch SonkwoError.already {
-            onStep?("clock_in", .finish)
+            onStep?("clock_in", .done)
             return PlatformRunResult(success: true, summary: "杉果 今日已签到",
                                      tasks: ["clock_in": .finish],
                                      rewards: ["signed": 1], labels: [:], balance: nil,
@@ -150,7 +150,7 @@ struct SonkwoDriver: PlatformDriver {
                 do {
                     score = try await Self.doClockIn(jar)
                 } catch SonkwoError.already {
-                    onStep?("clock_in", .finish)
+                    onStep?("clock_in", .done)
                     return PlatformRunResult(success: true, summary: "杉果 今日已签到",
                                              tasks: ["clock_in": .finish],
                                              rewards: ["signed": 1], labels: [:], balance: nil,
@@ -171,7 +171,7 @@ struct SonkwoDriver: PlatformDriver {
             return failure("签到失败：\(error.localizedDescription)")
         }
 
-        onStep?("clock_in", .finish)
+        onStep?("clock_in", .done)
         var rewards: [String: Int64] = ["signed": 1]
         if score > 0 { rewards["beans"] = score }
         LogStore.info("sonkwo", "签到成功 果豆 +\(score)")
@@ -184,18 +184,18 @@ struct SonkwoDriver: PlatformDriver {
 
     // MARK: - 探测
 
-    static func probe(_ cookies: [String: String]) async -> TaskStatus {
-        guard cookies["access_token"]?.isEmpty == false else { return .failed }
+    static func probe(_ cookies: [String: String]) async -> AccountStatus {
+        guard cookies["access_token"]?.isEmpty == false else { return .expired }
         do {
             _ = try await clockInfo(cookies)
-            return .finish
+            return .ok
         } catch SonkwoError.already {
-            return .finish
+            return .ok
         } catch SonkwoError.sessionExpired {
-            if case .ok = await refresh(cookies) { return .finish }
-            return .failed
+            if case .ok = await refresh(cookies) { return .ok }
+            return .expired
         } catch {
-            return .pending
+            return .failed(error.localizedDescription)
         }
     }
 

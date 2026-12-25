@@ -44,7 +44,7 @@ struct NeteaseDriver: PlatformDriver {
     static func accountId(for cookies: [String: String]) -> String? {
         if let id = cookies["userId"], !id.isEmpty, id != "0" { return id }
         if let music = cookies["MUSIC_U"], !music.isEmpty {
-            return String.shortId("netease:\(music)")
+            return AccountHash.short("netease:\(music)")
         }
         return nil
     }
@@ -70,8 +70,8 @@ struct NeteaseDriver: PlatformDriver {
         }
     }
 
-    static func probe(_ cookies: [String: String]) async -> TaskStatus {
-        guard cookies["MUSIC_U"]?.isEmpty == false else { return .failed }
+    static func probe(_ cookies: [String: String]) async -> AccountStatus {
+        guard cookies["MUSIC_U"]?.isEmpty == false else { return .expired }
         do {
             let response = try await PlatformHTTP.postForm(
                 accountURL,
@@ -82,14 +82,14 @@ struct NeteaseDriver: PlatformDriver {
             guard let json = response.json else { return .pending }
             if let account = json["account"] as? [String: Any],
                let id = JsonText.string(account, "id"), id != "0" {
-                return .finish
+                return .ok
             }
             let code = JsonText.int(json, "code") ?? -1
             let message = JsonText.string(json, "message") ?? JsonText.string(json, "msg") ?? ""
-            if code == 301 || code == -462 || message.contains("登录") { return .failed }
-            return .pending
+            if code == 301 || code == -462 || message.contains("登录") { return .expired }
+            return .unknown
         } catch {
-            return .pending
+            return .failed(error.localizedDescription)
         }
     }
 
@@ -134,25 +134,25 @@ struct NeteaseDriver: PlatformDriver {
                     tasks["sign"] = .finish
                     parts.append("今天已签")
                 } else if code == 301 {
-                    tasks["sign"] = .failed
+                    tasks["sign"] = .executed
                     if !response.cookies.isEmpty { refreshed = jar }
                     return PlatformRunResult.failure("网易云登录已过期，请重新登录", expired: true)
                 } else if code == 200 {
                     // 服务端关掉入口时也给 200，只拿 msg 说「暂不支持」：必须看到 point 才算签上
                     let note = JsonText.string(json, "msg") ?? "没有返回成长值"
-                    tasks["sign"] = .failed
+                    tasks["sign"] = .executed
                     parts.append("成长值签到失败：\(note)")
                 } else {
-                    tasks["sign"] = .failed
+                    tasks["sign"] = .executed
                     parts.append("成长值签到失败（code \(code)）")
                 }
             } catch {
                 onStep?("sign", .failed)
-                return PlatformRunResult(success: false, summary: "", tasks: ["sign": .failed],
+                return PlatformRunResult(success: false, summary: "", tasks: ["sign": .executed],
                                          rewards: [:], labels: [:], balance: nil,
                                          error: "签到失败：\(error.localizedDescription)")
             }
-            onStep?("sign", tasks["sign"] == .finish ? .finish : .failed)
+            onStep?("sign", tasks["sign"] == .finish ? .done : .failed)
             try? await Task.sleep(nanoseconds: 600_000_000)
         }
 
@@ -181,13 +181,13 @@ struct NeteaseDriver: PlatformDriver {
                     tasks["yunbei"] = .finish
                     parts.append("云贝已领")
                 } else {
-                    tasks["yunbei"] = .failed
+                    tasks["yunbei"] = .executed
                     parts.append("云贝签到失败（code \(code)）")
                 }
-                onStep?("yunbei", tasks["yunbei"] == .finish ? .finish : .failed)
+                onStep?("yunbei", tasks["yunbei"] == .finish ? .done : .failed)
             } catch {
                 LogStore.warn("netease", "云贝签到异常：\(error.localizedDescription)")
-                tasks["yunbei"] = .failed
+                tasks["yunbei"] = .executed
                 parts.append("云贝签到失败")
                 onStep?("yunbei", .failed)
             }

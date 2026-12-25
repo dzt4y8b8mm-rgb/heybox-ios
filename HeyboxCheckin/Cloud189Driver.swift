@@ -230,7 +230,7 @@ struct Cloud189Driver: PlatformDriver {
         } else {
             summary = "天翼云盘 签到成功"
         }
-        onStep?("sign", .finish)
+        onStep?("sign", .done)
         LogStore.info("cloud189", summary)
         return PlatformRunResult(success: true,
                                  summary: summary,
@@ -243,14 +243,14 @@ struct Cloud189Driver: PlatformDriver {
                                  refreshedCookies: refreshed)
     }
 
-    static func probe(_ cookies: [String: String]) async -> TaskStatus {
+    static func probe(_ cookies: [String: String]) async -> AccountStatus {
         guard cookies[keyAccess]?.isEmpty == false || cookies[keyRefresh]?.isEmpty == false else {
-            return .failed
+            return .expired
         }
         switch await openSession(cookies) {
-        case .ok: return .finish
-        case .rejected: return .failed
-        case .unreachable: return .pending
+        case .ok: return .ok
+        case .rejected: return .expired
+        case .unreachable(let message, _): return .failed(message)
         }
     }
 

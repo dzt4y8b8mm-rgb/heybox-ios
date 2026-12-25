@@ -203,6 +203,14 @@ extension String {
     }
 }
 
+/// 账号标识的稳定派生：不把凭据明文写进账号列表。
+enum AccountHash {
+    static func short(_ text: String) -> String {
+        let digest = SHA256.hash(data: Data(text.utf8))
+        return String(digest.map { String(format: "%02x", $0) }.joined().prefix(16))
+    }
+}
+
 // MARK: - 账号存储
 
 enum PlatformAccountStore {

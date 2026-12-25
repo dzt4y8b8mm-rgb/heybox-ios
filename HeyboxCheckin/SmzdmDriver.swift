@@ -58,7 +58,7 @@ struct SmzdmDriver: PlatformDriver {
     static func accountId(for cookies: [String: String]) -> String? {
         if let id = knownUserId(cookies) { return id }
         if let sess = cookies["sess"], !sess.isEmpty {
-            return String.shortId("smzdm:\(sess)")
+            return AccountHash.short("smzdm:\(sess)")
         }
         return nil
     }
@@ -190,7 +190,7 @@ struct SmzdmDriver: PlatformDriver {
             refreshed = merged
         }
 
-        onStep?("checkin", .finish)
+        onStep?("checkin", .done)
         LogStore.info("smzdm", "签到结果：\(summary)")
         return PlatformRunResult(success: true,
                                  summary: summary,
@@ -205,11 +205,11 @@ struct SmzdmDriver: PlatformDriver {
 
     // MARK: - 探测
 
-    static func probe(_ cookies: [String: String]) async -> TaskStatus {
+    static func probe(_ cookies: [String: String]) async -> AccountStatus {
         switch await profileState(cookies) {
-        case .ok: return .finish
-        case .invalid: return .failed
-        case .unavailable: return .pending
+        case .ok: return .ok
+        case .invalid: return .expired
+        case .unavailable(let message): return .failed(message)
         }
     }
 

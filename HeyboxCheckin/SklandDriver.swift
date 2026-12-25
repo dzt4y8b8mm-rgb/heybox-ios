@@ -275,7 +275,7 @@ struct SklandDriver: PlatformDriver {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
             done += gameDone
-            states[game.rawValue] = gameDone > 0 ? .finish : .failed
+            states[game.rawValue] = gameDone > 0 ? .finish : .executed
             if gameDone > 0 {
                 anySuccess = true
                 var text = "\(game.label) \(gameDone)/\(roles.count)"
@@ -295,7 +295,7 @@ struct SklandDriver: PlatformDriver {
         guard anySuccess else {
             return PlatformRunResult.failure("签到失败：" + parts.joined(separator: " · "))
         }
-        onStep?(games.first?.rawValue ?? "arknights", .finish)
+        onStep?(games.first?.rawValue ?? "arknights", .done)
         return PlatformRunResult(success: true,
                                  summary: String(parts.joined(separator: " · ").prefix(200)),
                                  tasks: states,
@@ -307,23 +307,23 @@ struct SklandDriver: PlatformDriver {
                                  refreshedCookies: nil)
     }
 
-    static func probe(_ cookies: [String: String]) async -> TaskStatus {
+    static func probe(_ cookies: [String: String]) async -> AccountStatus {
         let cred = cookies["cred"] ?? ""
         let token = cookies["token"] ?? ""
-        guard !cred.isEmpty, !token.isEmpty else { return .failed }
+        guard !cred.isEmpty, !token.isEmpty else { return .expired }
         do {
             _ = try await fetchBindings(cred: cred, token: token)
-            return .finish
+            return .ok
         } catch SklandError.sessionExpired {
             if let oauth = cookies["oauth_token"], !oauth.isEmpty,
                let fresh = await exchangeCred(oauth: oauth) {
                 if (try? await fetchBindings(cred: fresh.cred, token: fresh.signToken)) != nil {
-                    return .finish
+                    return .ok
                 }
             }
-            return .failed
+            return .expired
         } catch {
-            return .pending
+            return .failed(error.localizedDescription)
         }
     }
 
