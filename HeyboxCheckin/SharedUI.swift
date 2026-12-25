@@ -177,6 +177,28 @@ struct WeekStrip: View {
     }
 }
 
+/// 二级页进出时记账，让底部导航栏知道该收起还是滑出来。
+/// 每个页面实例只记一次，避免 sheet 关闭后重复记账把层数算高。
+struct DetailDepthTracker: ViewModifier {
+
+    @EnvironmentObject private var state: AppState
+    @State private var counted = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard !counted else { return }
+                counted = true
+                state.detailDepth += 1
+            }
+            .onDisappear {
+                guard counted else { return }
+                counted = false
+                state.detailDepth = max(0, state.detailDepth - 1)
+            }
+    }
+}
+
 /// 单个任务的完成标记：完成是勾，没完成是圈。
 /// 任务行右侧的实时状态：正在签到转圈、已签打勾、失败橙叹号、没签空心圈。
 /// 首页一键执行时会逐项写 AppState.stepPhases，这里直接读，所以二级页和首页同步。
