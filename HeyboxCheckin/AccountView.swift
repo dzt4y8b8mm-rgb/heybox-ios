@@ -282,7 +282,7 @@ struct AccountView: View {
         EmptyStateCard(
             icon: "person.crop.circle.badge.plus",
             title: "还没有账号",
-            message: "小黑盒用手机号验证码；哔哩哔哩、米游社用扫码。米游社要跑游戏签到的，再网页登录一次。",
+            message: "小黑盒、库街区用手机号验证码；哔哩哔哩、米游社用扫码。米游社要跑游戏签到的，再网页登录一次。",
             actionTitle: "添加账号"
         ) {
             showAdd = true
@@ -408,6 +408,9 @@ struct AddAccountView: View {
     @State private var showWebLogin = false
     @State private var phone = ""
     @State private var code = ""
+    /// 库街区走自己的短信通道，和上面小黑盒的两个输入框互不串值。
+    @State private var kuroPhone = ""
+    @State private var kuroCode = ""
     @State private var busy = false
     @State private var message: String?
     @State private var isError = false
@@ -426,6 +429,8 @@ struct AddAccountView: View {
                         bilibiliPanel
                     } else if platform == .mihoyo {
                         mihoyoPanel
+                    } else if platform == .kuro {
+                        kuroPanel
                     }
 
                     if let message {
@@ -493,6 +498,8 @@ struct AddAccountView: View {
                 pickerRow(.bilibili)
                 Divider().padding(.leading, 44)
                 pickerRow(.mihoyo)
+                Divider().padding(.leading, 44)
+                pickerRow(.kuro)
             }
             .background(Color(.secondarySystemBackground))
             .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -503,7 +510,7 @@ struct AddAccountView: View {
     private func pickerRow(_ kind: PlatformKind) -> some View {
         Button {
             guard kind.available else {
-                message = "\(kind.label) 还在移植中，现在支持小黑盒、哔哩哔哩、米游社。"
+                message = "\(kind.label) 还在移植中，现在支持小黑盒、哔哩哔哩、米游社、库街区。"
                 isError = true
                 return
             }
@@ -607,6 +614,109 @@ struct AddAccountView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: - 库街区
+
+    private var kuroPanel: some View {
+        VStack(spacing: 14) {
+            Text("用库街区账号手机号收验证码登录。登录后按绑定的角色签到：鸣潮、战双各算一项，没绑角色的那项自动跳过、不计入完成度。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            TextField("手机号", text: $kuroPhone)
+                .keyboardType(.numberPad)
+                .textContentType(.telephoneNumber)
+                .padding(12)
+                .background(Color(.secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            SecondaryButton("获取验证码", enabled: !busy) {
+                Task { await requestKuroCode() }
+            }
+
+            TextField("短信验证码", text: $kuroCode)
+                .keyboardType(.numberPad)
+                .textContentType(.oneTimeCode)
+                .padding(12)
+                .background(Color(.secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            PrimaryButton("登录并添加", enabled: !busy) {
+                Task { await verifyKuro() }
+            }
+
+            Text("偶尔会要求人机验证，遇到就等几分钟再试一次。\n\n登录后默认执行：鸣潮、战双的月度签到。这两项都是「今天签过就跳过」，重复点一键执行不会多领。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func requestKuroCode() async {
+        let phone = kuroPhone.trimmingCharacters(in: .whitespaces)
+        guard phone.count >= 11 else {
+            message = "手机号要填 11 位"
+            isError = true
+            return
+        }
+        busy = true
+        isError = false
+        message = "正在发送验证码…"
+        defer { busy = false }
+        switch await KuroDriver.requestSms(phone: phone) {
+        case .sent:
+            message = "验证码已发出，收到后填在下面"
+            isError = false
+        case .needCaptcha:
+            message = "库街区这次要求人机验证，App 里过不了。等几分钟再点一次，通常就放行了。"
+            isError = true
+        case .failed(let text):
+            message = text
+            isError = true
+        }
+    }
+
+    private func verifyKuro() async {
+        let phone = kuroPhone.trimmingCharacters(in: .whitespaces)
+        let sms = kuroCode.trimmingCharacters(in: .whitespaces)
+        guard phone.count >= 11, !sms.isEmpty else {
+            message = "手机号和验证码都要填"
+            isError = true
+            return
+        }
+        busy = true
+        isError = false
+        defer { busy = false }
+        do {
+            let payload = try await KuroDriver.login(phone: phone, code: sms)
+            kuroCode = ""
+            let exists = PlatformAccountStore.all().contains {
+                $0.platform == .kuro && $0.accountId == payload.accountId
+            }
+            if exists {
+                message = "这个账号已经添加过了"
+                isError = true
+                duplicateId = payload.accountId
+                return
+            }
+            let account = PlatformAccount(
+                platform: .kuro,
+                accountId: payload.accountId,
+                displayName: payload.displayName ?? "库街区 \(payload.accountId)",
+                cookies: payload.cookies,
+                addedAt: Date(),
+                enabled: true
+            )
+            let saved = PlatformAccountStore.upsert(account)
+            PlatformAccountStore.setCookies(saved.id, payload.cookies)
+            LogStore.info("kuro", "短信登录写入账号 \(payload.accountId)")
+            finish(saved.display, delay: 1.2)
+        } catch {
+            message = error.localizedDescription
+            isError = true
         }
     }
 

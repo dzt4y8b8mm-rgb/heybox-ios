@@ -1,0 +1,408 @@
+import Foundation
+import CryptoKit
+
+/// 库街区协议层：短信验证码登录（H5 通道）+ 鸣潮 / 战双 的月度签到。
+///
+/// 和上游 Android 版一致：登录态是 H5 登录接口换回来的 `token`，
+/// 之后每个请求都带 `token` 头 + `source: h5`。
+/// 签到是鸣潮的月度活动，先 `initSignInV2` 看今天签没签，没签再按月份提交 `signInV2`。
+/// 不做 App 端签名（上游也没做）。
+struct KuroDriver: PlatformDriver {
+
+    static let platform: PlatformKind = .kuro
+
+    static let api = "https://api.kurobbs.com"
+
+    /// 上游同款 UA：接口按 h5 通道走，UA 里带库街区客户端标识。
+    static let ua = "Mozilla/5.0 (Linux; Android 13; 2211133C Build/TKQ1.220905.001; wv) "
+        + "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 "
+        + "Chrome/114.0.5735.131 Mobile Safari/537.36 Kuro/1.0.9 KuroGameBox/1.0.9"
+
+    struct Game {
+        /// 任务槽 id，和 PlatformKind.taskSlots 里的一致。
+        let slot: String
+        let label: String
+        let gameId: String
+        /// 服务端没带 goodsName 时的兜底单位。
+        let unit: String
+    }
+
+    /// 能签的两款游戏；gameId 由接口侧定义，别自己编。
+    static let games: [Game] = [
+        Game(slot: "wuthering", label: "鸣潮", gameId: "3", unit: "星声"),
+        Game(slot: "pgr", label: "战双", gameId: "2", unit: "螺母"),
+    ]
+
+    // MARK: - 错误
+
+    enum KuroError: LocalizedError {
+        case message(String)
+        case sessionExpired
+
+        var errorDescription: String? {
+            switch self {
+            case .message(let text): return text
+            case .sessionExpired: return "登录已过期，请重新登录库街区"
+            }
+        }
+    }
+
+    private static let codeLoginExpired = [220, 230]
+    private static let codeAlready = 1511
+    private static let codeActivityEnded = 1505
+
+    // MARK: - 登录
+
+    enum SmsResult {
+        case sent
+        case needCaptcha
+        case failed(String)
+    }
+
+    struct LoginPayload {
+        var cookies: [String: String]
+        var accountId: String
+        var displayName: String?
+    }
+
+    private static var authHeaders: [String: String] {
+        [
+            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+            "source": "h5",
+            "User-Agent": ua,
+            "Referer": "https://www.kurobbs.com/",
+        ]
+    }
+
+    private static func code(of json: [String: Any]) -> Int {
+        (json["code"] as? NSNumber)?.intValue ?? -1
+    }
+
+    /// String 或数字都当字符串读：接口里 userId / roleId 这两种类型都出现过。
+    private static func text(_ value: Any?) -> String {
+        switch value {
+        case let text as String: return text
+        case let number as NSNumber: return number.stringValue
+        default: return ""
+        }
+    }
+
+    /// 第一步：发短信验证码。
+    static func requestSms(phone: String) async -> SmsResult {
+        do {
+            let response = try await PlatformHTTP.postForm(
+                "\(api)/user/getSmsCodeForH5",
+                form: ["mobile": phone, "geeTestData": ""],
+                headers: authHeaders
+            )
+            let json = response.jsonObject
+            let success = (json["success"] as? Bool) ?? true
+            guard code(of: json) == 200, success else {
+                let message = text(json["msg"])
+                return .failed(message.isEmpty ? "发送验证码失败" : message)
+            }
+            if let data = json["data"] as? [String: Any], (data["geeTest"] as? Bool) == true {
+                return .needCaptcha
+            }
+            return .sent
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    /// 第二步：用验证码换 token。
+    static func login(phone: String, code smsCode: String) async throws -> LoginPayload {
+        let response = try await PlatformHTTP.postForm(
+            "\(api)/user/loginForH5",
+            form: ["mobile": phone, "code": smsCode],
+            headers: authHeaders
+        )
+        let json = response.jsonObject
+        let success = (json["success"] as? Bool) ?? true
+        guard code(of: json) == 200, success else {
+            let message = text(json["msg"])
+            throw KuroError.message(message.isEmpty ? "验证码不正确或已过期" : message)
+        }
+        guard let data = json["data"] as? [String: Any] else {
+            throw KuroError.message("库街区登录返回不完整")
+        }
+        let token = text(data["token"])
+        guard !token.isEmpty else {
+            throw KuroError.message("库街区没有返回登录令牌")
+        }
+        let userId = text(data["userId"])
+        var cookies: [String: String] = ["token": token]
+        if !userId.isEmpty { cookies["user_id"] = userId }
+        // 网页端会带这个头，没有真实值时给一个随机值，不伪造 devcode。
+        cookies["distinct_id"] = UUID().uuidString
+
+        let fallbackId = Self.md5Prefix(token)
+        let name = text(data["userName"])
+        return LoginPayload(
+            cookies: cookies,
+            accountId: userId.isEmpty ? fallbackId : userId,
+            displayName: name.isEmpty ? nil : name
+        )
+    }
+
+    private static func md5Prefix(_ text: String) -> String {
+        Insecure.MD5.hash(data: Data(text.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
+            .prefix(16)
+            .description
+    }
+
+    // MARK: - 扫码（库街区没有这条通道）
+
+    func generateQR() async throws -> (url: String, key: String) {
+        throw KuroError.message("库街区用短信验证码登录，没有扫码通道")
+    }
+
+    func pollQR(key: String) async throws -> QrPoll {
+        .failed("库街区没有扫码登录")
+    }
+
+    // MARK: - 日常
+
+    func runDaily(
+        _ account: PlatformAccount,
+        options: Set<String>,
+        onStep: (@Sendable (String, TaskStatus) -> Void)?
+    ) async -> PlatformRunResult {
+        let cookies = account.cookies
+        let token = cookies["token"] ?? ""
+        guard !token.isEmpty else {
+            return .failure("缺少库街区登录令牌，请重新登录", expired: true)
+        }
+        let userId = cookies["user_id"] ?? ""
+        let devCode = cookies["devcode"] ?? ""
+        let distinct = cookies["distinct_id"] ?? ""
+
+        let picked = Self.games.filter { options.contains($0.slot) }
+        guard !picked.isEmpty else {
+            return .failure("没有选择要签到的游戏")
+        }
+
+        var tasks: [String: PlatformTaskState] = [:]
+        var notes: [String] = []
+        var rewards: [String: Int64] = [:]
+        var signed = 0
+        var anySuccess = false
+        var networkError = false
+
+        for game in picked {
+            onStep?(game.slot, .running)
+            do {
+                switch try await Self.signGame(
+                    game,
+                    token: token,
+                    userId: userId,
+                    devCode: devCode,
+                    distinct: distinct
+                ) {
+                case .done(let already, let summary, let goods):
+                    tasks[game.slot] = .finish
+                    onStep?(game.slot, .done)
+                    signed += 1
+                    anySuccess = true
+                    notes.append(summary)
+                    if goods > 0 { rewards["goods_\(game.slot)"] = goods }
+                    _ = already
+                case .noRole:
+                    // 没绑角色 = 这项今天跑不了，不算失败、也不算进分母。
+                    tasks[game.slot] = .skip
+                    onStep?(game.slot, .skipped)
+                    notes.append("\(game.label) 无角色")
+                }
+            } catch KuroError.sessionExpired {
+                return .failure("登录已过期，请重新登录库街区", expired: true)
+            } catch let error as KuroError {
+                tasks[game.slot] = .executed
+                onStep?(game.slot, .failed)
+                notes.append(error.errorDescription ?? "\(game.label) 失败")
+            } catch {
+                networkError = true
+                tasks[game.slot] = .executed
+                onStep?(game.slot, .failed)
+                notes.append("\(game.label) 网络异常")
+            }
+        }
+
+        if signed > 0 { rewards["signed"] = Int64(signed) }
+        guard anySuccess else {
+            return networkError
+                ? .failure("签到失败：网络异常，连不上库街区")
+                : .failure(notes.isEmpty ? "签到失败" : notes.joined(separator: " · "))
+        }
+        return PlatformRunResult(
+            success: true,
+            summary: notes.joined(separator: " · "),
+            tasks: tasks,
+            rewards: rewards
+        )
+    }
+
+    private enum GameOutcome {
+        case done(already: Bool, summary: String, goods: Int64)
+        case noRole
+    }
+
+    /// 签一个游戏：读角色 → 看今天签没签 → 没签就提交。
+    private static func signGame(
+        _ game: Game,
+        token: String,
+        userId: String,
+        devCode: String,
+        distinct: String
+    ) async throws -> GameOutcome {
+        let rolesJSON = try await send(
+            "/gamer/role/list",
+            form: ["gameId": game.gameId],
+            token: token,
+            devCode: devCode,
+            distinct: distinct
+        )
+        try checkCode(rolesJSON)
+
+        let roles: [[String: Any]] = {
+            if let list = rolesJSON["data"] as? [[String: Any]] { return list }
+            if let nested = (rolesJSON["data"] as? [String: Any])?["data"] as? [[String: Any]] { return nested }
+            return []
+        }()
+        let mine = roles.filter { item in
+            let gid = text(item["gameId"])
+            return gid.isEmpty || gid == game.gameId
+        }
+        let role = mine.first { ($0["isDefault"] as? Bool) == true } ?? mine.first
+
+        let serverId = text(role?["serverId"])
+        let roleId = text(role?["roleId"])
+        let boundUserId = text(role?["userId"]).isEmpty ? userId : text(role?["userId"])
+        guard !serverId.isEmpty, !roleId.isEmpty, !boundUserId.isEmpty else {
+            return .noRole
+        }
+
+        let base = [
+            "gameId": game.gameId,
+            "serverId": serverId,
+            "roleId": roleId,
+            "userId": boundUserId,
+        ]
+
+        let before = try await send(
+            "/encourage/signIn/initSignInV2",
+            form: base,
+            token: token,
+            devCode: devCode,
+            distinct: distinct
+        )
+        try checkCode(before)
+        guard let info = before["data"] as? [String: Any] else {
+            throw KuroError.message("库街区没有返回\(game.label)签到状态，稍后再试")
+        }
+        if (info["isSigIn"] as? Bool) == true {
+            return .done(already: true, summary: "\(game.label) 今日已签到", goods: 0)
+        }
+        guard info["isSigIn"] != nil else {
+            throw KuroError.message("库街区没有返回\(game.label)签到状态，稍后再试")
+        }
+
+        var form = base
+        form["reqMonth"] = month(of: info)
+
+        let signed = try await send(
+            "/encourage/signIn/v2",
+            form: form,
+            token: token,
+            devCode: devCode,
+            distinct: distinct
+        )
+        if code(of: signed) == codeAlready {
+            return .done(already: true, summary: "\(game.label) 今日已签到", goods: 0)
+        }
+        try checkCode(signed)
+
+        let today = (signed["data"] as? [String: Any])?["todayList"] as? [String: Any]
+        let goods = (today?["goodsNum"] as? NSNumber)?.int64Value ?? 0
+        let goodsName = text(today?["goodsName"]).isEmpty ? game.unit : text(today?["goodsName"])
+        let summary = goods > 0 ? "\(game.label) \(goodsName) ×\(goods)" : "\(game.label) 签到成功"
+        return .done(already: false, summary: summary, goods: goods)
+    }
+
+    /// 只读探测登录态：角色列表接口会走统一的 220 / 230 过期码。
+    static func probe(_ cookies: [String: String]) async -> AccountStatus {
+        let token = cookies["token"] ?? ""
+        guard !token.isEmpty else { return .expired }
+        do {
+            let json = try await send(
+                "/gamer/role/list",
+                form: ["gameId": games[0].gameId],
+                token: token,
+                devCode: cookies["devcode"] ?? "",
+                distinct: cookies["distinct_id"] ?? ""
+            )
+            try checkCode(json)
+            return .ok
+        } catch KuroError.sessionExpired {
+            return .expired
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    // MARK: - 请求
+
+    private static func send(
+        _ path: String,
+        form: [String: String],
+        token: String,
+        devCode: String,
+        distinct: String
+    ) async throws -> [String: Any] {
+        var headers = [
+            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+            "token": token,
+            "source": "h5",
+            "User-Agent": ua,
+            "Referer": "https://www.kurobbs.com/",
+        ]
+        if !devCode.isEmpty { headers["devCode"] = devCode }
+        if !distinct.isEmpty { headers["distinct_id"] = distinct }
+        let response = try await PlatformHTTP.postForm("\(api)\(path)", form: form, headers: headers)
+        return response.jsonObject
+    }
+
+    /// 统一错误码：登录失效、活动过期、风控各给出可读结果。
+    private static func checkCode(_ json: [String: Any]) throws {
+        let value = code(of: json)
+        if codeLoginExpired.contains(value) { throw KuroError.sessionExpired }
+        if value == 200 || value == 0 { return }
+        let raw = text(json["msg"]).isEmpty ? text(json["message"]) : text(json["msg"])
+        if value == codeActivityEnded {
+            throw KuroError.message("本月签到活动已结束")
+        }
+        if ["验证码", "人机验证", "安全验证", "频繁", "风控"].contains(where: { raw.contains($0) }) {
+            throw KuroError.message("库街区要求人工验证：\(raw)")
+        }
+        throw KuroError.message(raw.isEmpty ? "库街区返回 code \(value)" : raw)
+    }
+
+    /// 月份取活动开始 / 服务器时间的月份（MM）；取不到用本机月份。
+    private static func month(of info: [String: Any]) -> String {
+        for key in ["eventStartTimes", "nowServerTimes"] {
+            let raw = text(info[key])
+            guard raw.count >= 7 else { continue }
+            let start = raw.index(raw.startIndex, offsetBy: 5)
+            let end = raw.index(start, offsetBy: 2)
+            let month = String(raw[start..<end])
+            if month.range(of: "^(0[1-9]|1[0-2])$", options: .regularExpression) != nil {
+                return month
+            }
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let value = calendar.component(.month, from: Date())
+        return String(format: "%02d", value)
+    }
+}

@@ -40,7 +40,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
     /// 这个平台在 iOS 版里是否已经能登录 + 跑日常。
     var available: Bool {
         switch self {
-        case .heybox, .bilibili, .mihoyo: return true
+        case .heybox, .bilibili, .mihoyo, .kuro: return true
         default: return false
         }
     }
@@ -81,6 +81,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .heybox: return ["sign", "1", "31", "19"]
         case .bilibili: return ["watch", "manga", "vip", "share"]
         case .mihoyo: return ["bbs", "genshin", "hkrpg", "zzz", "bh3"]
+        case .kuro: return ["wuthering", "pgr"]
         default: return []
         }
     }
@@ -96,6 +97,8 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
                 "bbs": "社区打卡", "genshin": "原神", "hkrpg": "崩铁",
                 "zzz": "绝区零", "bh3": "崩坏3"
             ]
+        case .kuro:
+            return ["wuthering": "鸣潮", "pgr": "战双"]
         default:
             return [:]
         }
@@ -120,6 +123,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .heybox: return "H 币"
         case .bilibili: return "B 币"
         case .mihoyo: return "米游币"
+        case .kuro: return "星声"
         default: return "余额"
         }
     }
@@ -285,6 +289,7 @@ enum PlatformRegistry {
         switch platform {
         case .bilibili: return BilibiliDriver()
         case .mihoyo: return MiHoYoDriver()
+        case .kuro: return KuroDriver()
         default: return nil
         }
     }
