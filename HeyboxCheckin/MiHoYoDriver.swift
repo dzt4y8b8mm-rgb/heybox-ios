@@ -392,6 +392,8 @@ struct MiHoYoDriver: PlatformDriver {
                 anySuccess = true
                 tasks["bbs"] = .finish
                 onStep?("bbs", .done)
+                // 这一项跑通了，之前记的「要补 stoken」就该撤掉，不要再提示。
+                MiHoYoStokenNeed.clear(account.id)
                 if already {
                     notes.append("社区打卡 今日已打卡")
                 } else if points > 0 {
@@ -403,6 +405,8 @@ struct MiHoYoDriver: PlatformDriver {
                 tasks["bbs"] = .waiting
                 onStep?("bbs", .failed)
                 notes.append("社区打卡 需要扫码补 stoken")
+                // 记下来，首页才能马上把「去扫码」的入口亮出来。
+                MiHoYoStokenNeed.mark(account.id)
             case .failed(let message):
                 tasks["bbs"] = .executed
                 onStep?("bbs", .failed)
@@ -427,6 +431,7 @@ struct MiHoYoDriver: PlatformDriver {
     }
 
     /// 网页登录给的 v2 字段补齐成签到接口认的老字段。
+    /// 今天这个号被判过「要补 stoken」就记一笔，下次打开 App 才知道该提示。
     static func normalize(_ cookies: [String: String]) -> [String: String] {
         var out = cookies.filter { !$0.value.isEmpty }
         let ltoken = cookies["ltoken"] ?? cookies["ltoken_v2"]
@@ -644,5 +649,62 @@ struct MiHoYoDriver: PlatformDriver {
         case let value as NSNumber: return value.stringValue
         default: return ""
         }
+    }
+}
+
+
+/// 「这个米游社号需要扫码补 stoken」这件事只在失败那一刻知道，
+/// 所以按账号存一个当天标记，首页据此直接把扫码入口亮出来。
+enum MiHoYoStokenNeed {
+
+    private static func key(_ accountId: String) -> String { "mihoyo-need-stoken-\(accountId)" }
+
+    static func mark(_ accountId: String) {
+        UserDefaults.standard.set(Date(), forKey: key(accountId))
+    }
+
+    static func clear(_ accountId: String) {
+        UserDefaults.standard.removeObject(forKey: key(accountId))
+    }
+
+    /// 压根没有 stoken，或者今天被判过需要补，都算要提示。
+    static func needs(_ account: PlatformAccount) -> Bool {
+        guard account.platform == .mihoyo else { return false }
+        let cookies = MiHoYoDriver.normalize(account.cookies)
+        let stoken = cookies["stoken"] ?? cookies["stoken_v2"] ?? ""
+        let ltoken = cookies["ltoken"] ?? cookies["ltoken_v2"] ?? ""
+        // 连 stoken 和 ltoken 都没有：肯定要补一次。
+        if stoken.isEmpty && ltoken.isEmpty { return true }
+        // 否则只看有没有被判定失败过。这个标记不按天过期：stoken 不会自己好，
+        // 没补上就一直提示，补上（或签到跑通）才清掉。网页登录只给 ltoken 的号本来就有 ltoken，不会被催。
+        return UserDefaults.standard.object(forKey: key(account.id)) != nil
+    }
+
+    /// 扫码页已经把账号写进存储了：同号就合并凭据并保留备注，异号就撤掉刚加的那条。
+    @discardableResult
+    static func mergeScanned(into before: PlatformAccount) -> (ok: Bool, message: String) {
+        let scoped = PlatformAccountStore.all().filter { $0.platform == .mihoyo }
+        if let fresh = scoped.first(where: { $0.id == before.id }) {
+            var merged = before
+            merged.cookies = MiHoYoDriver.merge(before.cookies, with: fresh.cookies)
+            PlatformAccountStore.upsert(merged)
+            PlatformAccountStore.setCookies(merged.id, merged.cookies)
+            clear(before.id)
+            let cookies = MiHoYoDriver.normalize(merged.cookies)
+            let hasLToken = !(cookies["ltoken"] ?? cookies["ltoken_v2"] ?? "").isEmpty
+            let message = hasLToken
+                ? "已补上 stoken 和 ltoken，社区打卡和游戏签到都能跑了"
+                : "已补上 stoken；没换到 ltoken，游戏签到还得网页登录一次"
+            LogStore.info("mihoyo", "补登录成功 \(before.accountId) 有 ltoken=\(hasLToken)")
+            return (true, message)
+        }
+
+        let strays = scoped.filter { $0.id != before.id && $0.addedAt > Date().addingTimeInterval(-120) }
+        for stray in strays {
+            PlatformAccountStore.remove(stray.id)
+            PlatformTaskPrefs.remove(stray.id)
+        }
+        LogStore.warn("mihoyo", "补登录扫到别的账号，撤掉 \(strays.count) 条临时记录")
+        return (false, "扫的是另一个米游社账号，和这个号不一样，这次没改动。要新增账号请回账号页点「+」。")
     }
 }

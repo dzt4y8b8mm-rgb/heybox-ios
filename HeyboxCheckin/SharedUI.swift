@@ -178,6 +178,44 @@ struct WeekStrip: View {
 }
 
 /// 单个任务的完成标记：完成是勾，没完成是圈。
+/// 任务行右侧的实时状态：正在签到转圈、已签打勾、失败橙叹号、没签空心圈。
+/// 首页一键执行时会逐项写 AppState.stepPhases，这里直接读，所以二级页和首页同步。
+struct TaskStateMark: View {
+
+    /// 这一项此刻的阶段（nil 表示今天没跑过）。
+    let phase: TaskStatus?
+    /// 今天是否已经确认完成（服务端或本地记录）。
+    let done: Bool
+    /// 这一项是否参与今天的签到。关掉的项画一道横线，不画空心圈，免得误读成「还没签」。
+    var enabled: Bool = true
+
+    var body: some View {
+        Group {
+            if !enabled {
+                Image(systemName: "minus.circle")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color(.tertiaryLabel))
+            } else if phase == .running {
+                ProgressView().controlSize(.mini)
+            } else if phase == .failed {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.orange)
+            } else if done || phase == .done || phase == .skipped {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.green)
+            } else {
+                Image(systemName: "circle")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color(.tertiaryLabel))
+            }
+        }
+        // 固定宽度，四种状态切换时右边的内容不会左右跳。
+        .frame(width: 20)
+    }
+}
+
 struct TaskMark: View {
     let done: Bool
     var size: CGFloat = 12

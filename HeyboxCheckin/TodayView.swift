@@ -5,6 +5,7 @@ import SwiftUI
 struct TodayView: View {
 
     @EnvironmentObject private var state: AppState
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var accounts: [StoredAccount] = []
     @State private var records: [DayRecord] = []
@@ -15,6 +16,8 @@ struct TodayView: View {
     @State private var pendingAdded: String?
     @State private var addedName: String?
     @State private var message: String?
+    /// 点「去扫码」时选中的米游社账号，非 nil 就弹扫码页。
+    @State private var stokenTarget: PlatformAccount?
 
     var body: some View {
         NavigationStack {
@@ -22,6 +25,10 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     header
                     progressCard
+
+                    ForEach(stokenNeeds) { account in
+                        stokenCard(account)
+                    }
 
                     if accounts.isEmpty && platformAccounts.isEmpty {
                         emptyCard
@@ -99,6 +106,20 @@ struct TodayView: View {
             }
             .onChange(of: state.recordVersion) { _ in
                 records = RecordStore.all()
+            }
+            .sheet(item: $stokenTarget) { account in
+                QRLoginSheet(platform: .mihoyo, allowsExisting: true) {
+                    let result = MiHoYoStokenNeed.mergeScanned(into: account)
+                    message = result.message
+                    reload()
+                    state.accountVersion += 1
+                    Task { await fullRefresh() }
+                }
+            }
+            .onChange(of: scenePhase) { phase in
+                // 快捷指令在后台跑完会写「要补 stoken」的标记，回前台先把本地状态重读一遍，
+                // 不用用户手动下拉刷新才看到提示。
+                if phase == .active { reload() }
             }
             .sheet(isPresented: $showAdd, onDismiss: {
                 if let name = pendingAdded {
@@ -220,6 +241,55 @@ struct TodayView: View {
         }
         .padding(18)
         .background(CardStyle.background)
+    }
+
+    /// 需要补 stoken 的米游社账号（启用中的）。
+    private var stokenNeeds: [PlatformAccount] {
+        enabledPlatformAccounts.filter { MiHoYoStokenNeed.needs($0) }
+    }
+
+    /// 首页最显眼的一条提示：直接说明哪个号、为什么、点哪里。
+    private func stokenCard(_ account: PlatformAccount) -> some View {
+        Button {
+            stokenTarget = account
+        } label: {
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: "qrcode.viewfinder")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Palette.accent)
+                    .frame(width: 38, height: 38)
+                    .background(Palette.accent.opacity(0.14),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("米游社 · \(account.display) 要补 stoken")
+                        .font(.subheadline.weight(.semibold))
+                    Text("社区打卡已经掉线，游戏签到也受影响。点右边直接扫码，扫完就继续。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 6)
+
+                Text("去扫码")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Palette.accent, in: Capsule())
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.accent.opacity(0.08))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(Palette.accent.opacity(0.35), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - 空态

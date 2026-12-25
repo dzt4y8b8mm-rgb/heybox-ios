@@ -472,17 +472,17 @@ struct PlatformDetailView: View {
     private func taskRow(_ account: PlatformAccount, slot: String) -> some View {
         let enabled = enabledSlots.contains(slot)
         let phase = state.stepPhase(account.id, slot: slot)
+        let done = record?.tasks[slot] == PlatformTaskState.finish.rawValue
 
         return HStack(spacing: 8) {
             Text(platform.taskTitles[slot] ?? slot)
                 .font(.subheadline)
                 .foregroundStyle(enabled ? .primary : .secondary)
 
-            if phase == .running {
-                ProgressView().controlSize(.mini)
-            }
-
             Spacer()
+
+            TaskStateMark(phase: phase, done: done, enabled: enabled)
+                .padding(.trailing, editable ? 6 : 0)
 
             if editable {
                 Toggle("", isOn: Binding(

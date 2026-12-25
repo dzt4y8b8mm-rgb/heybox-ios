@@ -118,14 +118,16 @@ struct AccountDetailView: View {
         VStack(spacing: 0) {
             ForEach(TaskKind.allCases) { kind in
                 let phase = state.stepPhase(accountId, slot: kind.rawValue)
+                let done = state.isDone(kind, account: accountId)
                 HStack(spacing: 8) {
                     Text(kind.title)
 
-                    if phase == .running {
-                        ProgressView().controlSize(.mini)
-                    }
-
                     Spacer()
+
+                    TaskStateMark(phase: phase,
+                                  done: done,
+                                  enabled: kind == .sign || TaskPrefs.isEnabled(kind, account: accountId))
+                        .padding(.trailing, editable ? 6 : 0)
 
                     // 「账号」页进来的可以开关；首页进来的只读。
                     if editable {
