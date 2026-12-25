@@ -42,6 +42,8 @@ struct WebLoginSheet: View {
     /// 账号 id 从哪几个 cookie 里取。
     let accountIdKeys: [String]
     let cookieDomains: [String]
+    /// 顶部那行提示的自定义文案；不传用默认那句。
+    var initialHint: String? = nil
     /// 账号 id 的自定义算法：贴吧这类凭据本身就是密码的，必须哈希后再当 id。
     /// 放在 onSuccess 之前，尾随闭包才会稳定绑到 onSuccess。
     var accountIdBuilder: (([String: String]) -> String?)? = nil
@@ -90,7 +92,10 @@ struct WebLoginSheet: View {
                     }
                 }
             }
-            .onAppear { startProbe() }
+            .onAppear {
+                if let initialHint { hint = initialHint }
+                startProbe()
+            }
             .onDisappear { probe?.invalidate() }
             .sheet(isPresented: $showPaste) { pasteSheet }
             .alert("这个账号已经添加过了", isPresented: Binding(

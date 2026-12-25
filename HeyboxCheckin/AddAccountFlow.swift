@@ -233,10 +233,13 @@ struct AddAccountLoginView: View {
             } else if platform == .tieba {
                 WebLoginSheet(
                     platform: .tieba,
-                    startURL: URL(string: "https://tieba.baidu.com/")!,
+                    // 直接停在百度登录页（贴吧模板）：tieba.baidu.com 首页本身不弹登录框，
+                    // 停在那儿用户会以为登录页没打开。
+                    startURL: URL(string: "https://wappass.baidu.com/passport/?login&tpl=tb&u=https%3A%2F%2Ftieba.baidu.com%2F")!,
                     requiredCookieKeys: ["BDUSS"],
                     accountIdKeys: ["STOKEN"],
                     cookieDomains: ["baidu.com"],
+                    initialHint: "在下面的百度登录页登录，成功后自动带回贴吧凭据，不用手动关",
                     accountIdBuilder: { cookies in TiebaDriver.accountId(for: cookies) },
                     onSuccess: { cookies, accountId in
                         writeTiebaAccount(cookies: cookies, accountId: accountId, name: nil)

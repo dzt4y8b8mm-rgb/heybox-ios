@@ -5,6 +5,7 @@
   - 签到取角色走同一段逻辑，所以检测到的战双角色会真的去签，不用等下一次改动。
   - 两个接口各自的条数都写进运行日志：`role_list 返回空，改查 findRoleList` / `findRoleList code=200 角色 N 个`，方便继续核对。
 - 顺带把重复的 `data` 解析抽成 `roleArray(_:)`，鸣潮分支行为不变。
+- 修贴吧网页登录「打开后不弹登录」：登录页不再停在 `tieba.baidu.com` 首页，直接打开百度登录页（贴吧模板 `wappass.baidu.com/passport/?login&tpl=tb`），并在顶部写明「登录成功后自动带回凭据」。
 
 ## 0.21.2
 

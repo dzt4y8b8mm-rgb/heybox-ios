@@ -243,7 +243,7 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 | 网易云音乐 | 扫码（常被风控 8821 拦）/ 手机号备用 | 未移植 | |
 | 天翼云盘 | 网页登录 | 未移植 | |
 | 微博 | 网页登录（短信验证码报「系统错误」时改扫码 / 粘 Cookie） | 未移植 | |
-| 百度贴吧 | 网页登录（`BDUSS`）+ 粘贴 Cookie | 网页登录 / 粘贴 Cookie | 网页登录停在 `tieba.baidu.com`，读 `BDUSS` 后立即哈希成账号 id；两条路都走同一个写入函数 |
+| 百度贴吧 | 网页登录（`BDUSS`）+ 粘贴 Cookie | 网页登录 / 粘贴 Cookie | 网页登录直接停百度登录页（`wappass.baidu.com/passport/?login&tpl=tb`，贴吧模板），读 `BDUSS` 后立即哈希成账号 id；两条路都走同一个写入函数 |
 | 杉果、什么值得买 | 网页登录（部分支持粘贴 Cookie） | 未移植 | |
 
 ## 已知限制
