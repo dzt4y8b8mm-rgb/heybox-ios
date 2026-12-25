@@ -26,12 +26,7 @@ struct AccountView: View {
                             row(account)
                         }
                     } header: {
-                        HStack(spacing: 6) {
-                            PlatformSectionTitle(platform: .heybox)
-                            Text("\(accounts.count) 个 · 参与签到 \(accounts.filter { $0.enabled }.count) 个")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                        PlatformSectionTitle(platform: .heybox, detail: heyboxDetail)
                     } footer: {
                         Text("点一行进账号详情；左滑可以改名、停用、移除。停用的账号不参与一键执行和快捷指令自动化，本地登录态仍然保留。")
                     }
@@ -266,6 +261,12 @@ struct AccountView: View {
             state.platformStatus[account.id] = .checking
             state.platformStatus[account.id] = await PlatformCheckinService.status(account)
         }
+    }
+
+    /// 只有真被停用的账号才值得说一句；全都参与时不写字，因为「2 个 · 参与签到 2 个」等于把账号数说了两遍。
+    private var heyboxDetail: String? {
+        let paused = accounts.filter { !$0.enabled }.count
+        return paused > 0 ? "\(paused) 个已停用" : nil
     }
 
     private var emptyState: some View {

@@ -194,14 +194,21 @@ struct TaskMark: View {
 struct PlatformSectionTitle: View {
 
     let platform: PlatformKind
+    /// 需要补一句时写在这里（比如「1 个已停用」），和平台名拼成一段文字，避免两段字基线错位。
+    var detail: String? = nil
 
     var body: some View {
         HStack(spacing: 6) {
             PlatformBadge(platform: platform, size: 18)
-            Text(platform.label)
+            Text(title)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
         }
         .padding(.top, 4)
+    }
+
+    private var title: String {
+        guard let detail, !detail.isEmpty else { return platform.label }
+        return "\(platform.label) · \(detail)"
     }
 }
