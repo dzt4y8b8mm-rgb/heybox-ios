@@ -44,6 +44,10 @@ struct WebLoginSheet: View {
     let cookieDomains: [String]
     /// 顶部那行提示的自定义文案；不传用默认那句。
     var initialHint: String? = nil
+    /// 用桌面 UA 打开。网易云的登录表单只挂在 PC 版 `/login` 上（手机 UA 会 302 到
+    /// `y.music.163.com/m/login` 那个纯 JS 页面，常常一片空白）；杉果手机 UA 会跳 `/mobile/`；
+    /// 微博手机 UA 直接进 visitor。这些平台用桌面 UA 才看得到真正的登录框。
+    var useDesktopUA: Bool = false
     /// 账号 id 的自定义算法：贴吧这类凭据本身就是密码的，必须哈希后再当 id。
     /// 放在 onSuccess 之前，尾随闭包才会稳定绑到 onSuccess。
     var accountIdBuilder: (([String: String]) -> String?)? = nil
@@ -76,7 +80,7 @@ struct WebLoginSheet: View {
                 .padding(.vertical, 10)
                 .background(Color(.secondarySystemBackground))
 
-                WebView(url: startURL, configuration: session.configuration)
+                WebView(url: startURL, configuration: session.configuration, desktop: useDesktopUA)
                     .ignoresSafeArea(edges: .bottom)
             }
             .navigationTitle("登录\(platform.label)")
@@ -235,12 +239,16 @@ private struct WebView: UIViewRepresentable {
 
     let url: URL
     let configuration: WKWebViewConfiguration
+    /// 桌面 UA：只给那些「手机 UA 下拿不到登录框」的平台用，默认还是手机 UA。
+    var desktop: Bool = false
 
     func makeUIView(context: Context) -> WKWebView {
         let view = WKWebView(frame: .zero, configuration: configuration)
-        view.customUserAgent =
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
-            + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        view.customUserAgent = desktop
+            ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            : "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+                + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
         view.allowsBackForwardNavigationGestures = true
         view.navigationDelegate = context.coordinator
         view.load(URLRequest(url: url))

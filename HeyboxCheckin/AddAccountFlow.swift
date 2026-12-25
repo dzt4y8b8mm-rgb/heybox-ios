@@ -257,11 +257,13 @@ struct AddAccountLoginView: View {
             } else if platform == .weibo {
                 WebLoginSheet(
                     platform: .weibo,
-                    startURL: URL(string: "https://weibo.com/")!,
+                    // 直接开 PC 登录页：首页在手机 UA 下会先进 visitor，登录框更靠后。
+                    startURL: URL(string: "https://weibo.com/login.php")!,
                     requiredCookieKeys: ["SUB"],
                     accountIdKeys: ["SUB"],
                     cookieDomains: ["weibo.com"],
-                    initialHint: "在下面的微博登录页登录，成功后自动带回登录凭据，不用手动关",
+                    initialHint: "在下面的微博登录页登录。如果先看到「访客系统」页面，稍等一下它会自己回登录页；登完自动带回凭据，不用手动关",
+                    useDesktopUA: true,
                     accountIdBuilder: { cookies in WeiboDriver.accountId(for: cookies) },
                     onSuccess: { cookies, accountId in
                         writeWeiboAccount(cookies: cookies, accountId: accountId)
@@ -270,11 +272,13 @@ struct AddAccountLoginView: View {
             } else if platform == .sonkwo {
                 WebLoginSheet(
                     platform: .sonkwo,
-                    startURL: URL(string: "https://www.sonkwo.cn/")!,
+                    // 手机 UA 打开首页会被跳到 `/mobile/`，登录入口与 PC 版不是一套，桌面 UA 更稳。
+                    startURL: URL(string: "https://www.sonkwo.cn/login")!,
                     requiredCookieKeys: ["access_token"],
                     accountIdKeys: ["id"],
                     cookieDomains: ["sonkwo.cn"],
                     initialHint: "在下面的杉果登录页登录，成功后自动带回登录凭据，不用手动关",
+                    useDesktopUA: true,
                     accountIdBuilder: { cookies in SonkwoDriver.accountId(for: cookies) },
                     onSuccess: { cookies, accountId in
                         writeSonkwoAccount(cookies: cookies, accountId: accountId)
@@ -296,11 +300,13 @@ struct AddAccountLoginView: View {
             } else if platform == .netease {
                 WebLoginSheet(
                     platform: .netease,
-                    startURL: URL(string: "https://music.163.com/")!,
+                    // 首页不会自动弹登录框；PC 版 `/login` 才是带着手机号表单的登录页。
+                    startURL: URL(string: "https://music.163.com/login")!,
                     requiredCookieKeys: ["MUSIC_U"],
                     accountIdKeys: ["userId"],
                     cookieDomains: ["163.com"],
-                    initialHint: "在下面的网易云网页登录，成功后自动带回 MUSIC_U 登录态，不用手动关",
+                    initialHint: "下面就是网易云登录页：选「手机号登录」或扫二维码都行，登完自动带回 MUSIC_U，不用手动关",
+                    useDesktopUA: true,
                     accountIdBuilder: { cookies in NeteaseDriver.accountId(for: cookies) },
                     onSuccess: { cookies, accountId in
                         writeNeteaseAccount(cookies: cookies, accountId: accountId)
