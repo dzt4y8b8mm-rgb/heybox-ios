@@ -110,7 +110,9 @@ struct MissedLiveActivity: Widget {
                 }
                 .foregroundStyle(.tertiary)
             }
-            .padding(15)
+            // HIG：锁屏 / 展开态的标准边距是 20pt，别贴边，否则圆角会切到文字。
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
             .activityBackgroundTint(Color.black)
             .activitySystemActionForegroundColor(.white)
 
@@ -129,7 +131,7 @@ struct MissedLiveActivity: Widget {
                             Text("盒签")
                                 .font(.system(size: 12, weight: .semibold))
                             Text("今日签到")
-                                .font(.system(size: 9))
+                                .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -141,35 +143,42 @@ struct MissedLiveActivity: Widget {
                             .font(.system(size: 22, weight: .bold, design: .rounded))
                             .foregroundStyle(context.state.remaining == 0 ? Color.green : accent)
                         Text("共 \(total) 个账号")
-                            .font(.system(size: 9))
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                 }
 
                 DynamicIslandExpandedRegion(.bottom) {
                     // 这一块撑起整张卡的高度：一排进度点 + 进度条 + 一句现状。
-                    VStack(alignment: .leading, spacing: 9) {
+                    // 灵动岛外框是 44pt 圆角，内容必须留同心的内边距，
+                    // 否则底部那行字会正好卡进圆角里被切掉。
+                    VStack(alignment: .leading, spacing: 7) {
                         AccountDots(done: done, total: total, accent: accent)
 
                         ProgressView(value: progressValue(context))
                             .progressViewStyle(.linear)
                             .tint(accent)
 
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text(first)
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
-                            Spacer(minLength: 6)
+                                .truncationMode(.tail)
+                                .layoutPriority(1)
+                            Spacer(minLength: 4)
                             Text(context.state.updatedAt, style: .time)
-                                .font(.system(size: 10))
+                                .font(.system(size: 11))
                                 .foregroundStyle(.tertiary)
+                                .fixedSize()
                             Text("打开盒签")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(accent)
+                                .fixedSize()
                         }
                     }
-                    .padding(.top, 2)
+                    .padding(.horizontal, 4)
+                    .padding(.bottom, 8)
                 }
             } compactLeading: {
                 Image(systemName: "checkmark.seal.fill")
