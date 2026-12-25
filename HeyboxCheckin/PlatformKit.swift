@@ -600,6 +600,19 @@ enum PlatformRecordStore {
         return record
     }
 
+    /// 用户手动把某项任务打开：把今天这条记录里「不适用（跳过）」的旧判定撤掉，
+    /// 否则界面上开着、分母里却还当它不存在，看起来就像开关没生效。
+    static func clearSkip(account: String, slot: String) {
+        let day = todayKey()
+        var list = all()
+        guard let index = list.firstIndex(where: { $0.account == account && $0.day == day }) else { return }
+        guard list[index].tasks[slot] == PlatformTaskState.skip.rawValue else { return }
+        list[index].tasks.removeValue(forKey: slot)
+        if let data = try? JSONEncoder().encode(list) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
     /// 连续「今天该做的都做完」的天数，今天没完成不算断。
     /// 分母按每个记录自己的口径算（跳过的项剔除），所以没开通大会员的账号也能连上。
     static func streak(account: String, slots: Set<String>) -> Int {

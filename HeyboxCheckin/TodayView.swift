@@ -105,7 +105,8 @@ struct TodayView: View {
                 Task { await fullRefresh() }
             }
             .onChange(of: state.recordVersion) { _ in
-                records = RecordStore.all()
+                // 只是本地重读：另一个页面改了任务开关 / 记录，分母要立刻跟着变。
+                reload()
             }
             .sheet(item: $stokenTarget) { account in
                 QRLoginSheet(platform: .mihoyo, allowsExisting: true) {

@@ -322,6 +322,9 @@ struct PlatformDetailView: View {
 
     @State private var account: PlatformAccount?
     @State private var record: PlatformDailyRecord?
+    /// 开关状态必须落到 @State：UserDefaults 不是可观察对象，
+    /// 只靠实时读它不会触发重绘，表现就是「点了开关没变色、分母也不动」。
+    @State private var slots: Set<String> = []
     @State private var running = false
     @State private var message: String?
     @State private var showQR = false
@@ -401,12 +404,11 @@ struct PlatformDetailView: View {
     private func reload() {
         account = PlatformAccountStore.find(accountId)
         record = PlatformRecordStore.today(account: accountId)
+        slots = PlatformTaskPrefs.enabledSlots(platform, account: accountId)
     }
 
     /// 分母只算启用中的任务：关掉的任务不参与完成度。
-    private var enabledSlots: Set<String> {
-        PlatformTaskPrefs.enabledSlots(platform, account: accountId)
-    }
+    private var enabledSlots: Set<String> { slots }
 
     /// 分母按今天的记录算：没开通大会员、没绑角色这类跳过的项要剔掉。
     private var progressNow: (done: Int, total: Int) {
@@ -493,7 +495,13 @@ struct PlatformDetailView: View {
                     },
                     set: { value in
                         PlatformTaskPrefs.setEnabled(account.platform, account: account.id, slot: slot, value)
-                        reload()
+                        // 打开某项时，把今天「这项不适用」的旧判定撤掉，否则分母不会跟着变。
+                        if value { PlatformRecordStore.clearSkip(account: account.id, slot: slot) }
+                        slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+                        record = PlatformRecordStore.today(account: accountId)
+                        // 只推本地版本号（不推 accountVersion）：今天页读到就会重算分母，
+                        // 又不会因此触发一次多余的全量网络重扫。
+                        state.recordVersion += 1
                     }
                 ))
                 .labelsHidden()

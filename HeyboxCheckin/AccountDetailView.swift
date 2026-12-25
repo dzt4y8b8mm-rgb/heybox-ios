@@ -13,6 +13,8 @@ struct AccountDetailView: View {
 
     @State private var account: StoredAccount?
     @State private var records: [DayRecord] = []
+    /// 四个开关的状态放 @State：UserDefaults 不可观察，只实时读它不会触发重绘。
+    @State private var enabledRaw: Set<String> = []
     @State private var running = false
     @State private var message: String?
 
@@ -126,7 +128,7 @@ struct AccountDetailView: View {
 
                     TaskStateMark(phase: phase,
                                   done: done,
-                                  enabled: kind == .sign || TaskPrefs.isEnabled(kind, account: accountId))
+                                  enabled: isEnabled(kind))
                         .padding(.trailing, editable ? 6 : 0)
 
                     // 「账号」页进来的可以开关；首页进来的只读。
@@ -146,8 +148,13 @@ struct AccountDetailView: View {
                             .accessibilityLabel("签到任务固定执行，不可关闭")
                         } else {
                             Toggle("", isOn: Binding(
-                                get: { TaskPrefs.isEnabled(kind, account: accountId) },
-                                set: { TaskPrefs.setEnabled(kind, account: accountId, $0) }
+                                get: { isEnabled(kind) },
+                                set: { value in
+                                    TaskPrefs.setEnabled(kind, account: accountId, value)
+                                    enabledRaw = Self.enabledSet(accountId)
+                                    // 今天页的任务分母也读这份开关，推一下让它重算（纯本地，不联网）。
+                                    state.recordVersion += 1
+                                }
                             ))
                             .labelsHidden()
                             .tint(.orange)
@@ -170,6 +177,16 @@ struct AccountDetailView: View {
     private func load() {
         account = AccountStore.find(accountId)
         records = RecordStore.all()
+        enabledRaw = Self.enabledSet(accountId)
+    }
+
+    /// 签到是必做项，永远算开启；其余读用户开关。
+    private func isEnabled(_ kind: TaskKind) -> Bool {
+        kind == .sign || enabledRaw.contains(kind.rawValue)
+    }
+
+    private static func enabledSet(_ accountId: String) -> Set<String> {
+        Set(TaskKind.allCases.filter { TaskPrefs.isEnabled($0, account: accountId) }.map(\.rawValue))
     }
 
     private func run() {

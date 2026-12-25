@@ -107,6 +107,7 @@ struct AccountView: View {
                 Task { await checkAll(force: false) }
             }
             .onChange(of: state.accountVersion) { _ in reload() }
+            .onChange(of: state.recordVersion) { _ in reload() }
             .sheet(isPresented: $showAdd, onDismiss: {
                 // 一定要等添加页真正关掉再弹，不然两层 sheet 抢着关会吞掉弹窗
                 if let name = pendingAdded {
