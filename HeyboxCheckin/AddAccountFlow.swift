@@ -30,7 +30,7 @@ enum PlatformLoginMethod: String, Identifiable, CaseIterable {
         switch self {
         case .sms: return "用手机号收验证码"
         case .qr: return "用官方 App 扫，不用输密码"
-        case .web: return "在页面里登录一次，凭据更全"
+        case .web: return "在官方网页里登录，App 读回登录态"
         }
     }
 }
@@ -41,9 +41,10 @@ extension PlatformKind {
     var loginMethods: [PlatformLoginMethod] {
         switch self {
         case .heybox: return [.sms]
-        case .bilibili: return [.qr]
-        case .mihoyo: return [.qr, .web]
-        case .kuro: return [.sms]
+        case .bilibili: return [.qr, .web]
+        // 米游社上游只做网页通行证登录；扫码是「补 stoken」那个例外用的，不放在这里。
+        case .mihoyo: return [.web]
+        case .kuro: return [.web, .sms]
         default: return []
         }
     }
@@ -204,11 +205,12 @@ struct AddAccountLoginView: View {
         } message: {
             Text("ID \(duplicateId ?? "") 已经在账号列表里，不会重复添加。要加别的号，换一个手机号或换一个账号再登一次。")
         }
-        .alert("要求人机验证", isPresented: $captchaAlert) {
+        .alert("库街区要求人机验证", isPresented: $captchaAlert) {
+            Button("去网页登录") { dismiss() }
             Button("再试一次") { Task { await requestSms() } }
             Button("知道了", role: .cancel) {}
         } message: {
-            Text("这一步 App 里过不了。等 3–5 分钟再点「获取验证码」，通常就放行了。")
+            Text("请切到「网页登录」：官方网页自带人机验证，滑块在网页里完成后 App 直接读回登录态。这也是上游的做法。")
         }
         .sheet(isPresented: $showQR) {
             QRLoginSheet(platform: platform) {
@@ -219,6 +221,43 @@ struct AddAccountLoginView: View {
             }
         }
         .sheet(isPresented: $showWebLogin) {
+            if platform == .kuro {
+                KuroWebLoginSheet { cookies, accountId, name in
+                    let account = PlatformAccount(
+                        platform: .kuro,
+                        accountId: accountId,
+                        displayName: name ?? "库街区 \(accountId)",
+                        cookies: cookies,
+                        addedAt: Date(),
+                        enabled: true
+                    )
+                    let saved = PlatformAccountStore.upsert(account)
+                    PlatformAccountStore.setCookies(saved.id, cookies)
+                    LogStore.info("kuro", "网页登录写入账号 \(accountId)")
+                    onFinished(saved.display)
+                }
+            } else if platform == .bilibili {
+                WebLoginSheet(
+                    platform: .bilibili,
+                    startURL: URL(string: "https://passport.bilibili.com/login")!,
+                    requiredCookieKeys: ["SESSDATA"],
+                    accountIdKeys: ["DedeUserID"],
+                    cookieDomains: ["bilibili.com"]
+                ) { cookies, accountId in
+                    let account = PlatformAccount(
+                        platform: .bilibili,
+                        accountId: accountId,
+                        displayName: "哔哩哔哩 \(accountId)",
+                        cookies: cookies.filter { !$0.value.isEmpty },
+                        addedAt: Date(),
+                        enabled: true
+                    )
+                    let saved = PlatformAccountStore.upsert(account)
+                    PlatformAccountStore.setCookies(saved.id, account.cookies)
+                    LogStore.info("bilibili", "网页登录写入账号 \(accountId)")
+                    onFinished(saved.display)
+                }
+            } else {
             WebLoginSheet(
                 platform: .mihoyo,
                 startURL: URL(string: "https://user.mihoyo.com/#/login/captcha")!,
@@ -239,6 +278,7 @@ struct AddAccountLoginView: View {
                 PlatformAccountStore.setCookies(saved.id, normalized)
                 LogStore.info("mihoyo", "网页登录写入账号 \(accountId) 有 ltoken=\(normalized["ltoken"] != nil)")
                 onFinished("米游社 \(accountId)")
+            }
             }
         }
     }
@@ -264,12 +304,16 @@ struct AddAccountLoginView: View {
         switch (platform, method) {
         case (.heybox, _):
             return "输入手机号收验证码即可登录；登录后自动加入账号列表并默认参与签到。"
+        case (.kuro, .web):
+            return "在库街区官方网页里登录（页面自带人机验证，滑块在网页里完成），App 从登录态里读回 token。这是上游推荐的方式。登录后按绑定的角色签到：鸣潮、战双各算一项，没绑角色的那项自动跳过。"
         case (.kuro, _):
-            return "用库街区账号的手机号收验证码。登录后按绑定的角色签到：鸣潮、战双各算一项，没绑角色的那项自动跳过、不计入完成度。"
-        case (.bilibili, _):
+            return "备用方式：手机号收验证码。H5 发码接口现在经常要求人机验证，被拦住就改用「网页登录」。"
+        case (.bilibili, .qr):
             return "用手机上的哔哩哔哩 App 扫二维码，不需要输入密码。登录后默认执行：观看视频、漫画签到、大会员权益；分享视频默认关。"
+        case (.bilibili, _):
+            return "在 B 站官方登录页用手机号登录（上游的备用通道）。注意：没注册过的手机号会被 B 站自动注册成新账号。"
         case (.mihoyo, .web):
-            return "在下面的页面登录一次，能拿全凭据，游戏签到才能跑。这个页面不会记住登录状态，换号不会自动登进上一个。"
+            return "米哈游通行证官方页面，登录后自动读取凭据。能拿全 ltoken 与 cookie_token，游戏签到才能跑。页面不会记住登录状态，换号不会自动登进上一个。"
         case (.mihoyo, _):
             return "用米游社 App 扫码，能跑社区打卡。游戏签到还需要 ltoken，扫完再来一次网页登录。"
         default:
