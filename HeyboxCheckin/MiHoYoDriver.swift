@@ -371,6 +371,7 @@ struct MiHoYoDriver: PlatformDriver {
         var anySuccess = false
         var roles = 0
         var done = 0
+        var rewards: [String: Int64] = [:]
 
         let games = Game.allCases.filter { options.contains($0.rawValue) }
         let hasLToken = !(cookies["ltoken"] ?? cookies["ltoken_v2"] ?? "").isEmpty
@@ -430,6 +431,7 @@ struct MiHoYoDriver: PlatformDriver {
                 onStep?("bbs", .done)
                 // 这一项跑通了，之前记的「要补 stoken」就该撤掉，不要再提示。
                 MiHoYoStokenNeed.clear(account.id)
+                if points > 0 { rewards["coin"] = points }
                 if already {
                     notes.append("社区打卡 今日已打卡")
                 } else if points > 0 {
@@ -457,11 +459,15 @@ struct MiHoYoDriver: PlatformDriver {
 
         var summary = notes.joined(separator: " · ")
         if summary.count > 200 { summary = String(summary.prefix(200)) }
+        if !games.isEmpty {
+            rewards["signed"] = Int64(done)
+            rewards["roles"] = Int64(roles)
+        }
         return PlatformRunResult(
             success: true,
             summary: summary,
             tasks: tasks,
-            rewards: games.isEmpty ? [:] : ["signed": Int64(done), "roles": Int64(roles)],
+            rewards: rewards,
             refreshedCookies: cookies == account.cookies ? nil : cookies
         )
     }

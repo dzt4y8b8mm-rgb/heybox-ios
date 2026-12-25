@@ -482,6 +482,8 @@ struct PlatformDailyRecord: Codable, Identifiable {
     var tasks: [String: String]
     var summary: String
     var balance: Int64?
+    /// 今日实际到手的东西（星声、米游币之类）；余额接口不存在时拿它顶上。
+    var rewards: [String: Int64] = [:]
     var updatedAt: Date
 
     var id: String { "\(account)-\(day)" }
@@ -497,7 +499,7 @@ struct PlatformDailyRecord: Codable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case account, day, tasks, summary, balance, updatedAt
+        case account, day, tasks, summary, balance, rewards, updatedAt
     }
 
     /// 缺字段按默认值补，避免旧记录整批解码失败被当成「没有记录」。
@@ -508,6 +510,7 @@ struct PlatformDailyRecord: Codable, Identifiable {
         tasks = try c.decodeIfPresent([String: String].self, forKey: .tasks) ?? [:]
         summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
         balance = try c.decodeIfPresent(Int64.self, forKey: .balance)
+        rewards = try c.decodeIfPresent([String: Int64].self, forKey: .rewards) ?? [:]
         updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)).flatMap { $0 } ?? Date()
     }
 
@@ -595,6 +598,7 @@ enum PlatformRecordStore {
         }
         if !result.summary.isEmpty { record.summary = result.summary }
         if let balance = result.balance { record.balance = balance }
+        for (key, value) in result.rewards { record.rewards[key] = value }
         record.updatedAt = Date()
 
         list.removeAll { $0.account == account && $0.day == day }

@@ -188,6 +188,7 @@ struct KuroDriver: PlatformDriver {
         var notes: [String] = []
         var rewards: [String: Int64] = [:]
         var signed = 0
+        var goodsTotal = Int64(0)
         var anySuccess = false
         var networkError = false
 
@@ -207,6 +208,7 @@ struct KuroDriver: PlatformDriver {
                     signed += 1
                     anySuccess = true
                     notes.append(summary)
+                    goodsTotal += goods
                     if goods > 0 { rewards["goods_\(game.slot)"] = goods }
                     _ = already
                 case .noRole:
@@ -230,6 +232,7 @@ struct KuroDriver: PlatformDriver {
         }
 
         if signed > 0 { rewards["signed"] = Int64(signed) }
+        if goodsTotal > 0 { rewards["goods"] = goodsTotal }
         guard anySuccess else {
             return networkError
                 ? .failure("签到失败：网络异常，连不上库街区")

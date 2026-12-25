@@ -564,13 +564,30 @@ struct PlatformDetailView: View {
         .padding(.top, 4)
     }
 
+    /// 库街区/米游社都没有「余额」接口，上游也只在签到响应里给今日到手数量。
+    /// 所以余额为空时不要摆一根横杠，改成显示今天实际拿了多少。
+    private var todayGain: Int64 {
+        let key = platform == .kuro ? "goods" : "coin"
+        return record?.rewards[key] ?? 0
+    }
+
+    private var balanceTitle: String {
+        if record?.balance != nil { return platform.balanceUnit }
+        return todayGain > 0 ? "今日获得 · \(platform.balanceUnit)" : platform.balanceUnit
+    }
+
+    private var balanceText: String {
+        if let balance = record?.balance { return "\(balance)" }
+        return todayGain > 0 ? "+\(todayGain)" : "—"
+    }
+
     private func balanceCard(_ account: PlatformAccount) -> some View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(platform.balanceUnit)
+                Text(balanceTitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text(record?.balance.map { "\($0)" } ?? "—")
+                Text(balanceText)
                     .font(.system(size: 34, weight: .bold))
             }
             Spacer()

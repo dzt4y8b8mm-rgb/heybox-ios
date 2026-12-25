@@ -12,8 +12,8 @@ settings:
     IPHONEOS_DEPLOYMENT_TARGET: "16.1"
     # 版本号只在这里改一处，主 App 与 Widget 扩展都引用这两个值。
     # 之前扩展写死 1，构建日志一直报 CFBundleVersion 不一致的警告。
-    MARKETING_VERSION: "0.20.12"
-    CURRENT_PROJECT_VERSION: "82"
+    MARKETING_VERSION: "0.20.13"
+    CURRENT_PROJECT_VERSION: "83"
 
 targets:
   HeyboxCheckin:
