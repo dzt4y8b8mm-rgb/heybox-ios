@@ -40,7 +40,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
     /// 这个平台在 iOS 版里是否已经能登录 + 跑日常。
     var available: Bool {
         switch self {
-        case .heybox, .bilibili, .mihoyo, .kuro: return true
+        case .heybox, .bilibili, .mihoyo, .kuro, .tieba: return true
         default: return false
         }
     }
