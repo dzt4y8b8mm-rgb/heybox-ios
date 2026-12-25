@@ -263,20 +263,12 @@ struct KuroDriver: PlatformDriver {
             "kuro",
             "\(game.label) 设备信息 devCode=\(devCode.isEmpty ? "空" : "\(devCode.count)位") distinct_id=\(distinct.isEmpty ? "空" : "\(distinct.count)位")"
         )
-        let rolesJSON = try await send(
-            "/gamer/role/list",
-            form: ["gameId": game.gameId],
+        let roles = try await roleList(
+            game,
             token: token,
             devCode: devCode,
             distinct: distinct
         )
-        try checkCode(rolesJSON)
-
-        let roles: [[String: Any]] = {
-            if let list = rolesJSON["data"] as? [[String: Any]] { return list }
-            if let nested = (rolesJSON["data"] as? [String: Any])?["data"] as? [[String: Any]] { return nested }
-            return []
-        }()
         let mine = roles.filter { item in
             let gid = text(item["gameId"])
             return gid.isEmpty || gid == game.gameId
@@ -384,26 +376,75 @@ struct KuroDriver: PlatformDriver {
         }
     }
 
+    /// 把 `data` 拆成角色数组（接口有时把数组再包一层 `data`）。
+    private static func roleArray(_ json: [String: Any]) -> [[String: Any]] {
+        if let list = json["data"] as? [[String: Any]] { return list }
+        if let nested = (json["data"] as? [String: Any])?["data"] as? [[String: Any]] { return nested }
+        return []
+    }
+
+    /// 取某个游戏已绑定的角色。
+    ///
+    /// 先打 `/gamer/role/list`（上游 `KuroClient` 用的就是它）。如果它返回空数组，
+    /// 再打 `/user/role/findRoleList` —— 库街区 App「我的 → 绑定游戏角色」写入的那份数据
+    /// 走的是这个接口，两边可能不一致（战双手动绑定后 `role/list` 仍可能为空）。
+    /// 两个都空才算真的没绑定；两个接口的结果都写进运行日志，便于核对。
+    private static func roleList(
+        _ game: Game,
+        token: String,
+        devCode: String,
+        distinct: String
+    ) async throws -> [[String: Any]] {
+        let primary = try await send(
+            "/gamer/role/list",
+            form: ["gameId": game.gameId],
+            token: token,
+            devCode: devCode,
+            distinct: distinct
+        )
+        try checkCode(primary)
+        let first = roleArray(primary)
+        guard first.isEmpty else { return first }
+
+        LogStore.info("kuro", "\(game.label) role_list 返回空，改查 findRoleList")
+        let fallback: [String: Any]
+        do {
+            fallback = try await send(
+                "/user/role/findRoleList",
+                form: ["gameId": game.gameId],
+                token: token,
+                devCode: devCode,
+                distinct: distinct
+            )
+        } catch KuroError.sessionExpired {
+            throw KuroError.sessionExpired
+        } catch {
+            LogStore.info("kuro", "\(game.label) findRoleList 请求失败：\(error.localizedDescription)")
+            return []
+        }
+        let fallbackCode = code(of: fallback)
+        if codeLoginExpired.contains(fallbackCode) { throw KuroError.sessionExpired }
+        let second = roleArray(fallback)
+        LogStore.info(
+            "kuro",
+            "\(game.label) findRoleList code=\(fallbackCode) 角色 \(second.count) 个"
+        )
+        return second
+    }
+
     /// 逐个游戏查角色绑定情况，给账号页的「角色绑定」卡片用。
-    /// 和签到走同一个 `/gamer/role/list`，所以这里显示「未绑定」，签到就一定会跳过。
+    /// 和签到走同一套 `roleList`，所以这里显示「未绑定」，签到就一定会跳过。
     static func roleBindings(_ cookies: [String: String]) async throws -> [BindingReport] {
         let token = cookies["token"] ?? ""
         guard !token.isEmpty else { throw KuroError.sessionExpired }
         var reports: [BindingReport] = []
         for game in games {
-            let json = try await send(
-                "/gamer/role/list",
-                form: ["gameId": game.gameId],
+            let list = try await roleList(
+                game,
                 token: token,
                 devCode: cookies["devcode"] ?? "",
                 distinct: cookies["distinct_id"] ?? ""
             )
-            try checkCode(json)
-            let list: [[String: Any]] = {
-                if let raw = json["data"] as? [[String: Any]] { return raw }
-                if let nested = (json["data"] as? [String: Any])?["data"] as? [[String: Any]] { return nested }
-                return []
-            }()
             let mine = list.filter { item in
                 let gid = text(item["gameId"])
                 return gid.isEmpty || gid == game.gameId

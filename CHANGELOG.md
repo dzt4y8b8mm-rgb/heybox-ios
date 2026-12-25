@@ -1,3 +1,11 @@
+## 0.21.3
+
+- 修库街区「角色绑定」漏检战双：`/gamer/role/list` 对某些账号即使已在库街区 App 绑好战双，仍然返回空数组（`code:200, data:[]`）。
+  - 现在先打 `/gamer/role/list`，结果为空时再打 `/user/role/findRoleList`（库街区 App「我的 → 绑定游戏角色」写的那份数据），任一返回角色就算已绑定。
+  - 签到取角色走同一段逻辑，所以检测到的战双角色会真的去签，不用等下一次改动。
+  - 两个接口各自的条数都写进运行日志：`role_list 返回空，改查 findRoleList` / `findRoleList code=200 角色 N 个`，方便继续核对。
+- 顺带把重复的 `data` 解析抽成 `roleArray(_:)`，鸣潮分支行为不变。
+
 ## 0.21.2
 
 - 修 0.21.0 漏掉的一处开关：`PlatformKind.available` 里没把贴吧算进去，导致三个后果——
