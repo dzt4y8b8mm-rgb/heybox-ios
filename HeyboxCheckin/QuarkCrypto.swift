@@ -59,10 +59,12 @@ enum QuarkCrypto {
     static func encrypt(_ plain: String, secret: String = QuarkCrypto.secret) -> String? {
         let iv = keyIv(secret)
         let input = Data(plain.utf8)
-        var output = Data(count: input.count + kCCBlockSizeAES128)
-        var moved = 0
-        let status = output.withUnsafeMutableBytes { outPtr -> CCCryptorStatus in
-            input.withUnsafeBytes { inPtr -> CCCryptorStatus in
+        let capacity = input.count + kCCBlockSizeAES128
+        var output = Data(count: capacity)
+        // 容量与指针分开取，闭包里不再读 output，否则会重叠访问
+        let result = output.withUnsafeMutableBytes { (outPtr: UnsafeMutableRawBufferPointer) -> (status: CCCryptorStatus, moved: Int) in
+            var moved = 0
+            let status = input.withUnsafeBytes { (inPtr: UnsafeRawBufferPointer) -> CCCryptorStatus in
                 CCCrypt(
                     CCOperation(kCCEncrypt),
                     CCAlgorithm(kCCAlgorithmAES),
@@ -70,14 +72,15 @@ enum QuarkCrypto {
                     iv, iv.count,
                     iv,
                     inPtr.baseAddress, input.count,
-                    outPtr.baseAddress, output.count,
+                    outPtr.baseAddress, capacity,
                     &moved
                 )
             }
+            return (status, moved)
         }
-        guard status == kCCSuccess else { return nil }
+        guard result.status == kCCSuccess else { return nil }
         var framed = Data([UInt8(secureNo >> 8), UInt8(secureNo & 0xFF)])
-        framed.append(output.prefix(moved))
+        framed.append(output.prefix(result.moved))
         return framed.base64EncodedString()
     }
 
@@ -98,10 +101,11 @@ enum QuarkCrypto {
         }
         let body = raw.subdata(in: 2..<raw.count)
         let iv = keyIv(secret)
-        var output = Data(count: body.count + kCCBlockSizeAES128)
-        var moved = 0
-        let status = output.withUnsafeMutableBytes { outPtr -> CCCryptorStatus in
-            body.withUnsafeBytes { inPtr -> CCCryptorStatus in
+        let capacity = body.count + kCCBlockSizeAES128
+        var output = Data(count: capacity)
+        let result = output.withUnsafeMutableBytes { (outPtr: UnsafeMutableRawBufferPointer) -> (status: CCCryptorStatus, moved: Int) in
+            var moved = 0
+            let status = body.withUnsafeBytes { (inPtr: UnsafeRawBufferPointer) -> CCCryptorStatus in
                 CCCrypt(
                     CCOperation(kCCDecrypt),
                     CCAlgorithm(kCCAlgorithmAES),
@@ -109,13 +113,14 @@ enum QuarkCrypto {
                     iv, iv.count,
                     iv,
                     inPtr.baseAddress, body.count,
-                    outPtr.baseAddress, output.count,
+                    outPtr.baseAddress, capacity,
                     &moved
                 )
             }
+            return (status, moved)
         }
-        guard status == kCCSuccess else { return nil }
-        return String(data: output.prefix(moved), encoding: .utf8)
+        guard result.status == kCCSuccess else { return nil }
+        return String(data: output.prefix(result.moved), encoding: .utf8)
     }
 
     // MARK: - 现算三元组
