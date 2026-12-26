@@ -20,12 +20,19 @@ struct QuarkPasteSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("把夸克 App 里抓到的签到链接整条粘进来")
+                    Text("粘一次夸克签到链接")
                         .font(.headline)
 
-                    Text("形如 https://drive-m.quark.cn/1/clouddrive/act/growth/reward?...&kps=…&sign=…&vcode=… 的一段都行；粘 URL、或者只粘 kps=…&sign=…&vcode=… 这一截也认。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("夸克从 2026 年 11 月起不再接受网页登录态签到（手机号、网页、扫码都一样），只剩 App 里的设备签名这一条路。所以这一步要抓一次包：")
+                        step(1, "电脑装 ProxyPin（手机装 Stream / Thor 也行），开启抓包，让手机的网络走它。")
+                        step(2, "手机上打开夸克 App，进「网盘」→ 签到 / 领空间，点一下签到。")
+                        step(3, "在抓包列表里找域名是 drive-m.quark.cn 的请求，长按复制完整链接。")
+                        step(4, "把那条链接整条粘到下面，它会当场告诉你能不能签。")
+                        Text("不会抓包也没关系：这个平台先跳过，其它十二个平台照常用。")
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.footnote)
 
                     TextEditor(text: $text)
                         .font(.system(.footnote, design: .monospaced))
@@ -50,7 +57,7 @@ struct QuarkPasteSheet: View {
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                     }
 
-                    Text("这组参数是账号凭据，别发给别人；失效了回来重新抓一次就行。")
+                    Text("那条链接里带着你的账号凭据，别发给别人；哪天失效了，回来重新抓一次就行（一般能用很久，不用天天抓）。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -65,6 +72,16 @@ struct QuarkPasteSheet: View {
                 }
             }
             .errorAlert($errorText)
+        }
+    }
+
+    /// 步骤行：「1.」用等宽数字、正文换行缩进对齐。
+    private func step(_ index: Int, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text("\(index).")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            Text(text)
         }
     }
 

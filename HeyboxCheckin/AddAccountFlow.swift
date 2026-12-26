@@ -17,7 +17,7 @@ enum PlatformLoginMethod: String, Identifiable, CaseIterable {
         case .sms: return "手机号验证码"
         case .qr: return "扫码登录"
         case .web: return "网页登录"
-        case .paste: return "粘贴签到参数"
+        case .paste: return "粘贴签到链接（要抓包）"
         }
     }
 
@@ -35,7 +35,7 @@ enum PlatformLoginMethod: String, Identifiable, CaseIterable {
         case .sms: return "用手机号收验证码"
         case .qr: return "用官方 App 扫，不用输密码"
         case .web: return "在官方网页里登录，App 读回登录态"
-        case .paste: return "粘一次 App 抓包链接，接口要的参数就在里面"
+        case .paste: return "要抓一次包，不会抓包就先跳过这个平台"
         }
     }
 }
@@ -635,7 +635,7 @@ struct AddAccountLoginView: View {
             PrimaryButton("粘贴签到参数") {
                 showQuarkPaste = true
             }
-            Text("夸克签到认的是 App 抓包里的 kps / sign / vcode，网页 Cookie 签不了。粘一次整条签到链接就行，粘完当场校验能不能用。")
+            Text("夸克从 2026 年 11 月起不再支持网页登录态签到，只能用 App 里的一串设备签名。\n\n要做这一步得会抓包：抓包工具抓一次「签到」请求，把那条链接粘进来，能用很久。不会抓包就跳过这个平台，其它平台不受影响。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
