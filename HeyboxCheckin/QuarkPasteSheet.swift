@@ -24,11 +24,15 @@ struct QuarkPasteSheet: View {
                         .font(.headline)
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("夸克从 2026 年 11 月起不再接受网页登录态签到（手机号、网页、扫码都一样），只剩 App 里的设备签名这一条路。所以这一步要抓一次包：")
-                        step(1, "电脑装 ProxyPin（手机装 Stream / Thor 也行），开启抓包，让手机的网络走它。")
-                        step(2, "手机上打开夸克 App，进「网盘」→ 签到 / 领空间，点一下签到。")
-                        step(3, "在抓包列表里找域名是 drive-m.quark.cn 的请求，长按复制完整链接。")
-                        step(4, "把那条链接整条粘到下面，它会当场告诉你能不能签。")
+                        Text("夸克从 2026 年 11 月起不再接受网页登录态签到（手机号、网页、扫码都一样），只剩 App 里的设备签名这一条路。所以这一步要抓一次包。")
+                        Text("直接用手机抓（不用电脑）")
+                            .font(.footnote.weight(.semibold))
+                            .padding(.top, 2)
+                        step(1, "App Store 搜 Stream（或 Thor）装上，打开它点「开始抓包」，按提示装好描述文件并信任证书。")
+                        step(2, "切到夸克 App，进「网盘」→ 每日领空间 / 签到，点一下签到。")
+                        step(3, "回到 Stream，搜 drive-m.quark.cn，点开 growth 那条请求，复制完整链接。")
+                        step(4, "把链接整条粘到下面，它会当场告诉你能不能签。")
+                        Text("嫌 Stream 麻烦也可以用电脑：电脑装 Proxyman / Charles，手机 Wi-Fi 代理指到电脑，手机上装并信任它的证书，后面第 2–4 步一样。")
                         Text("不会抓包也没关系：这个平台先跳过，其它十二个平台照常用。")
                             .foregroundStyle(.secondary)
                     }
