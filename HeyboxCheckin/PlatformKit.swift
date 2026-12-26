@@ -156,6 +156,8 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .weibo: return "已签超话"
         case .sonkwo: return "果豆"
         case .smzdm: return "积分"
+        // 天翼没有「余额」，只有签到送的存储空间与账号总容量。
+        case .cloud189: return "总容量 (MB)"
         default: return "余额"
         }
     }

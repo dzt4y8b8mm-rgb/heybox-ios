@@ -1,5 +1,6 @@
 ## 0.21.9
 
+- **天翼云盘的卡片不再写「余额」**：它没有余额，签到产的是存储空间。现在左上是「今日签到 +N MB」（当天领到的空间），右上「今日已完成 x/1」下面小字给「总容量 1.05 TB」——原来那个大数字其实是账号总容量，看着像余额，容易误会。
 - **森空岛补角色绑定检测**：账号详情页多了「角色绑定」卡片，列明日方舟 / 终末地两个游戏、绑的角色昵称；没绑的那个标「这个号没绑角色，今天这一项不参与」，并从当天完成度分母里剔掉。读的是签到同一份 `api/v1/game/player/binding`，`cred` 过期会用 `oauth_token` 换一张再读，不用重扫。
 - **微博登录页停在「访客系统」空壳**：0.21.8 用的 `weibo.com/login.php` 会被 302 到 `passport.weibo.com/visitor/visitor`，那页只有一个跳转脚本、标题写着 Sina Visitor System，看着就是「页面打开了但没有登录框」。现在直接开 passport 的登录表单页 `passport.weibo.com/sso/signin?entry=miniblog&source=miniblog&url=https://weibo.com`（标题「登录 - 微博」），账号密码 / 短信验证码都能在那个页面里输。
 

@@ -621,6 +621,8 @@ struct PlatformDetailView: View {
     }
 
     private var balanceTitle: String {
+        // 天翼签到的产出是「存储空间」，不是余额；主数字放今天领到的 MB，总容量挪到右上角小字。
+        if platform == .cloud189 { return "今日签到" }
         if record?.balance != nil { return platform.balanceUnit }
         // 贴吧／微博签到不产货币，这张卡上只报今天签了多少个吧 / 超话。
         if platform == .tieba || platform == .weibo || platform == .sonkwo || platform == .smzdm
@@ -634,6 +636,10 @@ struct PlatformDetailView: View {
     }
 
     private var balanceText: String {
+        if platform == .cloud189 {
+            if let bonus = record?.rewards["bonus"], bonus > 0 { return "+\(bonus) MB" }
+            return record?.tasks["sign"] == PlatformTaskState.finish.rawValue ? "已签到" : "—"
+        }
         if let balance = record?.balance { return "\(balance)" }
         if platform == .kuro, !kuroRewardLines.isEmpty {
             return kuroRewardLines.map(\.detail).joined(separator: " / ")
@@ -688,10 +694,26 @@ struct PlatformDetailView: View {
                     .foregroundStyle(.secondary)
                 Text("\(doneSlots)/\(totalSlots)")
                     .font(.title3.weight(.semibold))
+                if platform == .cloud189, let capacity = record?.balance, capacity > 0 {
+                    Text("总容量 \(Self.capacityText(capacity))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(16)
         .background(CardStyle.background)
+    }
+
+    /// 天翼返回的是 MB，按量级换成好读的单位。
+    static func capacityText(_ mb: Int64) -> String {
+        if mb >= 1024 * 1024 {
+            return String(format: "%.2f TB", Double(mb) / 1024.0 / 1024.0)
+        }
+        if mb >= 1024 {
+            return String(format: "%.2f GB", Double(mb) / 1024.0)
+        }
+        return "\(mb) MB"
     }
 
     private func tasksCard(_ account: PlatformAccount) -> some View {
