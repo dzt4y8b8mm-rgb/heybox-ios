@@ -33,11 +33,15 @@ struct Cloud189Driver: PlatformDriver {
     enum CloudError: LocalizedError {
         case rejected(String)
         case unreachable(String)
+        /// 天翼把 sessionKey 绑在换发那一刻的出口 IP 上，签到请求换了 IP 就报 `check ip error`。
+        /// 这既不是登录过期也不是协议变了，只能换一张 sessionKey 重来。
+        case ipMismatch(String?)
 
         var errorDescription: String? {
             switch self {
             case .rejected(let text): return text
             case .unreachable(let text): return text
+            case .ipMismatch: return "天翼把会话绑在了换发时的出口 IP 上，这次签到请求的 IP 变了"
             }
         }
     }
@@ -209,14 +213,53 @@ struct Cloud189Driver: PlatformDriver {
 
         var fresh = false
         var bonus: Int64 = 0
-        do {
-            (fresh, bonus) = try await Self.userSign(sessionKey: session.sessionKey)
-        } catch {
-            onStep?("sign", .failed)
-            return PlatformRunResult.failure("签到失败：\(error.localizedDescription)").withRefreshed(refreshed)
+        var active = session
+        var latest = refreshed
+        var ipTried: [String] = []
+        var attempt = 0
+        while true {
+            attempt += 1
+            do {
+                (fresh, bonus) = try await Self.userSign(sessionKey: active.sessionKey)
+                break
+            } catch CloudError.ipMismatch(let pair) {
+                // 换一张 sessionKey 就等于让服务端按「现在这个 IP」重建会话；
+                // 运营商 NAT 有时几秒内会漂几次，所以给到 3 次。
+                if let pair { ipTried.append(pair) }
+                LogStore.warn("cloud189", "签到 IP 校验没过（第 \(attempt) 次）：\(pair ?? "未知")")
+                guard attempt < 3 else {
+                    onStep?("sign", .failed)
+                    let detail = ipTried.isEmpty ? "" : "（\(ipTried.last!)）"
+                    return PlatformRunResult
+                        .failure("签到失败：天翼把登录会话绑在了换发时的出口 IP 上，这次签到的 IP 变了\(detail)，重试 3 次都没对上。切一下网络（关掉再开 Wi-Fi 或蜂窝）再签一次就行。")
+                        .withRefreshed(latest)
+                }
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                switch await Self.openSession(active.cookies) {
+                case .ok(let next):
+                    if next.cookies != active.cookies { latest = next.cookies }
+                    active = next
+                case .rejected(let next):
+                    if let next { latest = next }
+                    onStep?("sign", .failed)
+                    return PlatformRunResult.failure("天翼云盘登录已过期，请重新扫码", expired: true)
+                        .withRefreshed(latest)
+                case .unreachable(let message, _):
+                    // 换不到新会话就先拿原来那张再试一次，别把签到直接判死
+                    continue
+                }
+            } catch CloudError.rejected(let text) {
+                onStep?("sign", .failed)
+                return PlatformRunResult.failure("天翼云盘登录已过期（\(text)），请重新扫码", expired: true)
+                    .withRefreshed(latest)
+            } catch {
+                onStep?("sign", .failed)
+                return PlatformRunResult.failure("签到失败：\(error.localizedDescription)").withRefreshed(latest)
+            }
         }
+        let capacitySessionKey = active.sessionKey
         // 容量只是给界面看的，读不到不影响签到结果
-        let capacity = await Self.capacityMb(sessionKey: session.sessionKey)
+        let capacity = await Self.capacityMb(sessionKey: capacitySessionKey)
 
         var rewards: [String: Int64] = ["signed": 1]
         if fresh, bonus > 0 { rewards["bonus"] = bonus }
@@ -240,7 +283,7 @@ struct Cloud189Driver: PlatformDriver {
                                  balance: capacity,
                                  error: nil,
                                  sessionExpired: false,
-                                 refreshedCookies: refreshed)
+                                 refreshedCookies: latest)
     }
 
     static func probe(_ cookies: [String: String]) async -> AccountStatus {
@@ -384,9 +427,31 @@ struct Cloud189Driver: PlatformDriver {
         }
         let already = flag(json["isSign"])
         guard already != nil || json["netdiskBonus"] != nil else {
-            throw CloudError.unreachable("天翼返回了无法识别的签到结果")
+            let code = JsonText.rawString(json, "errorCode")
+            let message = JsonText.string(json, "errorMsg") ?? ""
+            // 手机走运营商 NAT 时出口 IP 会漂，天翼拿 sessionKey 换发时的 IP 和本次请求比，
+            // 对不上就直接 400。换一张 sessionKey 再来才有机会，别当成「结果看不懂」。
+            if message.contains("check ip error") {
+                throw CloudError.ipMismatch(Self.ipPair(message))
+            }
+            if let code, rejectCodes.contains(code), code != "InvalidSessionKey" {
+                throw CloudError.rejected("登录已失效（\(code)）")
+            }
+            throw CloudError.unreachable("天翼返回了无法识别的签到结果（\(code ?? "无错误码")）")
         }
         return (already != true, JsonText.int(json, "netdiskBonus") ?? 0)
+    }
+
+    /// `check ip error - curIp=1.2.3.4, cookiesIp=5.6.7.8` → `1.2.3.4 / 5.6.7.8`
+    static func ipPair(_ message: String) -> String? {
+        func value(_ key: String) -> String? {
+            guard let range = message.range(of: key + "=") else { return nil }
+            let tail = message[range.upperBound...]
+            let ip = tail.prefix { $0 != "," && $0 != " " }
+            return ip.isEmpty ? nil : String(ip)
+        }
+        guard let cur = value("curIp"), let cookie = value("cookiesIp") else { return nil }
+        return "\(cur) / \(cookie)"
     }
 
     /// 个人云总容量（MB）。
