@@ -274,13 +274,12 @@ struct AddAccountLoginView: View {
             } else if platform == .sonkwo {
                 WebLoginSheet(
                     platform: .sonkwo,
-                    // 手机 UA 打开首页会被跳到 `/mobile/`，登录入口与 PC 版不是一套，桌面 UA 更稳。
-                    startURL: URL(string: "https://www.sonkwo.cn/login")!,
+                    // 照上游：杉果的登录页是移动端 `/mobile/sign_in`（PC 站登录是弹窗，要自己点右上角）。
+                    startURL: URL(string: "https://www.sonkwo.cn/mobile/sign_in")!,
                     requiredCookieKeys: ["access_token"],
                     accountIdKeys: ["id"],
-                    cookieDomains: ["sonkwo.cn"],
-                    initialHint: "在下面的杉果登录页登录，成功后自动带回登录凭据，不用手动关",
-                    useDesktopUA: true,
+                    cookieDomains: ["sonkwo.cn", "api.sonkwo.cn"],
+                    initialHint: "下面是杉果登录页：输手机号和密码，页面出来要等一两秒（登录框是脚本画的），登完自动带回凭据，不用手动关",
                     accountIdBuilder: { cookies in SonkwoDriver.accountId(for: cookies) },
                     onSuccess: { cookies, accountId in
                         writeSonkwoAccount(cookies: cookies, accountId: accountId)
@@ -310,6 +309,7 @@ struct AddAccountLoginView: View {
                     initialHint: "下面就是网易云登录页：选「手机号登录」或扫二维码都行，登完自动带回 MUSIC_U，不用手动关",
                     useDesktopUA: true,
                     accountIdBuilder: { cookies in NeteaseDriver.accountId(for: cookies) },
+                    verify: { cookies in await NeteaseDriver.account(cookies) != nil },
                     onSuccess: { cookies, accountId in
                         writeNeteaseAccount(cookies: cookies, accountId: accountId)
                     }
