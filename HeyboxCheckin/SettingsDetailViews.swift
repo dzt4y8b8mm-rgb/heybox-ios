@@ -317,7 +317,9 @@ struct AboutDetailView: View {
     // 界面规则参考（只借鉴规则，没有复制代码）
     private let tasteSkillURL = URL(string: "https://github.com/Leonxlnx/taste-skill")!
     private let impeccableURL = URL(string: "https://github.com/pbakaus/impeccable")!
-    private let quarkRefURL = URL(string: "https://github.com/Liu8Can/Quark_Auto_Check_In")!
+    // 夸克网盘：接口与签名口径来自上游的 quark 实现，算法源头是 magpie-kbot
+    private let quarkRefURL = URL(string: "https://github.com/huututu939/heybox-checkin/blob/main/app/src/main/java/com/heybox/checkin/core/platform/quark/QuarkCrypto.kt")!
+    private let quarkAlgorithmURL = URL(string: "https://github.com/nircikt/magpie-kbot")!
 
     private var versionText: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -423,12 +425,18 @@ struct AboutDetailView: View {
                 Button {
                     openURL(quarkRefURL)
                 } label: {
-                    linkRow(icon: "externaldrive", title: "夸克网盘接口参考", value: "Quark_Auto_Check_In")
+                    linkRow(icon: "externaldrive", title: "夸克网盘实现参考", value: "heybox-checkin / quark")
+                }
+
+                Button {
+                    openURL(quarkAlgorithmURL)
+                } label: {
+                    linkRow(icon: "key", title: "夸克签名算法来源", value: "magpie-kbot")
                 }
             } header: {
                 Text("参考项目")
             } footer: {
-                Text("前两个是签到与协议实现（MIT 许可）。中间两个是界面规则：间距阶梯、字号下限、单一强调色、空态必须给下一步，以及「不要卡片套卡片」「不要大写的分组小标签」这类反模式清单；分别以 MIT 与 Apache-2.0 许可开源，只借鉴规则，没有复制代码。落到这个 App 的版本写在仓库根的 DESIGN.md。最后一个是夸克网盘接口口径的来源（MIT），Swift 实现由本项目自行编写。完整清单见仓库 NOTICE。")
+                Text("前两个是签到与协议实现（MIT 许可）。中间两个是界面规则：间距阶梯、字号下限、单一强调色、空态必须给下一步，以及「不要卡片套卡片」「不要大写的分组小标签」这类反模式清单；分别以 MIT 与 Apache-2.0 许可开源，只借鉴规则，没有复制代码。落到这个 App 的版本写在仓库根的 DESIGN.md。最后两个是夸克网盘的来源：实现路径照上游的 `core/platform/quark/`，`kps` / `sign` / `vcode` 的算法与密钥源头是 magpie-kbot（都是 MIT），Swift 实现由本项目自行编写，没有复制它们的代码。完整清单见仓库 NOTICE。")
             }
 
             Section {

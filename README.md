@@ -44,7 +44,7 @@
 | 森空岛 | 扫码登录 | 明日方舟、终末地（2 项，按绑定角色逐个签；``cred`` 两小时过期会自动用 OAuth token 续） |
 | 网易云音乐 | 网页登录（直接开 PC 登录页 `/login`，手机号或扫码） | 成长值签到、云贝签到（2 项） |
 | 天翼云盘 | 扫码登录 | 个人云每日签到（1 项，奖励空间 MB；每天先换 sessionKey） |
-| 夸克网盘 | 粘贴签到参数（App 抓包的 `kps` / `sign` / `vcode`） | 每日签到（1 项，奖励空间 MB；粘完当场校验参数是否还有效，当天已签会直接显示已签） |
+| 夸克网盘 | 扫码登录（夸克账号中心 CAS 的二维码，扫完换 `service_ticket`） | 每日签到（1 项，奖励空间 MB；签到时用票据本地现算 `kps` / `sign` / `vcode`，票据过期先自动续） |
 
 - **多账号**：每个平台可以加多个账号，分别设任务、单独暂停（账号页左滑）。
 - **账号详情页只读**：点进某个账号看到的是当天各任务的状态（等待 / 执行中 / 已完成 / 失败），改开关、停用、删除、改备注都在账号页左滑里，避免误触。
@@ -127,9 +127,9 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 | `SklandDriver.swift` | 森空岛：扫码换 OAuth token → cred、`HMAC-SHA256 + MD5` 签名头、两个游戏按角色签到、角色绑定检测 |
 | `NeteaseDriver.swift` | 网易云音乐：成长值签到、云贝签到、`MUSIC_U` 轮换回写 |
 | `Cloud189Driver.swift` | 天翼云盘：官方扫码换 token、`sessionKey` 轮换、`userSign` 签到与容量 |
-| `QuarkDriver.swift` | 夸克网盘：抓包参数解析、`growth/info` 验参数、`growth/sign` 签到领空间、容量读取 |
-| `QuarkPasteSheet.swift` | 夸克网盘的「登录」页：粘一次抓包链接，调一次 `growth/info` 当场验证再入库 |
-| `AddAccountFlow.swift` | 添加账号两级流程：平台 → 登录方式 → 独立登录页（短信 / 扫码 / 网页 / 粘贴参数） |
+| `QuarkDriver.swift` | 夸克网盘：CAS 扫码换票据、UOP 通道查账号与续票、`growth/info` / `growth/sign` 签到领空间、容量读取 |
+| `QuarkCrypto.swift` | 夸克网盘的凭据信封：AES-128-CBC + `0x3714` 头、UOP 通道签名、本地现算 `kps` / `sign` / `vcode` |
+| `AddAccountFlow.swift` | 添加账号两级流程：平台 → 登录方式 → 独立登录页（短信 / 扫码 / 网页） |
 | `MiHoYoDriver.swift` | 米游社扫码 / stoken 换 ltoken / 社区打卡 / 四游戏签到 / 角色绑定检测 / DS 签名 |
 | `WebLoginSheet.swift` | 通用网页登录：WKWebView + 每秒读 cookie，凑齐凭据自动回写；另带「粘贴 Cookie」兜底 |
 | `PlatformKit.swift` | 平台抽象、账号存储、HTTP 层（超时 / 日志 / 脱敏） |
@@ -235,15 +235,17 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 - **签到**：`GET cloud.189.cn/api/portal/mkt/userSign.action`（旧路径 `/mkt/userSign.action` 会 302，直接走新路径）。`isSign` 说的是**调之前**签没签过——`false` 表示这一下签上了，`netdiskBonus` 是奖励 MB；顺带读 `getUserSizeInfo.action` 拿总容量。
 - **账号 id**：登录名多半是手机号，存 `SHA-256(小写登录名)` 前 16 位，界面上只露头尾。
 
-### 12. 夸克网盘：粘一次抓包参数，每天签到领空间
+### 12. 夸克网盘：扫码登录，签到时本地现算签名
 
-夸克是唯一一个「没有网页登录可用」的平台：签到接口（`drive-m.quark.cn/1/clouddrive/capacity/growth/sign`）必须带 `kps` / `sign` / `vcode` 三件套，那是夸克 App 里 UC 风控 SDK 生成的移动端参数，网页侧的 Cookie 完全替代不了。社区里的自动签到脚本（Liu8Can/Quark_Auto_Check_In、smallfawn/QLScriptPublic 等）也都是这个路子。
+夸克的签到接口（`drive-m.quark.cn/1/clouddrive/capacity/growth/sign`）必须带 `kps` / `sign` / `vcode` 三件套。2026 年 11 月起，网页登录态那套 Cookie 已经签不了了（`growth/info` 返回 HTTP 200 但 `data` 为空）。但**这组参数不需要抓包**：密钥和算法是公开协议，可以本地现算。
 
-所以实现是：
+所以这一版照上游（`huututu939/heybox-checkin` 的 `quark/QuarkAuth.kt`、`QuarkCrypto.kt`）改成了正规登录：
 
-- **参数来源**：用户在夸克 App 里抓一次签到链接（含 `kps` / `sign` / `vcode`），整条粘进 App。解析用 `parseParams`，URL、`kps=…&sign=…&vcode=…`、`;` 分隔都能认，`%xx` 只解一次、字面 `+` 不动（`kps` 里真会出现 `+`）。
-- **先验再存**：粘贴页直接调 `capacity/growth/info`，能读到 `data.cap_sign` 才写账号；读不到（401/403 或 `code=31001/10001/10003`）按「参数失效」弹窗，让人重新抓，不会存一条死账号。
-- **签到**：`growth/info` 里 `cap_sign.sign_daily == 1` 就是今天已签，直接报「今日已签到（连签 x/y）」；否则 `POST growth/sign`，body `{"sign_cyclic":true}`，`sign_daily_reward` 是这次领到的空间（字节）。
+- **登录**：`GET uop.quark.cn/cas/ajax/getTokenForQrcodeLogin?client_id=533` 拿二维码 token（同一响应的 Set-Cookie 要留着，轮询得带上），二维码内容是 `su.quark.cn/8_iWD15?token=…&tid=…&platform=win`；每 2 秒 `getServiceTicketByQrcodeToken`，`status` 50004001 / 50004002 / 2000000 分别是等待 / 过期 / 成功，成功后拿到 `service_ticket`。
+- **账号信息**：`POST access-open.quark.cn/wsg_access`，body 是加密后的 query（`method=cas.getUserBasicInfoByServiceTicket`）。签名 `uopSign` = `3714` + `HMAC-SHA1(secret, 字典序 "k=v" 拼接 + 盐)`；响应体以 `Nx` 开头，去掉再拆信封。
+- **现算三元组**：`kps = encrypt("token=票据&uid=…&nickname=…")`，`vcode` 是当前毫秒时间戳，`sign = encrypt(MD5(vcode 前 5 位 + 票据 + uid + 昵称 + vcode 末位).uppercase())`。信封 = 两字节 `0x3714` + AES-128-CBC（key = iv = 密钥 MD5 前 16 位）再 base64。每次签到前现算，不缓存。
+- **签到**：`growth/info` 里 `cap_sign.sign_daily == 1` 就是今天已签，直接报「今日已签到 · 连续签到 N 天」；否则 `POST growth/sign`，body `{"sign_cyclic":true}`，`sign_daily_reward` 是这次领到的空间（字节），`44210` 表示今天已经签过（夸克用 HTTP 400 回它），也按成功处理。
+- **票据续期**：`31001`（凭据解不开）/ `31006`（uid 网盘不认）算过期，先用老票走一次 UOP 通道换新票，换到就接着签，换不到才提示重新扫码。
 - **卡片口径同天翼**：夸克也没有「余额」，卡片左上是「今日签到 +N MB」，右上「今日已完成 x/1」下面小字给「总容量 X TB」。
 - **登录态探测**：`inspect` 直接用同一次 `growth/info` 判断今天签没签，今日页的分母不会因为夸克「只在服务端有记录」而对不上。
 
@@ -320,16 +322,15 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 | 森空岛 | 扫码 | 扫码 | 扫完换 OAuth token → `cred`，两小时过期自动换，不用重扫 |
 | 网易云音乐 | 扫码（常被风控 8821 拦）/ 手机号备用 | 网页登录 | 只留网页登录这条稳的路，扫码不放进列表 |
 | 天翼云盘 | 扫码 | 扫码 | 登录页票据 + `getUUID` + 轮询，扫完换 token |
-| 夸克网盘 | 上游没有 | 粘贴签到参数 | 夸克签到接口只认 App 抓包的 `kps` / `sign` / `vcode`（网页 Cookie 签不了），所以这一项不是「登录」而是「粘一次抓包链接」；粘完立刻调 `growth/info` 验参数，读不到成长信息就当场报错，不等到第二天签到才发现参数死了 |
+| 夸克网盘 | 扫码 | 扫码 | 照上游：CAS 二维码换 `service_ticket`，签到时本地现算 `kps` / `sign` / `vcode`；票据过期先用 UOP 通道续，续不到才要重扫 |
 
 ## 已知限制
 
 - **设备指纹**依赖数美网页 SDK 在 WKWebView 里的运行结果，iOS 的指纹特征和 Android 不同。拿不到令牌会明确报错，不会静默失败。
 - **没有自建人机验证**：小黑盒短信、B 站扫码这类接口要求 `show_captcha` 时只能提示去网页端登录；库街区、米游社这些走网页登录的，验证在官方网页里自己过。
-- **上游十个平台已全部移植**：小黑盒、哔哩哔哩、米游社、库街区、百度贴吧、微博、杉果、什么值得买、森空岛、网易云音乐、天翼云盘；另加**夸克网盘**（上游没有这个平台，接口照社区实现接的，走粘贴抓包参数）。
-- **夸克网盘没有手机号 / 网页 / 扫码登录可用**：2026 年 11 月起，夸克对网页登录态的 `capacity/growth/info` 与 `growth/sign` 返回 HTTP 200 但 `data` 为空（旧脚本正是把空 `data` 当成「已签到」才出现「显示成功其实没签」），网页 / 扫码拿到的那套 Cookie 已经签不了。所以这个平台只能走 App 抓包的设备签名，界面上的入口叫「粘贴签到链接（要抓包）」，不会抓包就直接跳过，其它平台不受影响。
-- **夸克网盘自带抓包教程**：添加账号 → 夸克网盘 → 粘贴签到链接（要抓包），那一页下面有「抓包教程」，点进去是独立一页，写清要抓哪条请求、手机上（Stream / Thor）与电脑代理（Proxyman / Charles）两种抓法、以及抓不到明文域名说明是证书固定、直接跳过这个平台。
-- **夸克网盘要自己抓一次包**：签到接口只认 App 里的 `kps` / `sign` / `vcode`，这组参数只能在夸克 App 抓包时拿到（手机上用 Stream / Thor 抓最省事：开始抓包 → 装描述文件并信任证书 → 在夸克 App 点一次签到 → 回抓包 App 搜 `drive-m.quark.cn` 复制那条 growth 请求；电脑侧则是 Proxyman / Charles + 手机 Wi-Fi 代理 + 装证书；安卓真机一般要 Root 装系统证书，模拟器用 MuMu + ProxyPin 更省事）。参数能长期复用，失效了重新抓一次粘进来即可；App 会在粘贴那一刻就告诉你还能不能用。
+- **上游十一个平台已全部移植**：小黑盒、哔哩哔哩、米游社、库街区、百度贴吧、微博、杉果、什么值得买、森空岛、网易云音乐、天翼云盘、夸克网盘。
+- **夸克网盘走扫码，不需要抓包**：夸克的 `growth` 接口只认 `kps` / `sign` / `vcode` 三件套，网页登录态的 Cookie 从 2026 年 11 月起已经签不了；但这组参数是公开协议可以本地现算，所以登录照上游走 CAS 扫码，扫完就能签，不用装抓包工具、不用装证书。
+- **夸克票据会过期**：过期时先用老票走 UOP 通道换新票，换到就静默续上；换不到才提示重新扫码。
 - **天翼云盘签到要求出口 IP 不变**：天翼把 `sessionKey` 绑在换发那一刻的出口 IP 上，签到请求换了 IP 就返回 `check ip error`（手机走运营商 NAT 时几秒内出口 IP 都可能漂）。App 现在会自动换一张 `sessionKey`、间隔 0.8 秒重试 3 次，仍对不上会明说「IP 变了，切一下网络再签」，不会伪报成功。
 - **网易云的黑胶乐签没移植**：那套接口要 weapi 加密（两层 AES-128-CBC + RSA 模幂），本版只做「成长值签到 + 云贝签到」两笔，`vipSign` 开关在界面上不出现。
 - **微博、森空岛的完成度按项算**：微博一轮签完关注的超话算 1/1，森空岛按「明日方舟 / 终末地」两个游戏各一项（游戏内多个角色合并计数），不随关注列表或角色数量改分母。
@@ -372,7 +373,9 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 | [**huututu939/heybox-checkin**](https://github.com/huututu939/heybox-checkin) | Kotlin + Compose | [@huututu939](https://github.com/huututu939) | **MIT**。Android 原版。本项目的请求签名、CRC32、设备指纹流程、签到与分享任务顺序、24 组黄金向量，都移植自它；界面结构也参考了它的「今天 / 账号 / 记录」三页 |
 | [Cansiny0320/heybox-daily](https://github.com/Cansiny0320/heybox-daily) | — | [@Cansiny0320](https://github.com/Cansiny0320) | **MIT**。签到流程参考 |
 | [XiaHouSheng/heybox-core](https://github.com/XiaHouSheng/heybox-core) | — | [@XiaHouSheng](https://github.com/XiaHouSheng) | **MIT**。协议实现参考 |
-| [**Liu8Can/Quark_Auto_Check_In**](https://github.com/Liu8Can/Quark_Auto_Check_In) | Python | [@Liu8Can](https://github.com/Liu8Can) | **MIT**。夸克网盘的接口路径与参数口径来源：`drive-m.quark.cn/1/clouddrive/capacity/growth/info` 与 `/growth/sign`、必填的 `kps` / `sign` / `vcode` 三件套、`cap_sign` 与 `sign_daily_reward` 字段含义，都照它的实现核对过；代码为本项目用 Swift 重写 |
+| [**huututu939/heybox-checkin**](https://github.com/huututu939/heybox-checkin)（夸克部分） | Kotlin | [@huututu939](https://github.com/huututu939) | **MIT**。夸克网盘的 iOS 实现照它的 `core/platform/quark/` 三条文件移植：`QuarkAuth.kt`（CAS 扫码、UOP 通道、票据续期）、`QuarkClient.kt`（`growth/info` / `growth/sign`、错误码口径、卡片摘要）、`QuarkCrypto.kt`（信封与签名）；Swift 重写，未复制 Kotlin 代码 |
+| [**nircikt/magpie-kbot**](https://github.com/nircikt/magpie-kbot) | JavaScript | [@nircikt](https://github.com/nircikt) | **MIT**。夸克 `kps` / `sign` / `vcode` 的算法与密钥来源（`src/wsg.mjs`、`src/signer.mjs`），扫码与 UOP 通道口径来自 `src/login-page.mjs`、`src/uop.mjs`。经上游 `QuarkAuth.kt` / `QuarkCrypto.kt` 的注释指认后核对 |
+| [**Liu8Can/Quark_Auto_Check_In**](https://github.com/Liu8Can/Quark_Auto_Check_In) | Python | [@Liu8Can](https://github.com/Liu8Can) | **MIT**。早期（0.22.x）这一版的夸克接口路径与参数口径对照过它；现在已改为上游的扫码 + 本地现算方案，它只作为交叉核对的记录保留 |
 | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) | — | [@Leonxlnx](https://github.com/Leonxlnx) | **MIT**。界面规则来源：间距阶梯、字号体系、单一强调色、卡片不套卡片、空态给入口、可访问性下限。落地版本见 [DESIGN.md](DESIGN.md) |
 | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | — | [@pbakaus](https://github.com/pbakaus) | **Apache-2.0**。反模式清单参考：禁嵌套卡片、禁大写加宽的分组小标签、正文对比度 4.5:1、功能文字 11pt 下限；用它的 `detect --list-rules` 核过 63 条规则 |
 
@@ -383,12 +386,12 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 - 米游社驱动（网页登录、扫码补 stoken、社区打卡、四游戏签到、DS 签名）；
 - 库街区驱动（网页登录、月度签到、角色绑定检测、签到后复核）；
 - 百度贴吧驱动（网页登录 / 粘贴 Cookie、`tbs` 探活、关注列表分页、逐吧签到与 MD5 签名、关注贴吧卡片）；
-- 夸克网盘驱动（粘贴抓包参数、`growth/info` 验参数、`growth/sign` 签到、容量读取）；
+- 夸克网盘驱动（CAS 扫码、UOP 通道、本地现算 `kps` / `sign` / `vcode`、`growth/info` 与 `growth/sign`、票据续期、容量读取）；
 - 并发执行与超时兜底、预约式本地通知、按天日志清理与脱敏。
 
 界面部分的取舍（为什么只取规则、不搬网页工具链）写在 [DESIGN.md](DESIGN.md)：手机端的字号和触控目标有系统规范，网页的 17px 正文档位换成了 `.subheadline` / `.footnote`。
 
-夸克这一项另外交叉核对过 [smallfawn/QLScriptPublic](https://github.com/smallfawn/QLScriptPublic) 的 `daily/quark.py`：它未声明开源许可证，所以这里**只对照了接口路径与参数名，没有使用它的任何代码**。
+夸克这一项另外交叉核对过 [smallfawn/QLScriptPublic](https://github.com/smallfawn/QLScriptPublic) 的 `daily/quark.py`：它未声明开源许可证，所以这里**只对照了接口路径与参数名，没有使用它的任何代码**。早期版本曾据社区脚本得出「夸克只能抓包」的结论，0.23.0 起改为照上游扫码 + 本地现算。
 
 原项目的版权声明与许可详见 [NOTICE](NOTICE)，本项目同样以 MIT 发布。
 

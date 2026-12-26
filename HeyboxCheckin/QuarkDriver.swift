@@ -1,280 +1,465 @@
 import Foundation
 import CryptoKit
 
-/// 夸克网盘每日签到（签到领空间）。
+/// 夸克网盘：扫码登录 + 每日签到领空间。
 ///
-/// 和别的平台最大的不同：**夸克不接受「拿网页 Cookie 直接签」**。它的签到接口要
-/// App 抓包 URL 里的 `kps` / `sign` / `vcode`（UC 风控 SDK 生成的移动端参数），
-/// 社区里几份实现（Liu8Can/Quark_Auto_Check_In、smallfawn/QLScriptPublic 等）都是走
-/// `drive-m.quark.cn` 这套域名 + 这三件套。所以这个平台的「登录」就是粘一次抓包 URL。
+/// 照上游 `huututu939/heybox-checkin` 的 `quark/QuarkAuth.kt` + `QuarkClient.kt` 移植：
+/// 扫码走夸克账号中心（CAS），扫完换一张 `service_ticket`；签到时用这张票据 + uid + 昵称
+/// **本地现算**一组 wg 三元组（见 `QuarkCrypto`），不抓包、不存网页 Cookie。
 ///
-/// 粘进来先打一次 `growth/info` 验参数：能读到成长信息就说明这组参数还活着，
-/// 读不到直接告诉用户重新抓，不用等到第二天签到失败才发现。
+/// 票据过期先尝试用 UOP 通道换新票，换不到才让用户重扫。
 struct QuarkDriver: PlatformDriver {
 
     static let platform: PlatformKind = .quark
 
-    static let mobile = "https://drive-m.quark.cn"
-    static let infoPath = "/1/clouddrive/capacity/growth/info"
-    static let signPath = "/1/clouddrive/capacity/growth/sign"
+    // MARK: - 常量
 
-    static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
-        + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+    static let uopBase = "https://uop.quark.cn/cas"
+    static let accessURL = "https://access-open.quark.cn/wsg_access"
+    static let clientId = "533"
+    static let clientVersion = "7.6.0.1089"
+    static let driveHost = "https://drive-m.quark.cn"
+    static let growthInfoPath = "/1/clouddrive/capacity/growth/info"
+    static let growthSignPath = "/1/clouddrive/capacity/growth/sign"
 
-    static let keyKps = "kps"
-    static let keySign = "sign"
-    static let keyVcode = "vcode"
-    static let requiredKeys = [keyKps, keySign, keyVcode]
+    static let desktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        + "(KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36"
+    static let mobileUA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
+        + "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+
+    // MARK: - 账号里存的字段
+
+    static let keyTicket = "service_ticket"
+    static let keyUid = "uid"
+    static let keyNickname = "nickname"
+    static let keyUtdid = "utdid"
+
+    /// 31001：凭据解不开，等于没登录。
+    static let codeGuest = 31001
+    /// 31006：能解开，但这个 uid 网盘不认。
+    static let codeUidUnknown = 31006
+    /// 44210：今天已经签过了（夸克用 HTTP 400 回这个码）。
+    static let codeAlreadySigned = 44210
 
     enum QuarkError: LocalizedError {
-        /// 抓包参数过期 / 被风控判掉：只能重新抓一次。
-        case paramsExpired
         case message(String)
+        case expired
 
         var errorDescription: String? {
             switch self {
-            case .paramsExpired:
-                return "夸克的签到参数已失效，请在夸克 App 里重新抓一次签到链接再粘进来"
-            case .message(let text):
-                return text
+            case .message(let text): return text
+            case .expired: return "登录已过期，请重新登录"
             }
         }
     }
 
-    // MARK: - 抓包参数
+    // MARK: - 数据结构
 
-    /// 从抓包 URL（或 `kps=..;sign=..;vcode=..` 这种手写串）里抽参数。
-    /// 只做一次百分号解码，字面量 `+` 原样保留——夸克的 kps 里真的会出现 `+`。
-    static func parseParams(_ raw: String) -> [String: String] {
-        var out: [String: String] = [:]
-        let unified = raw
-            .replacingOccurrences(of: ";", with: "&")
-            .replacingOccurrences(of: "\n", with: "&")
-        for chunk in unified.split(separator: "&") {
-            let item = chunk.trimmingCharacters(in: .whitespaces)
-            guard let index = item.firstIndex(of: "=") else { continue }
-            let name = String(item[item.startIndex..<index])
-            var value = String(item[item.index(after: index)...])
-            // 域名段（`https://…/reward?pr`）会被当成一个键，带 `/` 或 `?` 的直接跳过
-            guard !name.isEmpty, !value.isEmpty,
-                  !name.contains("/"), !name.contains("?"), !name.hasPrefix("http") else { continue }
-            if let decoded = value.removingPercentEncoding { value = decoded }
-            out[name] = value
+    struct Info {
+        let signedToday: Bool
+        let dailyRewardBytes: Int64
+        let totalCapacityBytes: Int64
+        let usedBytes: Int64
+        let signDays: Int
+        let signTarget: Int
+    }
+
+    struct Credentials {
+        let ticket: String
+        let uid: String
+        let nickname: String
+        let utdid: String
+    }
+
+    /// 设备 id：每台机器一个，签到时不用变。
+    static func newUtdId() -> String {
+        "axT79" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(19))
+    }
+
+    static func credentials(from cookies: [String: String]) -> Credentials? {
+        let ticket = cookies[keyTicket] ?? ""
+        let uid = cookies[keyUid] ?? ""
+        guard !ticket.isEmpty, !uid.isEmpty else { return nil }
+        let utdid: String
+        if let stored = cookies[keyUtdid], !stored.isEmpty {
+            utdid = stored
+        } else {
+            utdid = newUtdId()
         }
-        return out
+        return Credentials(ticket: ticket, uid: uid, nickname: cookies[keyNickname] ?? "", utdid: utdid)
     }
 
-    /// 从一整段抓包文本里挑候选链接。
-    /// 用户在 Stream 里往往复制了一堆请求，这里把「域名是 quark.cn + 路径带 growth/capacity + 参数齐三件套」
-    /// 的挑出来，剩下的噪声丢掉；一条都挑不到就返回空。
-    static func candidateLinks(in raw: String) -> [(link: String, params: [String: String])] {
-        var out: [(link: String, params: [String: String])] = []
-        let pattern = #"https?://[^\s"'<>]+"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return out }
-        let text = raw as NSString
-        for match in regex.matches(in: raw, range: NSRange(location: 0, length: text.length)) {
-            let link = text.substring(with: match.range)
-            let lower = link.lowercased()
-            guard lower.contains("quark.cn"), lower.contains("growth") || lower.contains("capacity") else { continue }
-            let params = parseParams(link)
-            guard hasRequired(params) else { continue }
-            if !out.contains(where: { $0.link == link }) { out.append((link: link, params: params)) }
-        }
-        return out
-    }
-
-    /// 候选链接的短标签：路径末两段 + kps 开头几位，够用户分清是哪条。
-    static func linkTag(_ link: String, params: [String: String]) -> String {
-        let path = link.split(separator: "?").first.map(String.init) ?? link
-        let tail = path.split(separator: "/").suffix(2).joined(separator: "/")
-        let kps = params[keyKps] ?? ""
-        let head = kps.isEmpty ? "" : " · kps " + String(kps.prefix(6))
-        return tail + head
-    }
-
-    static func hasRequired(_ params: [String: String]) -> Bool {
-        requiredKeys.allSatisfy { !(params[$0] ?? "").isEmpty }
-    }
-
-    /// 拼接请求地址：固定 `pr=ucpro&fr=pc`，其余抓到的参数原样带上。
-    static func url(_ path: String, params: [String: String]) -> String {
-        var query = "pr=ucpro&fr=pc&uc_param_str="
-        for key in params.keys.sorted() {
-            query += "&\(key)=\(PlatformHTTP.formEncode(params[key] ?? ""))"
-        }
-        return "\(mobile)\(path)?\(query)"
-    }
-
-    static func headers() -> [String: String] {
+    static func cookieBag(_ creds: Credentials) -> [String: String] {
         [
-            "user-agent": ua,
-            "accept": "application/json, text/plain, */*",
-            "content-type": "application/json",
-            "origin": "https://pan.quark.cn",
-            "referer": "https://pan.quark.cn/",
+            keyTicket: creds.ticket,
+            keyUid: creds.uid,
+            keyNickname: creds.nickname,
+            keyUtdid: creds.utdid,
         ]
     }
 
-    // MARK: - 接口
+    // MARK: - 扫码登录
 
-    /// 成长信息：`data.cap_sign` 里是签到进度，`data.total_capacity` 是总容量（字节）。
-    static func growthInfo(_ params: [String: String]) async throws -> [String: Any] {
+    func generateQR() async throws -> (url: String, key: String) {
         let response: PlatformHTTP.Response
         do {
-            response = try await PlatformHTTP.get(url(infoPath, params: params), headers: headers())
-        } catch {
-            throw QuarkError.message("连不上夸克：\(error.localizedDescription)")
-        }
-        try checkAuth(response)
-        guard let json = response.json else {
-            throw QuarkError.message("夸克返回了无法解析的内容")
-        }
-        let code = JsonText.int(json, "code") ?? -1
-        if code != 0 {
-            let message = JsonText.string(json, "message") ?? ""
-            throw QuarkError.message(message.isEmpty ? "夸克返回 code=\(code)" : message)
-        }
-        guard let data = json["data"] as? [String: Any] else {
-            throw QuarkError.paramsExpired
-        }
-        return data
-    }
-
-    /// 签到。返回这次领到的空间（字节）。
-    static func doSign(_ params: [String: String]) async throws -> Int64 {
-        let response: PlatformHTTP.Response
-        do {
-            response = try await PlatformHTTP.postJSON(
-                url(signPath, params: params),
-                body: "{\"sign_cyclic\":true}",
-                headers: headers()
+            response = try await PlatformHTTP.get(
+                "\(Self.uopBase)/ajax/getTokenForQrcodeLogin?client_id=\(Self.clientId)",
+                headers: ["user-agent": Self.desktopUA]
             )
         } catch {
             throw QuarkError.message("连不上夸克：\(error.localizedDescription)")
         }
-        try checkAuth(response)
-        guard let json = response.json else {
-            throw QuarkError.message("夸克返回了无法解析的内容")
+        let json = response.json
+        let data = json?["data"] as? [String: Any]
+        let members = data?["members"] as? [String: Any]
+        guard let token = members.flatMap({ JsonText.string($0, "token") }), !token.isEmpty else {
+            let message = json.flatMap { JsonText.string($0, "message") } ?? ""
+            throw QuarkError.message(message.isEmpty ? "夸克没有返回二维码" : message)
         }
-        let code = JsonText.int(json, "code") ?? -1
-        if code != 0 {
-            let message = JsonText.string(json, "message") ?? ""
-            if message.contains("已签到") || message.contains("签到过") {
-                return 0
-            }
-            throw QuarkError.message(message.isEmpty ? "签到失败（code=\(code)）" : message)
-        }
-        let data = json["data"] as? [String: Any] ?? [:]
-        return JsonText.int(data, "sign_daily_reward") ?? 0
+        // CAS 要认这一步下发的 Cookie，轮询要带上
+        let jar = response.cookies.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: "; ")
+        let tid = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16))
+        var parts: [String] = ["uc_param_str="]
+        parts.append("token=\(PlatformHTTP.formEncode(token))")
+        parts.append("tid=\(tid)")
+        parts.append("client_id=\(Self.clientId)")
+        parts.append("uc_biz_str=" + PlatformHTTP.formEncode("S:custom|OPT:SAREA@0|OPT:IMMERSIVE@1|OPT:BACK_BTN_STYLE@0"))
+        parts.append("platform=win")
+        let qr = "https://su.quark.cn/8_iWD15?" + parts.joined(separator: "&")
+        let key = "{\"token\":\"\(token)\",\"jar\":\"\(jar)\"}"
+        LogStore.info("quark", "二维码已生成")
+        return (qr, key)
     }
 
-    /// 401/403、或者带 `code` 但状态码不对，一律按「参数失效」处理。
-    private static func checkAuth(_ response: PlatformHTTP.Response) throws {
-        if response.status == 401 || response.status == 403 { throw QuarkError.paramsExpired }
-        if let code = response.json.flatMap({ JsonText.int($0, "code") }),
-           code == 31001 || code == 10001 || code == 10003 {
-            throw QuarkError.paramsExpired
+    func pollQR(key: String) async throws -> QrPoll {
+        guard let raw = key.data(using: .utf8),
+              let state = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
+              let token = JsonText.string(state, "token"), !token.isEmpty else {
+            return .failed("二维码已失效，重新生成一个")
         }
+        let jar = JsonText.string(state, "jar") ?? ""
+        var cookies: [String: String] = [:]
+        for part in jar.split(separator: ";") {
+            let item = part.trimmingCharacters(in: .whitespaces)
+            guard let index = item.firstIndex(of: "=") else { continue }
+            cookies[String(item[item.startIndex..<index])] = String(item[item.index(after: index)...])
+        }
+
+        let response: PlatformHTTP.Response
+        do {
+            response = try await PlatformHTTP.get(
+                "\(Self.uopBase)/ajax/getServiceTicketByQrcodeToken?token=\(PlatformHTTP.formEncode(token))&client_id=\(Self.clientId)",
+                cookies: cookies,
+                headers: ["user-agent": Self.desktopUA]
+            )
+        } catch {
+            throw QuarkError.message("网络异常：\(error.localizedDescription)")
+        }
+        guard let json = response.json else { return .failed("夸克的响应看不懂") }
+        let status = Int(JsonText.int(json, "status") ?? 0)
+        switch status {
+        case 50004001:
+            return .waiting
+        case 50004002:
+            return .expired
+        case 2000000:
+            let members = ((json["data"] as? [String: Any])?["members"]) as? [String: Any] ?? [:]
+            guard let ticket = JsonText.string(members, "service_ticket"), !ticket.isEmpty else {
+                return .failed("夸克没有返回登录票据")
+            }
+            let utdid = Self.newUtdId()
+            let info: AccountInfo
+            do {
+                info = try await Self.basicInfo(ticket: ticket, utdid: utdid)
+            } catch {
+                return .failed("没能读到账号信息：\(error.localizedDescription)")
+            }
+            let creds = Credentials(ticket: info.ticket, uid: info.uid, nickname: info.nickname, utdid: utdid)
+            LogStore.info("quark", "扫码登录成功 uid=\(info.uid)")
+            return .success(cookies: Self.cookieBag(creds),
+                            accountId: info.uid,
+                            displayName: info.nickname.isEmpty ? nil : info.nickname)
+        default:
+            let message = JsonText.string(json, "message") ?? "扫码失败（\(status)）"
+            return .failed(message)
+        }
+    }
+
+    struct AccountInfo {
+        let uid: String
+        let nickname: String
+        /// 服务端可能顺手给一张新票据（sta 开头），有就用它续命。
+        let ticket: String
+    }
+
+    /// 用 UOP 通道问账号信息，顺手拿一张续期票据。
+    static func basicInfo(ticket: String, utdid: String) async throws -> AccountInfo {
+        let json = try await uopCall(
+            method: "cas.getUserBasicInfoByServiceTicket",
+            params: ["service_ticket": ticket],
+            utdid: utdid
+        )
+        guard let body = json["data"] as? [String: Any] else {
+            throw QuarkError.message("夸克没有返回账号信息")
+        }
+        let uid = JsonText.string(body, "uid") ?? JsonText.string(body, "uid_string") ?? ""
+        guard !uid.isEmpty else { throw QuarkError.message("夸克没有返回账号 uid") }
+        let nickname = JsonText.string(body, "nickname") ?? ""
+        let renewed = [JsonText.string(body, "service_ticket"),
+                       JsonText.string(body, "st"),
+                       JsonText.string(body, "ticket"),
+                       JsonText.string(body, "new_service_ticket")]
+            .compactMap { $0 }
+            .first { $0.hasPrefix("sta") && $0 != ticket }
+        return AccountInfo(uid: uid, nickname: nickname, ticket: renewed ?? ticket)
+    }
+
+    /// UOP 通道：body 是信封加密后的 query，响应体以 `Nx` 开头。
+    private static func uopCall(method: String, params: [String: String], utdid: String) async throws -> [String: Any] {
+        var base: [String: String] = [
+            "client_id": clientId,
+            "client_info": clientInfo(utdid),
+            "method": method,
+            "request_id": UUID().uuidString,
+            "v": "1.2",
+        ]
+        for (key, value) in params { base[key] = value }
+
+        // 发出去的 query 按插入顺序，签名按字典序——两边不能混
+        let ordered = base.keys + ["sign"]
+        var signed = base
+        signed["sign"] = QuarkCrypto.uopSign(base)
+        let query = ordered.map { "\($0)=\(PlatformHTTP.formEncode(signed[$0] ?? ""))" }.joined(separator: "&")
+        guard let body = QuarkCrypto.encrypt(query) else {
+            throw QuarkError.message("夸克凭据生成失败")
+        }
+        let response: PlatformHTTP.Response
+        do {
+            response = try await PlatformHTTP.postText(
+                accessURL,
+                body: body,
+                headers: ["content-type": "text/plain", "user-agent": desktopUA]
+            )
+        } catch {
+            throw QuarkError.message("连不上夸克：\(error.localizedDescription)")
+        }
+        guard let plain = QuarkCrypto.decryptAny(response.body) else {
+            throw QuarkError.message("夸克的通道响应解不开")
+        }
+        guard let data = plain.data(using: .utf8),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw QuarkError.message("夸克的通道响应看不懂")
+        }
+        return json
+    }
+
+    private static func clientInfo(_ utdid: String) -> String {
+        let pairs: [(String, String)] = [
+            ("app_name", "ucpro"), ("bssid", ""), ("client_identity", clientId), ("idfa", ""),
+            ("imei", ""), ("imsi", ""), ("ip", ""), ("mac", ""), ("machine", ""), ("net_id", ""),
+            ("net_type", ""), ("os", "Windows"), ("port", ""), ("sn", ""), ("ssid", ""),
+            ("udid", ""), ("utdid", utdid), ("version", clientVersion),
+        ]
+        return pairs.map { "\($0.0):\($0.1)" }.joined(separator: "`")
+    }
+
+    // MARK: - 签到接口
+
+    static func driveURL(_ path: String, creds: Credentials) throws -> String {
+        let vcode = String(Int64(Date().timeIntervalSince1970 * 1000))
+        guard let wg = QuarkCrypto.mint(ticket: creds.ticket, uid: creds.uid,
+                                        nickname: creds.nickname, vcode: vcode) else {
+            throw QuarkError.message("夸克凭据生成失败")
+        }
+        return "\(driveHost)\(path)?pr=ucpro&fr=android"
+            + "&kps=\(PlatformHTTP.formEncode(wg.kps))"
+            + "&sign=\(PlatformHTTP.formEncode(wg.sign))"
+            + "&vcode=\(wg.vcode)"
+    }
+
+    static func driveHeaders() -> [String: String] {
+        ["user-agent": mobileUA, "accept": "application/json, text/plain, */*"]
+    }
+
+    /// 查签到状态与容量。`data` 为空视为凭据失效（网页 Cookie 那条路就是这样假成功的）。
+    static func fetchInfo(_ creds: Credentials) async throws -> Info {
+        let url = try driveURL(growthInfoPath, creds: creds)
+        let response: PlatformHTTP.Response
+        do {
+            response = try await PlatformHTTP.get(url, headers: driveHeaders())
+        } catch {
+            throw QuarkError.message("连不上夸克：\(error.localizedDescription)")
+        }
+        try checkAuth(response.status, response.json)
+        guard let json = response.json else { throw QuarkError.message("夸克的响应看不懂") }
+        let code = Int(JsonText.int(json, "code") ?? -1)
+        if code != 0 {
+            throw failureFor(code: code, message: JsonText.string(json, "message") ?? "")
+        }
+        guard let data = json["data"] as? [String: Any] else { throw QuarkError.expired }
+        let capSign = data["cap_sign"] as? [String: Any] ?? [:]
+        let growth = data["cap_growth"] as? [String: Any] ?? [:]
+        return Info(
+            signedToday: (JsonText.int(capSign, "sign_daily") ?? 0) == 1,
+            dailyRewardBytes: JsonText.int(capSign, "sign_daily_reward") ?? 0,
+            totalCapacityBytes: JsonText.int(data, "total_capacity") ?? 0,
+            usedBytes: JsonText.int(data, "use_capacity") ?? 0,
+            signDays: Int(JsonText.int(growth, "cur_total_sign_day") ?? 0),
+            signTarget: Int(JsonText.int(capSign, "sign_target") ?? 0)
+        )
+    }
+
+    /// 签到。`alreadySigned` 表示服务端说今天已经签过了。
+    static func sign(_ creds: Credentials) async throws -> (rewardBytes: Int64, alreadySigned: Bool) {
+        let url = try driveURL(growthSignPath, creds: creds)
+        let response: PlatformHTTP.Response
+        do {
+            response = try await PlatformHTTP.postJSON(url, body: "{\"sign_cyclic\":true}", headers: driveHeaders())
+        } catch {
+            throw QuarkError.message("连不上夸克：\(error.localizedDescription)")
+        }
+        // 「今天已经签过」夸克回的是 HTTP 400 + code 44210，所以 4xx 也要按业务码判
+        if let json = response.json {
+            let code = Int(JsonText.int(json, "code") ?? -1)
+            if code == Self.codeAlreadySigned { return (0, true) }
+            if code == Self.codeGuest || code == Self.codeUidUnknown { throw QuarkError.expired }
+            if code != 0 {
+                throw failureFor(code: code, message: JsonText.string(json, "message") ?? "")
+            }
+            let data = json["data"] as? [String: Any] ?? [:]
+            return (JsonText.int(data, "sign_daily_reward") ?? 0, false)
+        }
+        try checkAuth(response.status, nil)
+        throw QuarkError.message("夸克返回了无法识别的签到结果（HTTP \(response.status)）")
+    }
+
+    private static func checkAuth(_ status: Int, _ json: [String: Any]?) throws {
+        if status == 401 || status == 403 { throw QuarkError.expired }
+        if let json, let raw = JsonText.int(json, "code") {
+            let code = Int(raw)
+            if code == Self.codeGuest || code == Self.codeUidUnknown { throw QuarkError.expired }
+        }
+    }
+
+    private static func failureFor(code: Int, message: String) -> QuarkError {
+        if code == Self.codeGuest || code == Self.codeUidUnknown { return .expired }
+        return .message(message.isEmpty ? "夸克拒绝了这次请求（\(code)）" : message)
+    }
+
+    /// 票据续期：UOP 通道用老票换新票，换不到就要重扫。
+    static func renew(_ creds: Credentials) async -> Credentials? {
+        guard let info = try? await basicInfo(ticket: creds.ticket, utdid: creds.utdid) else { return nil }
+        guard info.ticket != creds.ticket || info.uid != creds.uid else { return nil }
+        return Credentials(
+            ticket: info.ticket,
+            uid: info.uid,
+            nickname: info.nickname.isEmpty ? creds.nickname : info.nickname,
+            utdid: creds.utdid
+        )
     }
 
     // MARK: - 登录态
 
     static func probe(_ cookies: [String: String]) async -> AccountStatus {
-        guard hasRequired(cookies) else { return .expired }
+        guard let creds = credentials(from: cookies) else { return .expired }
         do {
-            _ = try await growthInfo(cookies)
+            _ = try await fetchInfo(creds)
             return .ok
-        } catch QuarkError.paramsExpired {
+        } catch QuarkError.expired {
+            if let renewed = await renew(creds), (try? await fetchInfo(renewed)) != nil {
+                return .ok
+            }
             return .expired
         } catch {
             return .failed(error.localizedDescription)
         }
     }
 
-    static func accountId(for params: [String: String]) -> String? {
-        guard let kps = params[keyKps], !kps.isEmpty else { return nil }
-        return AccountHash.short("quark:\(kps)")
-    }
-
-    /// 参数里带上昵称就顺手用（抓包 URL 里一般没有，留空让用户自己改备注）。
-    static func nickname(from info: [String: Any]) -> String? {
-        guard let name = JsonText.string(info, "nickname"), !name.isEmpty else { return nil }
-        return name
-    }
-
     // MARK: - 日常
-
-    func generateQR() async throws -> (url: String, key: String) {
-        throw QuarkError.message("夸克网盘只支持粘贴签到参数，没有扫码")
-    }
-
-    func pollQR(key: String) async throws -> QrPoll {
-        throw QuarkError.message("夸克网盘只支持粘贴签到参数，没有扫码")
-    }
 
     func runDaily(
         _ account: PlatformAccount,
         options: Set<String>,
         onStep: (@Sendable (String, TaskStatus) -> Void)?
     ) async -> PlatformRunResult {
-        let params = account.cookies
-        guard Self.hasRequired(params) else {
-            return PlatformRunResult.failure("夸克网盘还没有签到参数，先粘一次抓包链接", expired: true)
+        guard var creds = Self.credentials(from: account.cookies) else {
+            return PlatformRunResult.failure("登录已过期，请重新登录", expired: true)
         }
         onStep?("sign", .running)
 
-        let info: [String: Any]
+        // 第一轮：查状态；票据过期就先续一次再查
+        var info: Info
         do {
-            info = try await Self.growthInfo(params)
-        } catch QuarkError.paramsExpired {
-            onStep?("sign", .failed)
-            return PlatformRunResult.failure("夸克参数已失效，重新抓一次签到链接再粘进来", expired: true)
+            info = try await Self.fetchInfo(creds)
+        } catch QuarkError.expired {
+            guard let renewed = await Self.renew(creds) else {
+                onStep?("sign", .failed)
+                return PlatformRunResult.failure("登录已过期，请重新登录", expired: true)
+            }
+            creds = renewed
+            do {
+                info = try await Self.fetchInfo(creds)
+            } catch {
+                onStep?("sign", .failed)
+                return PlatformRunResult.failure("签到失败：\(error.localizedDescription)")
+            }
         } catch {
             onStep?("sign", .failed)
             return PlatformRunResult.failure("签到失败：\(error.localizedDescription)")
         }
 
-        let cap = info["cap_sign"] as? [String: Any] ?? [:]
-        let signedToday = (JsonText.int(cap, "sign_daily") ?? 0) == 1
-        let progress = JsonText.int(cap, "sign_progress") ?? 0
-        let target = JsonText.int(cap, "sign_target") ?? 0
-        let totalBytes = JsonText.int(info, "total_capacity") ?? 0
-        let capacityMb = totalBytes / 1024 / 1024
-
-        var rewardBytes = JsonText.int(cap, "sign_daily_reward") ?? 0
-        if !signedToday {
-            do {
-                rewardBytes = try await Self.doSign(params)
-            } catch {
-                onStep?("sign", .failed)
-                return PlatformRunResult.failure("签到失败：\(error.localizedDescription)")
-            }
+        if info.signedToday {
+            onStep?("sign", .done)
+            let summary = "夸克网盘 今日已签到" + (info.signDays > 0 ? " · 连续签到 \(info.signDays) 天" : "")
+            var rewards: [String: Int64] = ["signed": 1]
+            if info.signDays > 0 { rewards["days"] = Int64(info.signDays) }
+            let capacityMb = info.totalCapacityBytes / 1024 / 1024
+            if capacityMb > 0 { rewards["capacity"] = capacityMb }
+            LogStore.info("quark", summary)
+            return PlatformRunResult(success: true, summary: summary, tasks: ["sign": .finish],
+                                     rewards: rewards, labels: [:],
+                                     balance: capacityMb > 0 ? capacityMb : nil,
+                                     error: nil, sessionExpired: false,
+                                     refreshedCookies: Self.cookieBag(creds))
         }
-        let rewardMb = rewardBytes / 1024 / 1024
+
+        let signed: (rewardBytes: Int64, alreadySigned: Bool)
+        do {
+            signed = try await Self.sign(creds)
+        } catch QuarkError.expired {
+            onStep?("sign", .failed)
+            return PlatformRunResult.failure("登录已过期，请重新登录", expired: true)
+        } catch {
+            onStep?("sign", .failed)
+            return PlatformRunResult.failure("签到失败：\(error.localizedDescription)")
+        }
+
+        // 签到后再查一次：总容量这时才涨
+        let after = try? await Self.fetchInfo(creds)
+        let rewardMb = signed.rewardBytes / 1024 / 1024
+        let capacityMb = (after?.totalCapacityBytes ?? 0) / 1024 / 1024
+        let days = after?.signDays ?? (info.signDays + 1)
 
         var rewards: [String: Int64] = ["signed": 1]
         if rewardMb > 0 { rewards["bonus"] = rewardMb }
         if capacityMb > 0 { rewards["capacity"] = capacityMb }
+        if days > 0 { rewards["days"] = Int64(days) }
 
-        let streak = target > 0 ? "（连签 \(signedToday ? progress : progress + 1)/\(target)）" : ""
         let summary: String
-        if signedToday && rewardMb == 0 {
-            summary = "夸克网盘 今日已签到\(streak)"
-        } else if rewardMb > 0 {
-            summary = "夸克网盘 签到成功 +\(rewardMb) MB\(streak)"
+        if rewardMb > 0 {
+            summary = "夸克网盘签到成功 +\(rewardMb) MB" + (days > 0 ? " · 连续签到 \(days) 天" : "")
+        } else if signed.alreadySigned {
+            summary = "夸克网盘 今日已签到" + (days > 0 ? " · 连续签到 \(days) 天" : "")
         } else {
-            summary = "夸克网盘 签到成功\(streak)"
+            summary = "夸克网盘签到成功" + (days > 0 ? " · 连续签到 \(days) 天" : "")
         }
         onStep?("sign", .done)
         LogStore.info("quark", summary)
-        return PlatformRunResult(success: true,
-                                 summary: summary,
-                                 tasks: ["sign": .finish],
-                                 rewards: rewards,
-                                 labels: [:],
+        return PlatformRunResult(success: true, summary: summary, tasks: ["sign": .finish],
+                                 rewards: rewards, labels: [:],
                                  balance: capacityMb > 0 ? capacityMb : nil,
-                                 error: nil,
-                                 sessionExpired: false,
-                                 refreshedCookies: nil)
+                                 error: nil, sessionExpired: false,
+                                 refreshedCookies: Self.cookieBag(creds))
     }
 }

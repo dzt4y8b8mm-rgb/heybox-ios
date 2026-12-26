@@ -173,10 +173,9 @@ enum PlatformCheckinService {
             return (probe, [])
         case .quark:
             // 夸克只有服务端记录：能读到 cap_sign 就顺手判断今天签没签，今日页才对得上。
-            if let info = try? await QuarkDriver.growthInfo(account.cookies) {
-                let cap = info["cap_sign"] as? [String: Any] ?? [:]
-                let signed = (JsonText.int(cap, "sign_daily") ?? 0) == 1
-                return (.ok, signed ? ["sign"] : [])
+            if let creds = QuarkDriver.credentials(from: account.cookies),
+               let info = try? await QuarkDriver.fetchInfo(creds) {
+                return (.ok, info.signedToday ? ["sign"] : [])
             }
             let probe = await QuarkDriver.probe(account.cookies)
             return (probe, [])

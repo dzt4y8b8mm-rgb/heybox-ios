@@ -57,13 +57,31 @@ Copyright (c) 2026 盒签 iOS contributors
    说明：本项目只借鉴规则条文，未复制其代码，也未引入其 Node / Rust 工具链。
 
 --------------------------------------------------------------------------
-6. Quark_Auto_Check_In（夸克网盘接口参考）
+6. heybox-checkin 的夸克部分（夸克网盘实现来源）
+   https://github.com/huututu939/heybox-checkin
+   作者：huututu939
+   许可：MIT License
+   参考内容：core/platform/quark/ 三份文件的实现路径——
+             QuarkAuth.kt（CAS 扫码取票、UOP 通道调用、票据续期）、
+             QuarkClient.kt（growth/info 与 growth/sign、错误码口径、卡片摘要）、
+             QuarkCrypto.kt（凭据信封与签名）。
+   说明：Swift 重写，未复制 Kotlin 代码。
+
+7. magpie-kbot（夸克 kps / sign / vcode 算法来源）
+   https://github.com/nircikt/magpie-kbot
+   作者：nircikt
+   许可：MIT License
+   参考内容：src/wsg.mjs、src/signer.mjs 的 kps / sign / vcode 生成算法与密钥；
+             src/login-page.mjs、src/uop.mjs 的扫码与 UOP 通道口径。
+   说明：经上游 QuarkAuth.kt / QuarkCrypto.kt 注释指认后核对，Swift 实现自行编写。
+
+8. Quark_Auto_Check_In（早期夸克接口交叉核对，已不用于当前实现）
    https://github.com/Liu8Can/Quark_Auto_Check_In
    作者：Liu8Can
    许可：MIT License
-   参考内容：夸克网盘 `capacity/growth/info` 与 `capacity/growth/sign` 接口路径、
-             必填参数 kps / sign / vcode、cap_sign 与 sign_daily_reward 字段含义。
-   说明：接口口径参考，Swift 实现为本项目自行编写。
+   参考内容：0.22.x 版本对照过 growth/info 与 growth/sign 接口路径、
+             kps / sign / vcode 参数名、cap_sign 与 sign_daily_reward 字段含义。
+   说明：0.23.0 起夸克改为上游的扫码 + 本地现算方案，此仓库仅作核对记录保留。
 
    另交叉核对：smallfawn/QLScriptPublic 的 daily/quark.py
    （https://github.com/smallfawn/QLScriptPublic），该仓库未声明开源许可证，
@@ -78,7 +96,7 @@ Copyright (c) 2026 盒签 iOS contributors
   - 预约式本地通知排期（未来 30 天）
   - 运行日志的脱敏、按天清理与保留时间设置
   - 权限状态页
-  - 夸克网盘驱动（粘贴抓包参数、growth/info 验参数、growth/sign 签到、容量读取）
+  - 夸克网盘驱动（CAS 扫码、UOP 通道、本地现算 kps/sign/vcode、growth/info 与 growth/sign、票据续期、容量读取）
 
 以上新增部分的版权归盒签 iOS contributors，同样以 MIT 许可发布。
 

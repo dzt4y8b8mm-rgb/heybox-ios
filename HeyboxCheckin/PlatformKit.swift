@@ -427,6 +427,7 @@ enum PlatformHTTP {
         _ url: String,
         method: String = "GET",
         form: [String: String]? = nil,
+        bodyText: String? = nil,
         cookies: [String: String] = [:],
         headers: [String: String] = [:]
     ) async throws -> Response {
@@ -440,6 +441,12 @@ enum PlatformHTTP {
         }
         if let cookie = cookieHeader(cookies) {
             request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
+        if let bodyText {
+            request.httpBody = bodyText.data(using: .utf8)
+            if request.value(forHTTPHeaderField: "Content-Type") == nil {
+                request.setValue("text/plain; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+            }
         }
         if let form {
             let body = form.map { "\(formEncode($0.key))=\(formEncode($0.value))" }.joined(separator: "&")
@@ -483,6 +490,16 @@ enum PlatformHTTP {
     }
 
     /// 原始 JSON 体：米游社的扫码、社区打卡、游戏签到都吃这个。
+    /// 发原文 body（不是表单、也不是 JSON）：夸克的 UOP 通道收的是加密后的 query 串。
+    static func postText(
+        _ url: String,
+        body: String,
+        cookies: [String: String] = [:],
+        headers: [String: String] = [:]
+    ) async throws -> Response {
+        try await request(url, method: "POST", bodyText: body, cookies: cookies, headers: headers)
+    }
+
     static func postJSON(
         _ url: String,
         body: String,
