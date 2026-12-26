@@ -357,7 +357,8 @@ struct PlatformDetailView: View {
                     if account.platform == .mihoyo {
                         mihoyoLoginCard(account)
                     }
-                    if account.platform == .kuro || account.platform == .mihoyo || account.platform == .tieba {
+                    if account.platform == .kuro || account.platform == .mihoyo
+                        || account.platform == .tieba || account.platform == .skland {
                         bindingsCard
                     }
 
@@ -519,6 +520,17 @@ struct PlatformDetailView: View {
                     )
                 }
                 bindingsNeedStoken = result.needsStoken
+            case .skland:
+                let reports = try await SklandDriver.roleBindings(account.cookies)
+                bindings = reports.map { report in
+                    BindingRow(
+                        id: report.game.rawValue,
+                        label: report.game.label,
+                        bound: report.bound,
+                        detail: report.detail
+                    )
+                }
+                bindingsNeedStoken = false
             case .tieba:
                 let reports = try await TiebaDriver.bindings(account.cookies)
                 bindings = reports.map { report in
@@ -544,7 +556,7 @@ struct PlatformDetailView: View {
         account = PlatformAccountStore.find(accountId)
         record = PlatformRecordStore.today(account: accountId)
         slots = PlatformTaskPrefs.enabledSlots(platform, account: accountId)
-        if let account, account.platform == .kuro || account.platform == .mihoyo || account.platform == .tieba {
+        if let account, [.kuro, .mihoyo, .tieba, .skland].contains(account.platform) {
             Task { await checkBindings() }
         }
     }

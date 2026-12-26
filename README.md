@@ -123,7 +123,7 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 | `WeiboDriver.swift` | 微博：超话关注列表分页、逐超话签到、`X-Xsrf-Token` 头 |
 | `SonkwoDriver.swift` | 杉果：`Bearer` 令牌、到期前主动刷新、`clockIn` 打卡 |
 | `SmzdmDriver.swift` | 什么值得买：App 表单 MD5 签名、`DES-ECB` 生成 `sk`、服务器时间对齐 |
-| `SklandDriver.swift` | 森空岛：扫码换 OAuth token → cred、`HMAC-SHA256 + MD5` 签名头、两个游戏按角色签到 |
+| `SklandDriver.swift` | 森空岛：扫码换 OAuth token → cred、`HMAC-SHA256 + MD5` 签名头、两个游戏按角色签到、角色绑定检测 |
 | `NeteaseDriver.swift` | 网易云音乐：成长值签到、云贝签到、`MUSIC_U` 轮换回写 |
 | `Cloud189Driver.swift` | 天翼云盘：官方扫码换 token、`sessionKey` 轮换、`userSign` 签到与容量 |
 | `AddAccountFlow.swift` | 添加账号两级流程：平台 → 登录方式 → 独立登录页（短信 / 扫码 / 网页） |
@@ -215,6 +215,8 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 - **角色**：`api/v1/game/player/binding`，明日方舟读 `bindingList`，终末地读 `characters[].roles`。
 - **签到**：方舟 `api/v1/game/attendance`——先 GET 查今天签没签（只看当天时间戳的记录），再 POST 提交，body 用 `{"gameId": "...", "uid": "..."}` 这种带空格的格式，签名才对得上；终末地 `web/v1/game/endfield/attendance`，头里额外带 `sk-game-role: 3_<roleId>_<serverId>`。`10001` 是今日已签。
 - **cred 两小时过期**：过期时用长期 OAuth token 自动换一张，不用重扫；两个游戏各算一项，游戏内多角色合并计数。
+
+角色绑定检测和签到共用 `api/v1/game/player/binding`：方舟读 `bindingList`，终末地读 `characters[].roles`。两个游戏都会列在「角色绑定」卡片里，没绑的那个直接标「不适用」并从当天分母里剔掉——不会出现「终末地 0/1 一直签不完」。
 
 ### 10. 网易云音乐：网页登录 + 两笔签到
 

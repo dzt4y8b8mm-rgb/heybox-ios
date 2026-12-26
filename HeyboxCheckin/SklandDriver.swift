@@ -385,6 +385,38 @@ struct SklandDriver: PlatformDriver {
         return out
     }
 
+    /// 角色绑定检测：给账号详情页「重新检测」用。
+    /// 两个游戏都列出来，没绑的那个 `bound = false`——它今天的槽位不进分母，行上标「不适用」。
+    struct BindingReport {
+        var game: Game
+        var bound: Bool
+        var detail: String
+    }
+
+    static func roleBindings(_ cookies: [String: String]) async throws -> [BindingReport] {
+        func reports(_ roles: [Role]) -> [BindingReport] {
+            Game.allCases.map { game in
+                let names = roles.filter { $0.game == game }.map(\.nickname).filter { !$0.isEmpty }
+                return BindingReport(game: game,
+                                     bound: !names.isEmpty,
+                                     detail: names.isEmpty ? "这个号没绑角色，今天这一项不参与" : names.joined(separator: "、"))
+            }
+        }
+        let cred = cookies["cred"] ?? ""
+        let token = cookies["token"] ?? ""
+        guard !cred.isEmpty, !token.isEmpty else { throw SklandError.sessionExpired }
+        do {
+            return reports(try await fetchBindings(cred: cred, token: token))
+        } catch SklandError.sessionExpired {
+            // cred 两小时就过期：拿 oauth_token 换一张再读一次
+            if let oauth = cookies["oauth_token"], !oauth.isEmpty,
+               let fresh = await exchangeCred(oauth: oauth) {
+                return reports(try await fetchBindings(cred: fresh.cred, token: fresh.signToken))
+            }
+            throw SklandError.sessionExpired
+        }
+    }
+
     static func sign(role: Role, cred: String, token: String) async throws -> SignOutcome {
         switch role.game {
         case .arknights: return try await signArknights(role: role, cred: cred, token: token)
