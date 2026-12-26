@@ -142,60 +142,65 @@ enum PlatformCheckinService {
 
     /// 只读探测：登录态 + 能从服务端确认的任务（B 站有经验流水可对账）。
     /// 没有只读接口的平台只能返回登录态，完成度回退到本地记录。
-    static func inspect(_ account: PlatformAccount) async -> (status: AccountStatus, done: Set<String>) {
+    static func inspect(_ account: PlatformAccount) async -> Inspection {
         switch account.platform {
         case .mihoyo:
             let probe = await MiHoYoDriver.probe(account.cookies)
-            return (probe, [])
+            return Inspection(probe)
         case .kuro:
             let probe = await KuroDriver.probe(account.cookies)
-            return (probe, [])
+            return Inspection(probe)
         case .tieba:
             let probe = await TiebaDriver.probe(account.cookies)
-            return (probe, [])
+            return Inspection(probe)
         case .weibo:
             let probe = await WeiboDriver.probe(account.cookies)
-            return (probe, [])
+            return Inspection(probe)
         case .sonkwo:
-            let probe = await SonkwoDriver.probe(account.cookies)
-            return (probe, [])
+            // 会刷新 token 的平台走 outcome 版本，新凭据要交回调用方写进账号
+            let outcome = await SonkwoDriver.probeOutcome(account.cookies)
+            return Inspection(outcome.status, refreshed: outcome.refreshed)
         case .smzdm:
             let probe = await SmzdmDriver.probe(account.cookies)
-            return (probe, [])
+            return Inspection(probe)
         case .skland:
-            let probe = await SklandDriver.probe(account.cookies)
-            return (probe, [])
+            let outcome = await SklandDriver.probeOutcome(account.cookies)
+            return Inspection(outcome.status, refreshed: outcome.refreshed)
         case .netease:
             let probe = await NeteaseDriver.probe(account.cookies)
-            return (probe, [])
+            return Inspection(probe)
         case .cloud189:
-            let probe = await Cloud189Driver.probe(account.cookies)
-            return (probe, [])
+            let outcome = await Cloud189Driver.probeOutcome(account.cookies)
+            return Inspection(outcome.status, refreshed: outcome.refreshed)
         case .quark:
-            // 夸克只有服务端记录：能读到 cap_sign 就顺手判断今天签没签，今日页才对得上。
-            if let creds = QuarkDriver.credentials(from: account.cookies),
-               let info = try? await QuarkDriver.fetchInfo(creds) {
-                return (.ok, info.signedToday ? ["sign"] : [])
+            // 夸克只有服务端记录：探测通过就再读一次 cap_sign，判断今天签没签，今日页才对得上。
+            let outcome = await QuarkDriver.probeOutcome(account.cookies)
+            guard outcome.status == .ok else {
+                return Inspection(outcome.status, refreshed: outcome.refreshed)
             }
-            let probe = await QuarkDriver.probe(account.cookies)
-            return (probe, [])
+            let jar = outcome.refreshed ?? account.cookies
+            if let creds = QuarkDriver.credentials(from: jar),
+               let info = try? await QuarkDriver.fetchInfo(creds) {
+                return Inspection(.ok, done: info.signedToday ? ["sign"] : [], refreshed: outcome.refreshed)
+            }
+            return Inspection(outcome.status, refreshed: outcome.refreshed)
         case .vivo:
             // vivo 的签到接口同一天再调一次只回「已签到」，所以完成态只能靠探测拿。
             let probe = await VivoDriver.probe(account.cookies)
-            return (probe, [])
+            return Inspection(probe)
         case .bilibili:
             guard let nav = try? await BilibiliDriver.nav(cookies: account.cookies) else {
-                return (.failed("网络异常"), [])
+                return Inspection(.failed("网络异常"))
             }
-            guard nav.isLogin else { return (.expired, []) }
+            guard nav.isLogin else { return Inspection(.expired) }
             var done: Set<String> = []
             if let progress = await BilibiliDriver.todayProgress(account.cookies) {
                 if progress.watched { done.insert("watch") }
                 if progress.shared { done.insert("share") }
             }
-            return (.ok, done)
+            return Inspection(.ok, done: done)
         default:
-            return (.unknown, [])
+            return Inspection(.unknown)
         }
     }
 
@@ -216,17 +221,26 @@ enum PlatformCheckinService {
         case .weibo:
             return await WeiboDriver.probe(account.cookies)
         case .sonkwo:
-            return await SonkwoDriver.probe(account.cookies)
+            // 这四条都会在探测时换新凭据：换到就写回，丢掉等于把账号玩死
+            let outcome = await SonkwoDriver.probeOutcome(account.cookies)
+            if let fresh = outcome.refreshed { PlatformAccountStore.setCookies(account.id, fresh) }
+            return outcome.status
         case .smzdm:
             return await SmzdmDriver.probe(account.cookies)
         case .skland:
-            return await SklandDriver.probe(account.cookies)
+            let outcome = await SklandDriver.probeOutcome(account.cookies)
+            if let fresh = outcome.refreshed { PlatformAccountStore.setCookies(account.id, fresh) }
+            return outcome.status
         case .netease:
             return await NeteaseDriver.probe(account.cookies)
         case .cloud189:
-            return await Cloud189Driver.probe(account.cookies)
+            let outcome = await Cloud189Driver.probeOutcome(account.cookies)
+            if let fresh = outcome.refreshed { PlatformAccountStore.setCookies(account.id, fresh) }
+            return outcome.status
         case .quark:
-            return await QuarkDriver.probe(account.cookies)
+            let outcome = await QuarkDriver.probeOutcome(account.cookies)
+            if let fresh = outcome.refreshed { PlatformAccountStore.setCookies(account.id, fresh) }
+            return outcome.status
         case .vivo:
             return await VivoDriver.probe(account.cookies)
         default:

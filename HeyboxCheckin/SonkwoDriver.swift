@@ -185,17 +185,51 @@ struct SonkwoDriver: PlatformDriver {
     // MARK: - 探测
 
     static func probe(_ cookies: [String: String]) async -> AccountStatus {
-        guard cookies["access_token"]?.isEmpty == false else { return .expired }
+        await probeOutcome(cookies).status
+    }
+
+    /// 探测并把这一步换出来的新凭据带回去。
+    ///
+    /// 上游 `SessionHealth.rememberRefreshed` 的注释说的就是这个坑：自检以前只拿结论
+    /// 不写回，杉果刷新出来的新 `refresh_token` 被丢掉，旧的那张已经作废，
+    /// 下一趟就被判登录过期——表现就是「隔一天就失效」。
+    static func probeOutcome(_ cookies: [String: String]) async -> ProbeOutcome {
+        guard cookies["access_token"]?.isEmpty == false else { return ProbeOutcome(.expired) }
+        var jar = cookies
+        var refreshed: [String: String]?
+
+        // 快到期就先换，省掉一次注定 401 的请求
+        if accessExpiring(jar) {
+            switch await refresh(jar) {
+            case .ok(let next):
+                jar = next
+                refreshed = next
+            case .rejected:
+                break
+            case .unreachable(let message):
+                return ProbeOutcome(.failed("刷新登录凭据失败：\(message)"))
+            }
+        }
+
         do {
-            _ = try await clockInfo(cookies)
-            return .ok
+            _ = try await clockInfo(jar)
+            return ProbeOutcome(.ok, refreshed: refreshed)
         } catch SonkwoError.already {
-            return .ok
+            return ProbeOutcome(.ok, refreshed: refreshed)
         } catch SonkwoError.sessionExpired {
-            if case .ok = await refresh(cookies) { return .ok }
-            return .expired
+            switch await refresh(jar) {
+            case .ok(let next):
+                if (try? await clockInfo(next)) != nil {
+                    return ProbeOutcome(.ok, refreshed: next)
+                }
+                return ProbeOutcome(.expired, refreshed: next)
+            case .rejected:
+                return ProbeOutcome(.expired, refreshed: refreshed)
+            case .unreachable(let message):
+                return ProbeOutcome(.failed(message), refreshed: refreshed)
+            }
         } catch {
-            return .failed(error.localizedDescription)
+            return ProbeOutcome(.failed(error.localizedDescription), refreshed: refreshed)
         }
     }
 

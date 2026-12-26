@@ -362,17 +362,24 @@ struct QuarkDriver: PlatformDriver {
     // MARK: - 登录态
 
     static func probe(_ cookies: [String: String]) async -> AccountStatus {
-        guard let creds = credentials(from: cookies) else { return .expired }
+        await probeOutcome(cookies).status
+    }
+
+    /// 探测并把续出来的票据带回去：续过票却不写回，下次还在用作废的那张。
+    static func probeOutcome(_ cookies: [String: String]) async -> ProbeOutcome {
+        guard let creds = credentials(from: cookies) else { return ProbeOutcome(.expired) }
         do {
             _ = try await fetchInfo(creds)
-            return .ok
+            return ProbeOutcome(.ok)
         } catch QuarkError.expired {
-            if let renewed = await renew(creds), (try? await fetchInfo(renewed)) != nil {
-                return .ok
+            guard let renewed = await renew(creds) else { return ProbeOutcome(.expired) }
+            let next = cookieBag(renewed)
+            if (try? await fetchInfo(renewed)) != nil {
+                return ProbeOutcome(.ok, refreshed: next)
             }
-            return .expired
+            return ProbeOutcome(.expired, refreshed: next)
         } catch {
-            return .failed(error.localizedDescription)
+            return ProbeOutcome(.failed(error.localizedDescription))
         }
     }
 

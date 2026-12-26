@@ -377,6 +377,9 @@ struct TodayView: View {
     private func refreshPlatforms() async {
         for account in PlatformAccountStore.all() {
             let result = await PlatformCheckinService.inspect(account)
+            if let fresh = result.refreshed {
+                PlatformAccountStore.setCookies(account.id, fresh)
+            }
             state.platformStatus[account.id] = result.status
             state.platformDone[account.id] = result.done
             DailyCache.setPlatformDone(account.id, result.done)

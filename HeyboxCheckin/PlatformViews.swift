@@ -482,6 +482,11 @@ struct PlatformDetailView: View {
     private func pullRefresh() async {
         guard let account else { return }
         let result = await PlatformCheckinService.inspect(account)
+        // 探测时换出来的新凭据（杉果 refresh_token、天翼 token、森空岛 cred、夸克票据）
+        // 必须写回，否则这张已经作废，下一趟就会被判「登录已过期」。
+        if let fresh = result.refreshed {
+            PlatformAccountStore.setCookies(account.id, fresh)
+        }
         state.platformStatus[account.id] = result.status
         state.platformDone[account.id] = result.done
         DailyCache.setPlatformDone(account.id, result.done)

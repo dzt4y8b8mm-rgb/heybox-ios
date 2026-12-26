@@ -311,22 +311,31 @@ struct SklandDriver: PlatformDriver {
     }
 
     static func probe(_ cookies: [String: String]) async -> AccountStatus {
+        await probeOutcome(cookies).status
+    }
+
+    /// 探测并把续出来的 cred 带回去：cred 两小时过期，不写回就会一直拿旧的问。
+    static func probeOutcome(_ cookies: [String: String]) async -> ProbeOutcome {
         let cred = cookies["cred"] ?? ""
         let token = cookies["token"] ?? ""
-        guard !cred.isEmpty, !token.isEmpty else { return .expired }
+        guard !cred.isEmpty, !token.isEmpty else { return ProbeOutcome(.expired) }
         do {
             _ = try await fetchBindings(cred: cred, token: token)
-            return .ok
+            return ProbeOutcome(.ok)
         } catch SklandError.sessionExpired {
-            if let oauth = cookies["oauth_token"], !oauth.isEmpty,
-               let fresh = await exchangeCred(oauth: oauth) {
-                if (try? await fetchBindings(cred: fresh.cred, token: fresh.signToken)) != nil {
-                    return .ok
-                }
+            guard let oauth = cookies["oauth_token"], !oauth.isEmpty,
+                  let fresh = await exchangeCred(oauth: oauth) else {
+                return ProbeOutcome(.expired)
             }
-            return .expired
+            var next = cookies
+            next["cred"] = fresh.cred
+            next["token"] = fresh.signToken
+            if (try? await fetchBindings(cred: fresh.cred, token: fresh.signToken)) != nil {
+                return ProbeOutcome(.ok, refreshed: next)
+            }
+            return ProbeOutcome(.expired, refreshed: next)
         } catch {
-            return .failed(error.localizedDescription)
+            return ProbeOutcome(.failed(error.localizedDescription))
         }
     }
 

@@ -287,13 +287,21 @@ struct Cloud189Driver: PlatformDriver {
     }
 
     static func probe(_ cookies: [String: String]) async -> AccountStatus {
+        await probeOutcome(cookies).status
+    }
+
+    /// 探测并把换发的新 token / sessionKey 带回去，否则下次仍拿旧的换。
+    static func probeOutcome(_ cookies: [String: String]) async -> ProbeOutcome {
         guard cookies[keyAccess]?.isEmpty == false || cookies[keyRefresh]?.isEmpty == false else {
-            return .expired
+            return ProbeOutcome(.expired)
         }
         switch await openSession(cookies) {
-        case .ok: return .ok
-        case .rejected: return .expired
-        case .unreachable(let message, _): return .failed(message)
+        case .ok(let session):
+            return ProbeOutcome(.ok, refreshed: session.cookies == cookies ? nil : session.cookies)
+        case .rejected(let refreshed):
+            return ProbeOutcome(.expired, refreshed: refreshed)
+        case .unreachable(let message, let refreshed):
+            return ProbeOutcome(.failed(message), refreshed: refreshed)
         }
     }
 

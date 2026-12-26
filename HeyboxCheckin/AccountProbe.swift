@@ -75,3 +75,31 @@ enum AccountProbe {
         }
     }
 }
+
+/// 只读探测的结论，外加这一步顺手换出来的新凭据。
+///
+/// 会刷新的平台（杉果、天翼、森空岛、夸克）探测一次就可能把旧的 refresh_token / cred /
+/// 票据用掉换成新的。不写回的话，手里那张已经作废，下一趟探测就被判「登录已过期」。
+/// 上游 `SessionHealth.rememberRefreshed` 就是这么修的。
+struct ProbeOutcome {
+    var status: AccountStatus
+    var refreshed: [String: String]?
+
+    init(_ status: AccountStatus, refreshed: [String: String]? = nil) {
+        self.status = status
+        self.refreshed = refreshed
+    }
+}
+
+/// `PlatformCheckinService.inspect` 的返回：登录态 + 服务端能确认的完成项 + 要写回的凭据。
+struct Inspection {
+    var status: AccountStatus
+    var done: Set<String>
+    var refreshed: [String: String]?
+
+    init(_ status: AccountStatus, done: Set<String> = [], refreshed: [String: String]? = nil) {
+        self.status = status
+        self.done = done
+        self.refreshed = refreshed
+    }
+}
