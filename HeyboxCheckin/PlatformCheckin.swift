@@ -74,8 +74,13 @@ enum PlatformCheckinService {
             LogStore.info("平台", "开始 \(account.platform.label)｜\(account.display) 槽=\(options.sorted())")
             // 先把要跑的槽标成「等待」，跑到哪一项再改哪一项
             for slot in options.sorted() { onStep?(account.id, slot, .pending) }
+            var phases: [String: TaskStatus] = [:]
             let result = await driver.runDaily(account, options: options) { slot, status in
+                phases[slot] = status
                 onStep?(account.id, slot, status)
+            }
+            for slot in options.sorted() where !Self.isTerminal(phases[slot]) {
+                onStep?(account.id, slot, .done)
             }
             if let cookies = result.refreshedCookies {
                 PlatformAccountStore.setCookies(account.id, cookies)
@@ -103,8 +108,15 @@ enum PlatformCheckinService {
         let started = Date()
         LogStore.info("平台", "开始 \(account.platform.label)｜\(account.display) 槽=\(options.sorted())")
         for slot in options.sorted() { onStep?(account.id, slot, .pending) }
+        var phases: [String: TaskStatus] = [:]
         let result = await driver.runDaily(account, options: options) { slot, status in
+            phases[slot] = status
             onStep?(account.id, slot, status)
+        }
+        // 兜底：驱动里提前 return 的路径（比如半路发现登录过期）会让某个槽停在
+        // 「等待 / 转圈」上，界面就一直转。跑完统一把没进终态的槽收掉。
+        for slot in options.sorted() where !Self.isTerminal(phases[slot]) {
+            onStep?(account.id, slot, .done)
         }
         if let cookies = result.refreshedCookies {
             PlatformAccountStore.setCookies(account.id, cookies)
@@ -113,6 +125,14 @@ enum PlatformCheckinService {
         let ms = Int(Date().timeIntervalSince(started) * 1000)
         LogStore.info("平台", "结束 \(account.platform.label)｜\(account.display) \(ms)ms success=\(result.success) tasks=\(Self.describe(result.tasks)) 摘要=\(result.summary.replacingOccurrences(of: "\n", with: " / "))")
         return result
+    }
+
+    /// 这一步是不是已经有了终态（勾 / 叉 / 不适用）。
+    static func isTerminal(_ status: TaskStatus?) -> Bool {
+        switch status {
+        case .done, .failed, .skipped: return true
+        default: return false
+        }
     }
 
     /// tasks 打平成 `watch=finish,manga=executed`，一眼能看出卡在哪一步。

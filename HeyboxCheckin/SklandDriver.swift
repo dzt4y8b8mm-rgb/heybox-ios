@@ -249,6 +249,7 @@ struct SklandDriver: PlatformDriver {
             guard !roles.isEmpty else {
                 states[game.rawValue] = .skip
                 parts.append("\(game.label) 无角色")
+                onStep?(game.rawValue, .done)
                 continue
             }
             total += roles.count
@@ -276,6 +277,9 @@ struct SklandDriver: PlatformDriver {
             }
             done += gameDone
             states[game.rawValue] = gameDone > 0 ? .finish : .executed
+            // 每个游戏跑完立刻收尾：不然后一个游戏会一直停在「转圈」，
+            // 今天页/详情页看着像还在跑。
+            onStep?(game.rawValue, .done)
             if gameDone > 0 {
                 anySuccess = true
                 var text = "\(game.label) \(gameDone)/\(roles.count)"
@@ -295,7 +299,6 @@ struct SklandDriver: PlatformDriver {
         guard anySuccess else {
             return PlatformRunResult.failure("签到失败：" + parts.joined(separator: " · "))
         }
-        onStep?(games.first?.rawValue ?? "arknights", .done)
         return PlatformRunResult(success: true,
                                  summary: String(parts.joined(separator: " · ").prefix(200)),
                                  tasks: states,
