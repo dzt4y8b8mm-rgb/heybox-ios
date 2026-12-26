@@ -97,6 +97,7 @@ Copyright (c) 2026 盒签 iOS contributors
   - 运行日志的脱敏、按天清理与保留时间设置
   - 权限状态页
   - 夸克网盘驱动（CAS 扫码、UOP 通道、本地现算 kps/sign/vcode、growth/info 与 growth/sign、票据续期、容量读取）
+  - vivo 社区驱动（vivo 通行证网页登录、auth/auth 账号解析、signIn/querySignInfo 签到、积分与连签天数）
 
 以上新增部分的版权归盒签 iOS contributors，同样以 MIT 许可发布。
 

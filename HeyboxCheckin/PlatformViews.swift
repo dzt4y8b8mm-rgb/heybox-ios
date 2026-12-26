@@ -604,6 +604,7 @@ struct PlatformDetailView: View {
         case .netease: return record?.rewards["point"] ?? 0
         case .cloud189: return record?.rewards["bonus"] ?? 0
         case .quark: return record?.rewards["bonus"] ?? 0
+        case .vivo: return record?.rewards["points"] ?? 0
         default: return record?.rewards["coin"] ?? 0
         }
     }
@@ -628,7 +629,7 @@ struct PlatformDetailView: View {
         // 贴吧／微博签到不产货币，这张卡上只报今天签了多少个吧 / 超话。
         if platform == .tieba || platform == .weibo || platform == .sonkwo || platform == .smzdm
             || platform == .skland || platform == .netease || platform == .cloud189
-            || platform == .quark {
+            || platform == .quark || platform == .vivo {
             return "今日签到"
         }
         if platform == .kuro, !kuroRewardLines.isEmpty {
@@ -656,6 +657,7 @@ struct PlatformDetailView: View {
             return "\(todayGain)/\(roles) 角色"
         }
         if platform == .netease { return "成长值 +\(todayGain)" }
+        if platform == .vivo { return "\(todayGain) 积分" }
         if platform == .cloud189 { return "\(todayGain) MB" }
         return "+\(todayGain)"
     }

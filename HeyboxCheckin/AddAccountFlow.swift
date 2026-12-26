@@ -56,6 +56,8 @@ extension PlatformKind {
         case .netease: return [.web]
         // 天翼云盘上游走官方扫码换 accessToken / refreshToken。
         case .cloud189: return [.qr]
+        // vivo 社区只走网页登录：会话 Cookie（refresh_token）只在社区域上，扫码入口官方没开。
+        case .vivo: return [.web]
         // 夸克照上游走官方扫码：扫完换 service_ticket，签到时本地现算签名。
         case .quark: return [.qr]
         default: return []
@@ -319,6 +321,23 @@ struct AddAccountLoginView: View {
                         writeNeteaseAccount(cookies: cookies, accountId: accountId)
                     }
                 )
+            } else if platform == .vivo {
+                WebLoginSheet(
+                    platform: .vivo,
+                    // 照上游：带 redirect_uri 的通行证授权页，登录完跳回社区页，社区会话 Cookie 才落得下来；
+                    // 不带 redirect_uri 会停在「账号中心」，社区凭据永远读不到。
+                    startURL: URL(string: "https://passport.vivo.com.cn/v3/web/login/authorize?client_id=10&response_type=code&redirect_uri=https%3A%2F%2Fbbs.vivo.com.cn%2Fnewbbs%2F")!,
+                    requiredCookieKeys: ["refresh_token", "BBS-CSRF-TOKEN"],
+                    accountIdKeys: ["openId"],
+                    cookieDomains: ["bbs.vivo.com.cn", "passport.vivo.com.cn"],
+                    initialHint: "下面是 vivo 通行证登录页：输手机号收验证码，登完会自动跳回社区，凭据跟着回来，不用手动关",
+                    // 手机 UA 下登录页会把「同意条款」排到屏幕外，用电脑版布局才点得到
+                    useDesktopUA: true,
+                    resolve: { cookies in await VivoDriver.resolveProfile(cookies) },
+                    onSuccess: { cookies, accountId in
+                        writeVivoAccount(cookies: cookies, accountId: accountId)
+                    }
+                )
             } else if platform == .bilibili {
                 WebLoginSheet(
                     platform: .bilibili,
@@ -364,6 +383,29 @@ struct AddAccountLoginView: View {
             }
             }
         }
+    }
+
+    /// vivo 社区账号落库：refresh_token 是登录态，uid 与昵称由 resolve 给出，昵称后台再补一次。
+    private func writeVivoAccount(cookies: [String: String], accountId: String) {
+        let clean = cookies.filter { !$0.value.isEmpty }
+        let account = PlatformAccount(
+            platform: .vivo,
+            accountId: accountId,
+            displayName: "vivo社区账号",
+            cookies: clean,
+            addedAt: Date(),
+            enabled: true
+        )
+        let saved = PlatformAccountStore.upsert(account)
+        PlatformAccountStore.setCookies(saved.id, clean)
+        LogStore.info("vivo", "网页登录写入账号 \(accountId)")
+        Task {
+            if let profile = await VivoDriver.resolveProfile(clean),
+               let name = profile.name, !name.isEmpty {
+                PlatformAccountStore.rename(saved.id, name)
+            }
+        }
+        onFinished(saved.display)
     }
 
     /// 网易云账号落库：MUSIC_U 是登录态，id 先用派生值，真实数字 id 与昵称后台补。

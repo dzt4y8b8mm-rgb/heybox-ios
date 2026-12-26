@@ -51,6 +51,7 @@ body:
         - 网易云音乐
         - 天翼云盘
         - 夸克网盘
+        - vivo社区
         - App 本身（界面、设置、灵动岛、快捷指令）
     validations:
       required: true

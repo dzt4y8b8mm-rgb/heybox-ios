@@ -54,6 +54,9 @@ struct WebLoginSheet: View {
     /// 凭据齐了之后再问一句服务端「这真的是登录态吗」。
     /// 微博这类站会给访客也发一张同名 `SUB`，只看 cookie 名会把访客当登录，一进页面就"自动登录成功"。
     var verify: (([String: String]) async -> Bool)? = nil
+    /// 账号 id 不在 cookie 里的平台（vivo 的 uid 要问 `auth/auth`）：凭据齐了之后调一次服务端解析。
+    /// 返回 nil 表示还没读到（页面可能刚跳转完），这里继续等，不写死账号。
+    var resolve: (([String: String]) async -> (accountId: String, name: String?)?)? = nil
     let onSuccess: ([String: String], String) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -68,6 +71,9 @@ struct WebLoginSheet: View {
     /// 上次问服务端「这真的是登录态吗」的时间与结果，用于节流。
     @State private var lastVerifyAt = Date.distantPast
     @State private var verifyPassed = false
+    /// 服务端解析出来的账号（vivo 这类 id 不在 cookie 里的平台）。
+    @State private var lastResolveAt = Date.distantPast
+    @State private var resolvedProfile: (accountId: String, name: String?)?
     @State private var pasteText = ""
     @State private var pasteError: String?
 
@@ -163,6 +169,17 @@ struct WebLoginSheet: View {
             pasteError = "没找到 \(requiredCookieKeys.joined(separator: " / "))，检查一下是不是复制全了。"
             return
         }
+        if let resolve {
+            Task {
+                if let profile = await resolve(cookies) {
+                    showPaste = false
+                    commit(cookies: cookies, accountId: profile.accountId)
+                } else {
+                    pasteError = "凭据有了，但还没读到账号信息，确认已登录且网络正常后再试。"
+                }
+            }
+            return
+        }
         let derived = accountIdBuilder?(cookies) ?? cookies.accountId(accountIdKeys)
         guard let accountId = derived, !accountId.isEmpty else {
             pasteError = "凭据有了，但算不出账号 id，检查是否漏了 \(accountIdKeys.joined(separator: " / "))。"
@@ -199,11 +216,6 @@ struct WebLoginSheet: View {
         guard !cookies.isEmpty else { return }
         guard requiredCookieKeys.contains(where: { !(cookies[$0] ?? "").isEmpty }) else { return }
 
-        let derived = accountIdBuilder?(cookies) ?? cookies.accountId(accountIdKeys)
-        guard let accountId = derived, !accountId.isEmpty else {
-            setHint("已读到登录凭据，但还缺账号 id，稍等一下")
-            return
-        }
         // 有 cookie 不等于登录：微博给访客也会发 SUB，必须让服务端点头。
         // 校验要打一次接口，所以 3 秒最多问一次，别每秒都打。
         if let verify {
@@ -216,6 +228,24 @@ struct WebLoginSheet: View {
                 setHint("读到了凭据，但服务端不认——可能还是访客态，请在这个页面真正登录一次")
                 return
             }
+        }
+        var derived = accountIdBuilder?(cookies) ?? cookies.accountId(accountIdKeys)
+        // 账号 id 只能问服务端的平台（vivo）：解析出来之前不写账号，免得存进一条无主凭据。
+        if let resolve {
+            let now = Date()
+            if now.timeIntervalSince(lastResolveAt) >= 3 {
+                lastResolveAt = now
+                resolvedProfile = await resolve(cookies)
+            }
+            guard let profile = resolvedProfile else {
+                setHint("已经登录上了，正在读账号信息，稍等一下")
+                return
+            }
+            derived = profile.accountId
+        }
+        guard let accountId = derived, !accountId.isEmpty else {
+            setHint("已读到登录凭据，但还缺账号 id，稍等一下")
+            return
         }
         commit(cookies: cookies, accountId: accountId)
     }

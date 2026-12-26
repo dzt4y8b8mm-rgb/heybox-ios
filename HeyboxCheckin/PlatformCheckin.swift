@@ -179,6 +179,10 @@ enum PlatformCheckinService {
             }
             let probe = await QuarkDriver.probe(account.cookies)
             return (probe, [])
+        case .vivo:
+            // vivo 的签到接口同一天再调一次只回「已签到」，所以完成态只能靠探测拿。
+            let probe = await VivoDriver.probe(account.cookies)
+            return (probe, [])
         case .bilibili:
             guard let nav = try? await BilibiliDriver.nav(cookies: account.cookies) else {
                 return (.failed("网络异常"), [])
@@ -223,6 +227,8 @@ enum PlatformCheckinService {
             return await Cloud189Driver.probe(account.cookies)
         case .quark:
             return await QuarkDriver.probe(account.cookies)
+        case .vivo:
+            return await VivoDriver.probe(account.cookies)
         default:
             return .unknown
         }

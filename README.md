@@ -1,6 +1,6 @@
 # 盒签 · HeyboxCheckin iOS
 
-小黑盒、哔哩哔哩、米游社、库街区、百度贴吧、微博、杉果、什么值得买、森空岛、网易云音乐、天翼云盘、夸克网盘的每日签到，做成一个原生 iOS App。
+小黑盒、哔哩哔哩、米游社、库街区、百度贴吧、微博、杉果、什么值得买、森空岛、网易云音乐、天翼云盘、夸克网盘、vivo 社区的每日签到，做成一个原生 iOS App。
 
 纯本地运行：没有服务器、没有云端账号、没有埋点。登录凭据只存在你自己的钥匙串里。
 
@@ -35,7 +35,7 @@
 | --- | --- | --- |
 | 小黑盒 | 手机号 + 短信验证码 | 签到、看帖、看视频、分享（4 项，可在账号页左滑「任务」里单独开关） |
 | 哔哩哔哩 | 扫码 / 网页登录 | 观看、漫画、大会员权益、分享（4 项，默认关分享） |
-| 米游社 | 网页登录（扫码只用于补 stoken） | 社区打卡、原神、崩铁、绝区零、崩坏3（5 项，默认关崩坏3） |
+| 米游社 | 网页登录（扫码只用于补 stoken） | 社区打卡、原神、崩铁、绝区零、崩坏3、星布谷地（6 项，默认关崩坏3） |
 | 库街区 | 网页登录 | 鸣潮、战双（2 项，月度签到；没绑角色的那项自动跳过，不计入完成度） |
 | 百度贴吧 | 网页登录 / 粘贴 Cookie | 关注的吧逐个签到（1 项，单次最多签 100 个吧，按 1.2 秒间隔排队） |
 | 微博 | 网页登录（passport 登录表单页；访客态会被识别出来，必须真登录） | 关注的超话逐个签到（1 项，``/ajax_proxy/chaohua/page/checkin``，最多 20 页） |
@@ -45,6 +45,7 @@
 | 网易云音乐 | 网页登录（直接开 PC 登录页 `/login`，手机号或扫码） | 成长值签到、云贝签到（2 项） |
 | 天翼云盘 | 扫码登录 | 个人云每日签到（1 项，奖励空间 MB；每天先换 sessionKey） |
 | 夸克网盘 | 扫码登录（夸克账号中心 CAS 的二维码，扫完换 `service_ticket`） | 每日签到（1 项，奖励空间 MB；签到时用票据本地现算 `kps` / `sign` / `vcode`，票据过期先自动续） |
+| vivo社区 | 网页登录（vivo 通行证授权页，带 `redirect_uri` 跳回社区） | 每日签到（1 项，积分与连签天数；无签名、无设备指纹） |
 
 - **多账号**：每个平台可以加多个账号，分别设任务、单独暂停（账号页左滑）。
 - **账号详情页只读**：点进某个账号看到的是当天各任务的状态（等待 / 执行中 / 已完成 / 失败），改开关、停用、删除、改备注都在账号页左滑里，避免误触。
@@ -129,6 +130,7 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 | `Cloud189Driver.swift` | 天翼云盘：官方扫码换 token、`sessionKey` 轮换、`userSign` 签到与容量 |
 | `QuarkDriver.swift` | 夸克网盘：CAS 扫码换票据、UOP 通道查账号与续票、`growth/info` / `growth/sign` 签到领空间、容量读取 |
 | `QuarkCrypto.swift` | 夸克网盘的凭据信封：AES-128-CBC + `0x3714` 头、UOP 通道签名、本地现算 `kps` / `sign` / `vcode` |
+| `VivoDriver.swift` | vivo 社区：`auth/auth` 登录态三态、`signIn/querySignInfo` 签到、积分与连签天数解析 |
 | `AddAccountFlow.swift` | 添加账号两级流程：平台 → 登录方式 → 独立登录页（短信 / 扫码 / 网页） |
 | `MiHoYoDriver.swift` | 米游社扫码 / stoken 换 ltoken / 社区打卡 / 四游戏签到 / 角色绑定检测 / DS 签名 |
 | `WebLoginSheet.swift` | 通用网页登录：WKWebView + 每秒读 cookie，凑齐凭据自动回写；另带「粘贴 Cookie」兜底 |
@@ -249,7 +251,18 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 - **卡片口径同天翼**：夸克也没有「余额」，卡片左上是「今日签到 +N MB」，右上「今日已完成 x/1」下面小字给「总容量 X TB」。
 - **登录态探测**：`inspect` 直接用同一次 `growth/info` 判断今天签没签，今日页的分母不会因为夸克「只在服务端有记录」而对不上。
 
-### 13. 一键执行为什么不会超时
+### 13. vivo 社区：网页登录，一次 POST 就签到
+
+vivo 社区是上游 2.10.0 新接的平台。它的签到接口是全网少见的「什么都不用签」：带 Cookie 发一个 JSON 就完事。
+
+- **登录**：vivo 通行证授权页 `passport.vivo.com.cn/v3/web/login/authorize?client_id=10&response_type=code&redirect_uri=https%3A%2F%2Fbbs.vivo.com.cn%2Fnewbbs%2F`。`redirect_uri` 不能省——登录完要靠这一跳把社区自己的会话 Cookie 落到 `bbs.vivo.com.cn` 上，不带就会停在「账号中心」，社区凭据永远读不到。
+- **凭据**：HttpOnly 的 `refresh_token` 是真正的会话凭据，登录后才下发的 `BBS-CSRF-TOKEN` 也算；页面上看得见的 `sessionId` / `cookieId` 单独用仍然是「未登录」。
+- **账号 id**：不在 Cookie 里。cookie 齐了之后调 `POST /api/community/auth/auth`，从 `data.user.openId`（没有就用 `uid`）取，昵称取 `bbsName`。所以网页登录页会等这一次解析成功才写账号，解析不到就提示「正在读账号信息」继续等。
+- **签到**：`POST /api/community/signIn/querySignInfo`，body `{"signInId":1}`。成功时 `signInResult.nowSignInFlag=1`、`prizes.point.points` 是当天积分、`signInIndex` 是本轮第几天；同一天再调一次仍回 `code 0`，但 `nowSignInFlag=0`、`prizes` 为 null——按这个判「今日已签到」。
+- **登录失效**：`code` 40000 / 40004 或文案命中「未登录 / 请先登录 / 重新登录」；HTTP 401 / 403 也算。429 单独说「请求太频繁」。断网、5xx 不算掉登录。
+- **登录页排版**：手机 UA 下 vivo 会把「请阅读并同意以下条款」排到屏幕外，登录按钮点不到。所以这个平台用桌面 UA 打开，页面给的是完整的一屏布局。
+
+### 14. 一键执行为什么不会超时
 
 iOS 给快捷指令（AppIntent）的执行时间有上限，上游 Android 版跑在常驻服务里可以慢慢等，一个账号几十秒，串行跑必然被系统掐断——表现就是报 `timeout`。
 
@@ -323,12 +336,13 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 | 网易云音乐 | 扫码（常被风控 8821 拦）/ 手机号备用 | 网页登录 | 只留网页登录这条稳的路，扫码不放进列表 |
 | 天翼云盘 | 扫码 | 扫码 | 登录页票据 + `getUUID` + 轮询，扫完换 token |
 | 夸克网盘 | 扫码 | 扫码 | 照上游：CAS 二维码换 `service_ticket`，签到时本地现算 `kps` / `sign` / `vcode`；票据过期先用 UOP 通道续，续不到才要重扫 |
+| vivo社区 | 网页登录（`vivo` 通行证授权页） | 网页登录 | 照上游：停 `passport.vivo.com.cn/v3/web/login/authorize?client_id=10&response_type=code&redirect_uri=…/newbbs/`，带 `redirect_uri` 才会跳回社区、社区会话才落得下来；读 `refresh_token`（HttpOnly）或 `BBS-CSRF-TOKEN`，uid 与昵称再用 `auth/auth` 查一次；登录页在手机 UA 下排版溢出，用桌面 UA 打开 |
 
 ## 已知限制
 
 - **设备指纹**依赖数美网页 SDK 在 WKWebView 里的运行结果，iOS 的指纹特征和 Android 不同。拿不到令牌会明确报错，不会静默失败。
 - **没有自建人机验证**：小黑盒短信、B 站扫码这类接口要求 `show_captcha` 时只能提示去网页端登录；库街区、米游社这些走网页登录的，验证在官方网页里自己过。
-- **上游十一个平台已全部移植**：小黑盒、哔哩哔哩、米游社、库街区、百度贴吧、微博、杉果、什么值得买、森空岛、网易云音乐、天翼云盘、夸克网盘。
+- **上游十三个平台已全部移植**：小黑盒、哔哩哔哩、米游社、库街区、百度贴吧、微博、杉果、什么值得买、森空岛、网易云音乐、天翼云盘、夸克网盘、vivo 社区。
 - **夸克网盘走扫码，不需要抓包**：夸克的 `growth` 接口只认 `kps` / `sign` / `vcode` 三件套，网页登录态的 Cookie 从 2026 年 11 月起已经签不了；但这组参数是公开协议可以本地现算，所以登录照上游走 CAS 扫码，扫完就能签，不用装抓包工具、不用装证书。
 - **夸克票据会过期**：过期时先用老票走 UOP 通道换新票，换到就静默续上；换不到才提示重新扫码。
 - **天翼云盘签到要求出口 IP 不变**：天翼把 `sessionKey` 绑在换发那一刻的出口 IP 上，签到请求换了 IP 就返回 `check ip error`（手机走运营商 NAT 时几秒内出口 IP 都可能漂）。App 现在会自动换一张 `sessionKey`、间隔 0.8 秒重试 3 次，仍对不上会明说「IP 变了，切一下网络再签」，不会伪报成功。

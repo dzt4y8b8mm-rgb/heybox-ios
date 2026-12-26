@@ -54,6 +54,8 @@ struct MiHoYoDriver: PlatformDriver {
         case hkrpg
         case zzz
         case bh3
+        /// 星布谷地（Petit Planet，2026-12 公测）：参数与绝区零同形，域名跟原神一样在 takumi。
+        case hyg
 
         var label: String {
             switch self {
@@ -61,6 +63,7 @@ struct MiHoYoDriver: PlatformDriver {
             case .hkrpg: return "崩铁"
             case .zzz: return "绝区零"
             case .bh3: return "崩坏3"
+            case .hyg: return "星布谷地"
             }
         }
 
@@ -70,6 +73,7 @@ struct MiHoYoDriver: PlatformDriver {
             case .hkrpg: return "hkrpg_cn"
             case .zzz: return "nap_cn"
             case .bh3: return "bh3_cn"
+            case .hyg: return "hyg_cn"
             }
         }
 
@@ -79,6 +83,7 @@ struct MiHoYoDriver: PlatformDriver {
             case .hkrpg: return "hkrpg"
             case .zzz: return "zzz"
             case .bh3: return "bh3"
+            case .hyg: return "hyg"
             }
         }
 
@@ -92,6 +97,7 @@ struct MiHoYoDriver: PlatformDriver {
             case .hkrpg: return "hkrpg"
             case .zzz: return "zzz"
             case .bh3: return "bh3"
+            case .hyg: return "hyg"
             }
         }
 
@@ -101,8 +107,13 @@ struct MiHoYoDriver: PlatformDriver {
             case .hkrpg: return "e202304121516551"
             case .zzz: return "e202406242138391"
             case .bh3: return "e202306201626331"
+            case .hyg: return "e202611241658231"
             }
         }
+
+        /// 老接口参数在 query、body 是空对象；新接口（绝区零、星布谷地）改成 JSON body，URL 不带 query。
+        /// 两种形态的 DS 签名取的字段不一样（`b=` 与 `q=`），不能混用。
+        var signInBody: Bool { self == .zzz || self == .hyg }
     }
 
     struct Role {
@@ -621,18 +632,18 @@ struct MiHoYoDriver: PlatformDriver {
             return true
         }
 
-        let isZZZ = game == .zzz
-        let body = isZZZ
+        let useBody = game.signInBody
+        let body = useBody
             ? "{\"act_id\":\"\(game.actId)\",\"region\":\"\(role.region)\",\"uid\":\"\(role.uid)\"}"
             : "{}"
-        let url = isZZZ
+        let url = useBody
             ? "\(game.host)/event/luna/\(game.path)/sign"
             : "\(game.host)/event/luna/\(game.path)/sign?\(query)"
         guard let signed = try? await PlatformHTTP.postJSON(
             url,
             body: body,
             cookies: cookies,
-            headers: gameHeaders(game, body: body, query: isZZZ ? "" : query)
+            headers: gameHeaders(game, body: body, query: useBody ? "" : query)
         ) else { return false }
         let code = signed.int("retcode")
         if code == 0 || code == alreadySigned { return true }

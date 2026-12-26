@@ -18,11 +18,12 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
     case kuro
     case sonkwo
     case weibo
-    /// 上游新增的平台（什么值得买），iOS 版还没写驱动，先出现在「还没移植」里。
     case smzdm
     case cloud189
-    /// 夸克网盘：签到要 App 抓包的 kps/sign/vcode，登录方式就是粘一次抓包链接。
+    /// 夸克网盘：官方扫码换 service_ticket，签到时本地现算 kps/sign/vcode。
     case quark
+    /// vivo 社区：网页登录拿社区 Cookie，`signIn/querySignInfo` 每日签到。
+    case vivo
 
     var id: String { rawValue }
 
@@ -40,6 +41,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .smzdm: return "什么值得买"
         case .cloud189: return "天翼云盘"
         case .quark: return "夸克网盘"
+        case .vivo: return "vivo社区"
         }
     }
 
@@ -47,7 +49,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
     var available: Bool {
         switch self {
         case .heybox, .bilibili, .mihoyo, .kuro, .tieba, .weibo, .sonkwo, .smzdm, .skland,
-             .netease, .cloud189, .quark: return true
+             .netease, .cloud189, .quark, .vivo: return true
         default: return false
         }
     }
@@ -66,6 +68,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .smzdm: return "tag.fill"
         case .cloud189: return "cloud.fill"
         case .quark: return "square.stack.3d.up.fill"
+        case .vivo: return "bolt.horizontal.fill"
         }
     }
 
@@ -83,6 +86,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .smzdm: return Color(red: 0.93, green: 0.28, blue: 0.26)
         case .cloud189: return Color(red: 0.13, green: 0.45, blue: 0.85)
         case .quark: return Color(red: 0.20, green: 0.36, blue: 0.94)
+        case .vivo: return Color(red: 0.26, green: 0.38, blue: 0.95)
         }
     }
 
@@ -91,7 +95,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .heybox: return ["sign", "1", "31", "19"]
         case .bilibili: return ["watch", "manga", "vip", "share"]
-        case .mihoyo: return ["bbs", "genshin", "hkrpg", "zzz", "bh3"]
+        case .mihoyo: return ["bbs", "genshin", "hkrpg", "zzz", "bh3", "hyg"]
         case .kuro: return ["wuthering", "pgr"]
         case .tieba: return ["sign"]
         case .weibo: return ["topics"]
@@ -101,6 +105,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .netease: return ["sign", "yunbei"]
         case .cloud189: return ["sign"]
         case .quark: return ["sign"]
+        case .vivo: return ["checkin"]
         default: return []
         }
     }
@@ -114,7 +119,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .mihoyo:
             return [
                 "bbs": "社区打卡", "genshin": "原神", "hkrpg": "崩铁",
-                "zzz": "绝区零", "bh3": "崩坏3"
+                "zzz": "绝区零", "bh3": "崩坏3", "hyg": "星布谷地"
             ]
         case .kuro:
             return ["wuthering": "鸣潮", "pgr": "战双"]
@@ -134,6 +139,8 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
             return ["sign": "每日签到"]
         case .quark:
             return ["sign": "每日签到"]
+        case .vivo:
+            return ["checkin": "每日签到"]
         default:
             return [:]
         }
@@ -167,6 +174,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         // 天翼没有「余额」，只有签到送的存储空间与账号总容量。
         case .cloud189: return "总容量 (MB)"
         case .quark: return "总容量 (MB)"
+        case .vivo: return "积分"
         default: return "余额"
         }
     }
@@ -373,6 +381,7 @@ enum PlatformRegistry {
         case .netease: return NeteaseDriver()
         case .cloud189: return Cloud189Driver()
         case .quark: return QuarkDriver()
+        case .vivo: return VivoDriver()
         default: return nil
         }
     }
