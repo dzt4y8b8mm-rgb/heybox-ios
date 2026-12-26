@@ -7,6 +7,7 @@ body:
     id: what
     attributes:
       label: 你想要什么
+      description: 要新平台就写平台名（如「抖音」「闲鱼」），要功能就说清在哪个页面加什么
     validations:
       required: true
   - type: textarea
@@ -20,4 +21,4 @@ body:
     id: version
     attributes:
       label: 你的盒签版本（可选）
-      placeholder: 0.19.3（69）
+      placeholder: 0.23.0（105）
