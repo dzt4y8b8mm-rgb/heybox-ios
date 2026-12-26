@@ -16,6 +16,9 @@ struct QuarkPasteSheet: View {
     @State private var errorText: String?
     @State private var message: String?
     @State private var showGuide = false
+    /// 粘进来的一段文本里识别出的候选链接（多于一条时让用户挑）。
+    @State private var candidates: [(link: String, params: [String: String])] = []
+    @State private var pickedLink: String?
 
     var body: some View {
         NavigationStack {
@@ -47,6 +50,33 @@ struct QuarkPasteSheet: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
+
+                    if candidates.count > 1 {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("这段里找到 \(candidates.count) 条能用的，选一条")
+                                .font(.footnote.weight(.semibold))
+                            ForEach(candidates, id: \.link) { item in
+                                Button {
+                                    pickedLink = item.link
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: pickedLink == item.link ? "largecircle.fill.circle" : "circle")
+                                            .foregroundStyle(pickedLink == item.link ? Color.accentColor : Color.secondary)
+                                        Text(QuarkDriver.linkTag(item.link, params: item.params))
+                                            .font(.footnote)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer(minLength: 0)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(Color(.secondarySystemBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
 
                     SecondaryButton("不会抓包？看抓包教程") {
                         showGuide = true
@@ -80,6 +110,9 @@ struct QuarkPasteSheet: View {
                     Button("取消") { dismiss() }
                 }
             }
+            .onChange(of: text) { _ in
+                refreshCandidates()
+            }
             .sheet(isPresented: $showGuide) {
                 QuarkCaptureGuideView()
             }
@@ -97,11 +130,38 @@ struct QuarkPasteSheet: View {
         }
     }
 
+    /// 重新扫一遍粘贴内容：只有一条就直接用，多条就等用户挑。
+    private func refreshCandidates() {
+        let found = QuarkDriver.candidateLinks(in: text)
+        candidates = found
+        if found.count == 1 {
+            pickedLink = found[0].link
+        } else if let pickedLink, !found.contains(where: { $0.link == pickedLink }) {
+            self.pickedLink = nil
+        }
+    }
+
+    /// 从粘贴内容里定出要用的参数：优先用识别到的候选，识别不到才退回整段解析。
+    private func resolvedParams() -> [String: String]? {
+        let found = candidates.isEmpty ? QuarkDriver.candidateLinks(in: text) : candidates
+        if found.count == 1 { return found[0].params }
+        if found.count > 1 {
+            guard let pickedLink, let hit = found.first(where: { $0.link == pickedLink }) else { return nil }
+            return hit.params
+        }
+        let plain = QuarkDriver.parseParams(text)
+        return QuarkDriver.hasRequired(plain) ? plain : nil
+    }
+
     private func submit() async {
-        let params = QuarkDriver.parseParams(text)
-        guard QuarkDriver.hasRequired(params) else {
-            let missing = QuarkDriver.requiredKeys.filter { (params[$0] ?? "").isEmpty }
-            errorText = "这段里没找到 \(missing.joined(separator: " / "))，整条签到链接再粘一次试试"
+        guard let params = resolvedParams() else {
+            if candidates.count > 1 {
+                errorText = "这段里有 \(candidates.count) 条能用的链接，先在下面选一条再校验"
+                return
+            }
+            let missing = QuarkDriver.requiredKeys.filter { (QuarkDriver.parseParams(text)[$0] ?? "").isEmpty }
+            errorText = "这段里没找到 \(missing.joined(separator: " / "))。"
+                + "要的是域名 drive-m.quark.cn、路径里带 capacity/growth 的那条请求，不是活动页（reward）、也不是图片或上报请求。"
             return
         }
         busy = true

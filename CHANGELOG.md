@@ -1,3 +1,9 @@
+## 0.22.4
+
+- **抓包列表几十条，盒签自己挑**：粘贴框里放过整段抓包文本也行，App 会把域名是 `quark.cn`、路径带 `capacity/growth`、参数齐 `kps`/`sign`/`vcode` 的链接挑出来；只挑到一条就直接用，多于一条会在框下面列出来（显示路径末段 + kps 前几位）让你点选，不再需要自己对着几十条肉眼找。
+- **认不出时把原因写清楚**：不再是笼统的「没找到 kps / sign / vcode」，而是说明要的是 `drive-m.quark.cn` + `capacity/growth` 那条，不是活动页（reward）、不是上报请求、不是图片。
+- **抓包教程页补一节「列表里几十条，怎么挑出对的那一条」**：按域名 → 路径 → 请求名（growth/info、growth/sign）→ 三件套参数四步筛，并列出不用选的（act/growth/reward、report/track/log/beacon、drive-pc.quark.cn）。
+
 ## 0.22.3
 
 - **夸克加了「抓包教程」页**：添加账号的夸克页下面多了一个「抓包教程（怎么拿到这条链接）」，点进去是独立一页，讲清要抓的是哪条请求（`drive-m.quark.cn` + 路径含 `capacity/growth`）、手机上怎么抓（Stream / Thor：开始抓包 → 装描述文件并信任证书 → 夸克 App 点一次签到 → 搜域名复制链接）、电脑代理怎么抓（Proxyman / Charles + Wi-Fi 代理 + 装证书），以及「粘回来会先验参数、验不过会弹窗让你重抓」。

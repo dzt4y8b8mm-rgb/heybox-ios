@@ -18,6 +18,7 @@ struct QuarkCaptureGuideView: View {
                     intro
                     phoneSection
                     computerSection
+                    filterSection
                     pickSection
                     caveatSection
                 }
@@ -62,6 +63,41 @@ struct QuarkCaptureGuideView: View {
             "手机浏览器打开代理工具的证书说明页，下载并安装证书，同样去「证书信任设置」里打开信任。",
             "然后照办法一的第 4–6 步：在夸克 App 点一次签到，回电脑的抓包列表里找 drive-m.quark.cn 的 growth 请求，右键复制 URL。",
         ], footer: "电脑上看到的列表更大，请求也好找；抓完记得把手机 Wi-Fi 代理关掉，不然会一直走电脑。")
+    }
+
+    /// 用户在 Stream 里通常一次看到几十上百条，这一节讲怎么一眼筛出那条。
+    private var filterSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("列表里几十条，怎么挑出对的那一条")
+                .font(.headline)
+            bullet("先按域名筛：只留 drive-m.quark.cn。别的域名（img / cdn / api / report）一律不管。")
+            bullet("再按路径筛：路径里要有 capacity/growth。")
+            bullet("认请求名：growth/info（GET，查状态）或 growth/sign（POST，签到）。这两条都能用。")
+            bullet("最后对参数：链接里必须同时出现 kps=、sign=、vcode=。少一个就不行。")
+            Text("这些不用选：")
+                .font(.footnote.weight(.semibold))
+                .padding(.top, 2)
+            bullet("路径里带 act/growth/reward 的——那是活动页，参数不一样。")
+            bullet("report / track / log / beacon 这类上报请求——和签到无关。")
+            bullet("域名是 drive-pc.quark.cn 的——桌面端的请求，不带这三件套。")
+            Text("实在分不清也没关系：把这段里所有请求整段复制粘进来，盒签会自己挑出能用的那几条，多于一条时列出来让你选。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(CardStyle.background)
+    }
+
+    private func bullet(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text("·")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Text(text)
+                .font(.footnote)
+        }
     }
 
     private var pickSection: some View {

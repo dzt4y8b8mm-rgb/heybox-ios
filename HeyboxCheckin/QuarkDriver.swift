@@ -64,6 +64,34 @@ struct QuarkDriver: PlatformDriver {
         return out
     }
 
+    /// 从一整段抓包文本里挑候选链接。
+    /// 用户在 Stream 里往往复制了一堆请求，这里把「域名是 quark.cn + 路径带 growth/capacity + 参数齐三件套」
+    /// 的挑出来，剩下的噪声丢掉；一条都挑不到就返回空。
+    static func candidateLinks(in raw: String) -> [(link: String, params: [String: String])] {
+        var out: [(String, [String: String])] = []
+        let pattern = #"https?://[^\s"'<>\\)\]]+"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return out }
+        let text = raw as NSString
+        for match in regex.matches(in: raw, range: NSRange(location: 0, length: text.length)) {
+            let link = text.substring(with: match.range)
+            let lower = link.lowercased()
+            guard lower.contains("quark.cn"), lower.contains("growth") || lower.contains("capacity") else { continue }
+            let params = parseParams(link)
+            guard hasRequired(params) else { continue }
+            if !out.contains(where: { $0.link == link }) { out.append((link, params)) }
+        }
+        return out
+    }
+
+    /// 候选链接的短标签：路径末两段 + kps 开头几位，够用户分清是哪条。
+    static func linkTag(_ link: String, params: [String: String]) -> String {
+        let path = link.split(separator: "?").first.map(String.init) ?? link
+        let tail = path.split(separator: "/").suffix(2).joined(separator: "/")
+        let kps = params[keyKps] ?? ""
+        let head = kps.isEmpty ? "" : " · kps " + String(kps.prefix(6))
+        return tail + head
+    }
+
     static func hasRequired(_ params: [String: String]) -> Bool {
         requiredKeys.allSatisfy { !(params[$0] ?? "").isEmpty }
     }
