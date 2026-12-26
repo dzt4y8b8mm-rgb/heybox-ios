@@ -78,7 +78,7 @@ struct QuarkDriver: PlatformDriver {
             guard lower.contains("quark.cn"), lower.contains("growth") || lower.contains("capacity") else { continue }
             let params = parseParams(link)
             guard hasRequired(params) else { continue }
-            if !out.contains(where: { $0.link == link }) { out.append((link, params)) }
+            if !out.contains(where: { $0.link == link }) { out.append((link: link, params: params)) }
         }
         return out
     }
