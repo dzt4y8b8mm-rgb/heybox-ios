@@ -68,8 +68,8 @@ struct QuarkDriver: PlatformDriver {
     /// 用户在 Stream 里往往复制了一堆请求，这里把「域名是 quark.cn + 路径带 growth/capacity + 参数齐三件套」
     /// 的挑出来，剩下的噪声丢掉；一条都挑不到就返回空。
     static func candidateLinks(in raw: String) -> [(link: String, params: [String: String])] {
-        var out: [(String, [String: String])] = []
-        let pattern = #"https?://[^\s"'<>\\)\]]+"#
+        var out: [(link: String, params: [String: String])] = []
+        let pattern = #"https?://[^\s"'<>]+"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return out }
         let text = raw as NSString
         for match in regex.matches(in: raw, range: NSRange(location: 0, length: text.length)) {
