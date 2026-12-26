@@ -190,14 +190,14 @@ struct QuarkDriver: PlatformDriver {
         onStep: (@Sendable (String, TaskStatus) -> Void)?
     ) async -> PlatformRunResult {
         let params = account.cookies
-        guard hasRequired(params) else {
+        guard Self.hasRequired(params) else {
             return PlatformRunResult.failure("夸克网盘还没有签到参数，先粘一次抓包链接", expired: true)
         }
         onStep?("sign", .running)
 
         let info: [String: Any]
         do {
-            info = try await growthInfo(params)
+            info = try await Self.growthInfo(params)
         } catch QuarkError.paramsExpired {
             onStep?("sign", .failed)
             return PlatformRunResult.failure("夸克参数已失效，重新抓一次签到链接再粘进来", expired: true)
@@ -216,7 +216,7 @@ struct QuarkDriver: PlatformDriver {
         var rewardBytes = JsonText.int(cap, "sign_daily_reward") ?? 0
         if !signedToday {
             do {
-                rewardBytes = try await doSign(params)
+                rewardBytes = try await Self.doSign(params)
             } catch {
                 onStep?("sign", .failed)
                 return PlatformRunResult.failure("签到失败：\(error.localizedDescription)")
