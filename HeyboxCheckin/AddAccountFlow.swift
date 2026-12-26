@@ -7,6 +7,8 @@ enum PlatformLoginMethod: String, Identifiable, CaseIterable {
     case sms
     case qr
     case web
+    /// 粘一次抓包链接（夸克签到要 App 抓包的 kps/sign/vcode，没有网页登录可用）。
+    case paste
 
     var id: String { rawValue }
 
@@ -15,6 +17,7 @@ enum PlatformLoginMethod: String, Identifiable, CaseIterable {
         case .sms: return "手机号验证码"
         case .qr: return "扫码登录"
         case .web: return "网页登录"
+        case .paste: return "粘贴签到参数"
         }
     }
 
@@ -23,6 +26,7 @@ enum PlatformLoginMethod: String, Identifiable, CaseIterable {
         case .sms: return "message.badge"
         case .qr: return "qrcode"
         case .web: return "safari"
+        case .paste: return "doc.on.clipboard"
         }
     }
 
@@ -31,6 +35,7 @@ enum PlatformLoginMethod: String, Identifiable, CaseIterable {
         case .sms: return "用手机号收验证码"
         case .qr: return "用官方 App 扫，不用输密码"
         case .web: return "在官方网页里登录，App 读回登录态"
+        case .paste: return "粘一次 App 抓包链接，接口要的参数就在里面"
         }
     }
 }
@@ -56,6 +61,8 @@ extension PlatformKind {
         case .netease: return [.web]
         // 天翼云盘上游走官方扫码换 accessToken / refreshToken。
         case .cloud189: return [.qr]
+        // 夸克不支持网页登录：签到接口要 App 抓包的 kps/sign/vcode，只能粘一次。
+        case .quark: return [.paste]
         default: return []
         }
     }
@@ -175,6 +182,7 @@ struct AddAccountLoginView: View {
     @State private var duplicateId: String?
     @State private var showQR = false
     @State private var showWebLogin = false
+    @State private var showQuarkPaste = false
     /// 风控（人机验证）单独弹一次，按钮是「再试一次」。
 
     var body: some View {
@@ -189,6 +197,8 @@ struct AddAccountLoginView: View {
                     qrPanel
                 case .web:
                     webPanel
+                case .paste:
+                    pastePanel
                 }
 
                 if let message {
@@ -221,6 +231,23 @@ struct AddAccountLoginView: View {
                     .filter { $0.platform == platform }
                     .max { $0.addedAt < $1.addedAt }
                 onFinished(latest?.display ?? "\(platform.label) 账号")
+            }
+        }
+        .sheet(isPresented: $showQuarkPaste) {
+            QuarkPasteSheet { params, name in
+                let accountId = QuarkDriver.accountId(for: params) ?? "quark"
+                let account = PlatformAccount(
+                    platform: .quark,
+                    accountId: accountId,
+                    displayName: name ?? "夸克网盘",
+                    cookies: params,
+                    addedAt: Date(),
+                    enabled: true
+                )
+                let saved = PlatformAccountStore.upsert(account)
+                PlatformAccountStore.setCookies(saved.id, params)
+                LogStore.info("quark", "粘贴参数写入账号 \(accountId)")
+                onFinished(saved.display)
             }
         }
         .sheet(isPresented: $showWebLogin) {
@@ -596,6 +623,19 @@ struct AddAccountLoginView: View {
                 showQR = true
             }
             Text("二维码由\(platform.label)官方接口生成，扫码只是把登录凭据交给本机，不经过任何第三方服务器。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// 夸克：没有网页可登，只要一次抓包链接。粘进来当场调一次接口验参数。
+    private var pastePanel: some View {
+        VStack(spacing: 14) {
+            PrimaryButton("粘贴签到参数") {
+                showQuarkPaste = true
+            }
+            Text("夸克签到认的是 App 抓包里的 kps / sign / vcode，网页 Cookie 签不了。粘一次整条签到链接就行，粘完当场校验能不能用。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -171,6 +171,15 @@ enum PlatformCheckinService {
         case .cloud189:
             let probe = await Cloud189Driver.probe(account.cookies)
             return (probe, [])
+        case .quark:
+            // 夸克只有服务端记录：能读到 cap_sign 就顺手判断今天签没签，今日页才对得上。
+            if let info = try? await QuarkDriver.growthInfo(account.cookies) {
+                let cap = info["cap_sign"] as? [String: Any] ?? [:]
+                let signed = (JsonText.int(cap, "sign_daily") ?? 0) == 1
+                return (.ok, signed ? ["sign"] : [])
+            }
+            let probe = await QuarkDriver.probe(account.cookies)
+            return (probe, [])
         case .bilibili:
             guard let nav = try? await BilibiliDriver.nav(cookies: account.cookies) else {
                 return (.failed("网络异常"), [])
@@ -213,6 +222,8 @@ enum PlatformCheckinService {
             return await NeteaseDriver.probe(account.cookies)
         case .cloud189:
             return await Cloud189Driver.probe(account.cookies)
+        case .quark:
+            return await QuarkDriver.probe(account.cookies)
         default:
             return .unknown
         }

@@ -21,6 +21,8 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
     /// 上游新增的平台（什么值得买），iOS 版还没写驱动，先出现在「还没移植」里。
     case smzdm
     case cloud189
+    /// 夸克网盘：签到要 App 抓包的 kps/sign/vcode，登录方式就是粘一次抓包链接。
+    case quark
 
     var id: String { rawValue }
 
@@ -37,6 +39,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .weibo: return "微博"
         case .smzdm: return "什么值得买"
         case .cloud189: return "天翼云盘"
+        case .quark: return "夸克网盘"
         }
     }
 
@@ -44,7 +47,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
     var available: Bool {
         switch self {
         case .heybox, .bilibili, .mihoyo, .kuro, .tieba, .weibo, .sonkwo, .smzdm, .skland,
-             .netease, .cloud189: return true
+             .netease, .cloud189, .quark: return true
         default: return false
         }
     }
@@ -62,6 +65,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .weibo: return "eye.fill"
         case .smzdm: return "tag.fill"
         case .cloud189: return "cloud.fill"
+        case .quark: return "square.stack.3d.up.fill"
         }
     }
 
@@ -78,6 +82,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .weibo: return Color(red: 0.90, green: 0.25, blue: 0.15)
         case .smzdm: return Color(red: 0.93, green: 0.28, blue: 0.26)
         case .cloud189: return Color(red: 0.13, green: 0.45, blue: 0.85)
+        case .quark: return Color(red: 0.20, green: 0.36, blue: 0.94)
         }
     }
 
@@ -95,6 +100,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .skland: return ["arknights", "endfield"]
         case .netease: return ["sign", "yunbei"]
         case .cloud189: return ["sign"]
+        case .quark: return ["sign"]
         default: return []
         }
     }
@@ -125,6 +131,8 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .netease:
             return ["sign": "成长值签到", "yunbei": "云贝签到"]
         case .cloud189:
+            return ["sign": "每日签到"]
+        case .quark:
             return ["sign": "每日签到"]
         default:
             return [:]
@@ -158,6 +166,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .smzdm: return "积分"
         // 天翼没有「余额」，只有签到送的存储空间与账号总容量。
         case .cloud189: return "总容量 (MB)"
+        case .quark: return "总容量 (MB)"
         default: return "余额"
         }
     }
@@ -363,6 +372,7 @@ enum PlatformRegistry {
         case .skland: return SklandDriver()
         case .netease: return NeteaseDriver()
         case .cloud189: return Cloud189Driver()
+        case .quark: return QuarkDriver()
         default: return nil
         }
     }

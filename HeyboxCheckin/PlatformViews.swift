@@ -603,6 +603,7 @@ struct PlatformDetailView: View {
         case .skland: return record?.rewards["signed"] ?? 0
         case .netease: return record?.rewards["point"] ?? 0
         case .cloud189: return record?.rewards["bonus"] ?? 0
+        case .quark: return record?.rewards["bonus"] ?? 0
         default: return record?.rewards["coin"] ?? 0
         }
     }
@@ -622,11 +623,12 @@ struct PlatformDetailView: View {
 
     private var balanceTitle: String {
         // 天翼签到的产出是「存储空间」，不是余额；主数字放今天领到的 MB，总容量挪到右上角小字。
-        if platform == .cloud189 { return "今日签到" }
+        if platform == .cloud189 || platform == .quark { return "今日签到" }
         if record?.balance != nil { return platform.balanceUnit }
         // 贴吧／微博签到不产货币，这张卡上只报今天签了多少个吧 / 超话。
         if platform == .tieba || platform == .weibo || platform == .sonkwo || platform == .smzdm
-            || platform == .skland || platform == .netease || platform == .cloud189 {
+            || platform == .skland || platform == .netease || platform == .cloud189
+            || platform == .quark {
             return "今日签到"
         }
         if platform == .kuro, !kuroRewardLines.isEmpty {
@@ -636,7 +638,7 @@ struct PlatformDetailView: View {
     }
 
     private var balanceText: String {
-        if platform == .cloud189 {
+        if platform == .cloud189 || platform == .quark {
             if let bonus = record?.rewards["bonus"], bonus > 0 { return "+\(bonus) MB" }
             return record?.tasks["sign"] == PlatformTaskState.finish.rawValue ? "已签到" : "—"
         }
@@ -694,7 +696,8 @@ struct PlatformDetailView: View {
                     .foregroundStyle(.secondary)
                 Text("\(doneSlots)/\(totalSlots)")
                     .font(.title3.weight(.semibold))
-                if platform == .cloud189, let capacity = record?.balance, capacity > 0 {
+                if (platform == .cloud189 || platform == .quark),
+                   let capacity = record?.balance, capacity > 0 {
                     Text("总容量 \(Self.capacityText(capacity))")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
