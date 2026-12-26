@@ -57,6 +57,19 @@ Copyright (c) 2026 盒签 iOS contributors
    说明：本项目只借鉴规则条文，未复制其代码，也未引入其 Node / Rust 工具链。
 
 --------------------------------------------------------------------------
+6. Quark_Auto_Check_In（夸克网盘接口参考）
+   https://github.com/Liu8Can/Quark_Auto_Check_In
+   作者：Liu8Can
+   许可：MIT License
+   参考内容：夸克网盘 `capacity/growth/info` 与 `capacity/growth/sign` 接口路径、
+             必填参数 kps / sign / vcode、cap_sign 与 sign_daily_reward 字段含义。
+   说明：接口口径参考，Swift 实现为本项目自行编写。
+
+   另交叉核对：smallfawn/QLScriptPublic 的 daily/quark.py
+   （https://github.com/smallfawn/QLScriptPublic），该仓库未声明开源许可证，
+   因此只对照了接口路径与参数名，未使用其任何代码。
+
+--------------------------------------------------------------------------
 本项目新增、非移植的部分：
   - 全部 iOS / Swift 实现：SwiftUI 界面、AppIntents 快捷指令动作、
     ActivityKit 实时活动、WidgetKit 锁屏与灵动岛界面
@@ -65,6 +78,7 @@ Copyright (c) 2026 盒签 iOS contributors
   - 预约式本地通知排期（未来 30 天）
   - 运行日志的脱敏、按天清理与保留时间设置
   - 权限状态页
+  - 夸克网盘驱动（粘贴抓包参数、growth/info 验参数、growth/sign 签到、容量读取）
 
 以上新增部分的版权归盒签 iOS contributors，同样以 MIT 许可发布。
 
