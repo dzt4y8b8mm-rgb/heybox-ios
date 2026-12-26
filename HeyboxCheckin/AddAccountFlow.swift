@@ -257,12 +257,15 @@ struct AddAccountLoginView: View {
             } else if platform == .weibo {
                 WebLoginSheet(
                     platform: .weibo,
-                    // 直接开 PC 登录页：首页在手机 UA 下会先进 visitor，登录框更靠后。
-                    startURL: URL(string: "https://weibo.com/login.php")!,
+                    // 直接用 passport 的登录表单页：`weibo.com/login.php` 会被 302 到
+                    // `passport.weibo.com/visitor/visitor`（一个只有跳转脚本的空壳，标题是
+                    // Sina Visitor System），看着就是"页面打开了但没有登录框"。
+                    // sso/signin 才是带「登录 - 微博」标题的真正表单页。
+                    startURL: URL(string: "https://passport.weibo.com/sso/signin?entry=miniblog&source=miniblog&url=https%3A%2F%2Fweibo.com")!,
                     requiredCookieKeys: ["SUB"],
                     accountIdKeys: ["SUB"],
                     cookieDomains: ["weibo.com"],
-                    initialHint: "在下面的微博登录页登录。如果先看到「访客系统」页面，稍等一下它会自己回登录页；登完自动带回凭据，不用手动关",
+                    initialHint: "下面是微博登录页：输账号密码或短信验证码都行，登完自动带回凭据，不用手动关",
                     useDesktopUA: true,
                     accountIdBuilder: { cookies in WeiboDriver.accountId(for: cookies) },
                     // 微博会给「访客」也发 SUB，只有 getPrivacy 认这个 cookie 才算真登录

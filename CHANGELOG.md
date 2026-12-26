@@ -1,3 +1,7 @@
+## 0.21.9
+
+- **微博登录页停在「访客系统」空壳**：0.21.8 用的 `weibo.com/login.php` 会被 302 到 `passport.weibo.com/visitor/visitor`，那页只有一个跳转脚本、标题写着 Sina Visitor System，看着就是「页面打开了但没有登录框」。现在直接开 passport 的登录表单页 `passport.weibo.com/sso/signin?entry=miniblog&source=miniblog&url=https://weibo.com`（标题「登录 - 微博」），账号密码 / 短信验证码都能在那个页面里输。
+
 ## 0.21.8
 
 - **天翼云盘签到失败「无法识别的签到结果」修根因**：接口其实回了 400 + `{"errorCode":"InvalidSessionKey","errorMsg":"check ip error - curIp=…, cookiesIp=…"}`，是「换 sessionKey 时的出口 IP」和「签到那一刻的 IP」对不上（手机走运营商 NAT 很容易发生），原来这段被当成「结果看不懂」直接判失败。现在：
