@@ -51,6 +51,9 @@ struct WebLoginSheet: View {
     /// 账号 id 的自定义算法：贴吧这类凭据本身就是密码的，必须哈希后再当 id。
     /// 放在 onSuccess 之前，尾随闭包才会稳定绑到 onSuccess。
     var accountIdBuilder: (([String: String]) -> String?)? = nil
+    /// 凭据齐了之后再问一句服务端「这真的是登录态吗」。
+    /// 微博这类站会给访客也发一张同名 `SUB`，只看 cookie 名会把访客当登录，一进页面就"自动登录成功"。
+    var verify: (([String: String]) async -> Bool)? = nil
     let onSuccess: ([String: String], String) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -62,6 +65,9 @@ struct WebLoginSheet: View {
     @State private var duplicateId: String?
     /// 手工粘贴 Cookie：网页登录被风控卡住时的备用入口，上游也留了这条路。
     @State private var showPaste = false
+    /// 上次问服务端「这真的是登录态吗」的时间与结果，用于节流。
+    @State private var lastVerifyAt = Date.distantPast
+    @State private var verifyPassed = false
     @State private var pasteText = ""
     @State private var pasteError: String?
 
@@ -195,10 +201,28 @@ struct WebLoginSheet: View {
 
         let derived = accountIdBuilder?(cookies) ?? cookies.accountId(accountIdKeys)
         guard let accountId = derived, !accountId.isEmpty else {
-            hint = "已读到登录凭据，但还缺账号 id，稍等一下"
+            setHint("已读到登录凭据，但还缺账号 id，稍等一下")
             return
         }
+        // 有 cookie 不等于登录：微博给访客也会发 SUB，必须让服务端点头。
+        // 校验要打一次接口，所以 3 秒最多问一次，别每秒都打。
+        if let verify {
+            let now = Date()
+            if now.timeIntervalSince(lastVerifyAt) >= 3 {
+                lastVerifyAt = now
+                verifyPassed = await verify(cookies)
+            }
+            guard verifyPassed else {
+                setHint("读到了凭据，但服务端不认——可能还是访客态，请在这个页面真正登录一次")
+                return
+            }
+        }
         commit(cookies: cookies, accountId: accountId)
+    }
+
+    /// 轮询每秒跑一次，同样的提示不要反复赋值，免得界面闪。
+    private func setHint(_ text: String) {
+        if hint != text { hint = text }
     }
 
     /// 读到完整凭据后统一从这里写账号；网页轮询和粘贴 Cookie 两条路都走它。
@@ -260,6 +284,20 @@ private struct WebView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
+        func webView(_ webView: WKWebView,
+                     decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            let scheme = (navigationAction.request.url?.scheme ?? "").lowercased()
+            // 微博这类站会拿 `weibo://` 唤起客户端做「已登录授权」，在 WebView 里等于跳过输账号。
+            // 只放行网页协议，剩下的一律拦掉。
+            if !scheme.isEmpty, scheme != "http", scheme != "https", scheme != "about", scheme != "blob" {
+                LogStore.warn("weblogin", "拦掉唤起 App 的跳转 \(scheme)")
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             LogStore.info("weblogin", "页面加载完 \(LogStore.safePath(webView.url?.absoluteString ?? ""))")
         }

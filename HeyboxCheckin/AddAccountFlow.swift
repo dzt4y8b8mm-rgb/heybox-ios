@@ -265,6 +265,8 @@ struct AddAccountLoginView: View {
                     initialHint: "在下面的微博登录页登录。如果先看到「访客系统」页面，稍等一下它会自己回登录页；登完自动带回凭据，不用手动关",
                     useDesktopUA: true,
                     accountIdBuilder: { cookies in WeiboDriver.accountId(for: cookies) },
+                    // 微博会给「访客」也发 SUB，只有 getPrivacy 认这个 cookie 才算真登录
+                    verify: { cookies in await WeiboDriver.hasSession(cookies) },
                     onSuccess: { cookies, accountId in
                         writeWeiboAccount(cookies: cookies, accountId: accountId)
                     }

@@ -141,16 +141,25 @@ struct WeiboDriver: PlatformDriver {
     }
 
     /// 只读探测登录态，账号列表上的绿点靠它。
+    /// 不能只看 `getPrivacy`：微博给「访客」也会发一张 SUB，访客调 privacy 一样 200，
+    /// 必须问 `/ajax/profile/info` 要到自己 uid 才算真登录（访客那边回 400「缺少必要参数」）。
     static func probe(_ cookies: [String: String]) async -> AccountStatus {
         guard !(cookies["SUB"] ?? "").isEmpty else { return .expired }
+        if await hasSession(cookies) { return .ok }
         do {
             try await verifyLogin(cookies)
-            return .ok
+            return .expired
         } catch WeiboError.sessionExpired {
             return .expired
         } catch {
             return .failed(error.localizedDescription)
         }
+    }
+
+    /// 服务端认不认这张 SUB：拿到自己的 uid 才算登录，游客态一律 false。
+    static func hasSession(_ cookies: [String: String]) async -> Bool {
+        guard !(cookies["SUB"] ?? "").isEmpty else { return false }
+        return await uidFromProfileAPI(cookies) != nil
     }
 
     // MARK: - 账号标识
