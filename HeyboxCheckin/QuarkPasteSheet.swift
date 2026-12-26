@@ -15,6 +15,7 @@ struct QuarkPasteSheet: View {
     @State private var busy = false
     @State private var errorText: String?
     @State private var message: String?
+    @State private var showGuide = false
 
     var body: some View {
         NavigationStack {
@@ -47,6 +48,10 @@ struct QuarkPasteSheet: View {
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
 
+                    SecondaryButton("不会抓包？看抓包教程") {
+                        showGuide = true
+                    }
+
                     PrimaryButton(busy ? "正在校验…" : "校验并添加") {
                         Task { await submit() }
                     }
@@ -74,6 +79,9 @@ struct QuarkPasteSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
+            }
+            .sheet(isPresented: $showGuide) {
+                QuarkCaptureGuideView()
             }
             .errorAlert($errorText)
         }

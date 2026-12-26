@@ -183,6 +183,7 @@ struct AddAccountLoginView: View {
     @State private var showQR = false
     @State private var showWebLogin = false
     @State private var showQuarkPaste = false
+    @State private var showQuarkGuide = false
     /// 风控（人机验证）单独弹一次，按钮是「再试一次」。
 
     var body: some View {
@@ -232,6 +233,9 @@ struct AddAccountLoginView: View {
                     .max { $0.addedAt < $1.addedAt }
                 onFinished(latest?.display ?? "\(platform.label) 账号")
             }
+        }
+        .sheet(isPresented: $showQuarkGuide) {
+            QuarkCaptureGuideView()
         }
         .sheet(isPresented: $showQuarkPaste) {
             QuarkPasteSheet { params, name in
@@ -632,8 +636,11 @@ struct AddAccountLoginView: View {
     /// 夸克：没有网页可登，只要一次抓包链接。粘进来当场调一次接口验参数。
     private var pastePanel: some View {
         VStack(spacing: 14) {
-            PrimaryButton("粘贴签到参数") {
+            PrimaryButton("粘贴签到链接") {
                 showQuarkPaste = true
+            }
+            SecondaryButton("抓包教程（怎么拿到这条链接）") {
+                showQuarkGuide = true
             }
             Text("夸克从 2026 年 11 月起不再支持网页登录态签到，只能用 App 里的一串设备签名。\n\n要做这一步得会抓包：抓包工具抓一次「签到」请求，把那条链接粘进来，能用很久。不会抓包就跳过这个平台，其它平台不受影响。")
                 .font(.caption)
