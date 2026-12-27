@@ -213,6 +213,14 @@ struct SklandDriver: PlatformDriver {
         return second
     }
 
+    /// 有长期 OAuth 票据时别说「请重新扫码」——那是另一种情况，用户会白扫一次。
+    private static func expiredNote(_ cookies: [String: String]) -> String {
+        let hasOauth = !(cookies["oauth_token"] ?? "").isEmpty
+        return hasOauth
+            ? "森空岛登录凭据已失效，自动续期没成功，请稍后重试；一直不行再重新扫码"
+            : "森空岛登录已过期，请重新扫码"
+    }
+
     private static func runOnce(
         _ cookies: [String: String],
         options: Set<String>,
@@ -221,7 +229,7 @@ struct SklandDriver: PlatformDriver {
         let cred = cookies["cred"] ?? ""
         let token = cookies["token"] ?? ""
         guard !cred.isEmpty, !token.isEmpty else {
-            return PlatformRunResult.failure("森空岛登录已过期，请重新扫码", expired: true)
+            return PlatformRunResult.failure(Self.expiredNote(cookies), expired: true)
         }
         let games = Game.allCases.filter { options.contains($0.rawValue) }
         guard !games.isEmpty else {
@@ -232,7 +240,7 @@ struct SklandDriver: PlatformDriver {
         do {
             allRoles = try await fetchBindings(cred: cred, token: token)
         } catch SklandError.sessionExpired {
-            return PlatformRunResult.failure("森空岛登录已过期，请重新扫码", expired: true)
+            return PlatformRunResult.failure(Self.expiredNote(cookies), expired: true)
         } catch {
             return PlatformRunResult.failure("读取森空岛角色失败：\(error.localizedDescription)")
         }

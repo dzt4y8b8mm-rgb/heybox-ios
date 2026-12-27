@@ -55,7 +55,9 @@ enum HeyboxError: LocalizedError {
         case let .http(code, body):
             return "HTTP \(code)：\(body.prefix(120))"
         case let .api(_, status, msg):
-            if status == "show_captcha" { return "小黑盒要求人机验证，请在网页端先登录一次" }
+            if status == "show_captcha" {
+                return "小黑盒要求先做人机验证，这次短信没发出来。先用官方小黑盒 App 登录一次这个手机号，再回来点获取验证码；或过几分钟再试。"
+            }
             if msg.contains("频繁") || msg.contains("次数") { return "请求过于频繁，稍后再试" }
             if msg.contains("验证码") && (msg.contains("过期") || msg.contains("失效")) {
                 return "验证码已过期，请重新获取"

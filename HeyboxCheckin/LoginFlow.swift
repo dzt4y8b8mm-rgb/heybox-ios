@@ -38,10 +38,13 @@ final class LoginFlow: ObservableObject {
         let systemVersion = UIDevice.current.systemVersion
         let config = HeyboxConfig.pending(token: token, osVersion: systemVersion)
         let client = HeyboxClient(config: config)
-        _ = try await client.native(
+        let raw = try await client.native(
             endpoint: "/account/get_login_code/",
             body: ["phone_num": try HeyboxCrypto.encryptPhone(phone)]
         )
+        // 小黑盒会在「短信根本没发出去」的情况下回 status=show_captcha。
+        // 这里必须把响应拆开看，否则界面会显示「验证码已发送」，用户只能干等。
+        _ = try HeyboxClient.unwrap(endpoint: "/account/get_login_code/", raw: raw)
 
         // 设备指纹是设备身份的一部分，登录成功后要沿用同一个 deviceId。
         pending = config

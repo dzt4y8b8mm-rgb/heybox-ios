@@ -88,10 +88,20 @@ Copyright (c) 2026 盒签 iOS contributors
    因此只对照了接口路径与参数名，未使用其任何代码。
 
 --------------------------------------------------------------------------
+补充（0.24.2）：B 站设备档案上报与分享风控判定照上游 huututu939/heybox-checkin
+   （MIT）的 core/platform/bilibili/BilibiliClient.kt 与 BilibiliGaia.kt 移植：
+   GAIA_REPORT 接口、payload 字段名与取值形状、SHARE_BLOCK_DAYS=7、
+   CODE_ALREADY_SHARED=71000、bili_gaia_for 记账口径均取自这两份文件。
+   上游注释指认其 payload 字段说明来自 SocialSisterYi/bilibili-API-collect
+   （https://github.com/SocialSisterYi/bilibili-API-collect），该仓库未声明开源许可证，
+   本项目仅核对字段名称、未复制其任何代码或文档正文。
+
+--------------------------------------------------------------------------
 本项目新增、非移植的部分：
   - 全部 iOS / Swift 实现：SwiftUI 界面、AppIntents 快捷指令动作、
     ActivityKit 实时活动、WidgetKit 锁屏与灵动岛界面
-  - 哔哩哔哩驱动（扫码登录、观看 / 漫画 / 大会员 / 分享四项任务、经验流水对账）
+  - 哔哩哔哩驱动（扫码登录、观看 / 漫画 / 大会员 / 分享四项任务、经验流水对账；
+    其中 0.24.2 起的 Gaia 设备档案上报与分享风控暂停为移植，见上方补充）
   - 账号并发执行与单账号超时兜底
   - 预约式本地通知排期（未来 30 天）
   - 运行日志的脱敏、按天清理与保留时间设置

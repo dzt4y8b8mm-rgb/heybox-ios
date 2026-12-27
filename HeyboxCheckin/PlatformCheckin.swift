@@ -49,6 +49,8 @@ enum PlatformCheckinService {
     ) async -> String {
         let accounts = PlatformAccountStore.enabled()
         guard !accounts.isEmpty else { return "" }
+        // 一键执行算「自动」：B 站分享在风控暂停期内会被跳过（与上游一致）。
+        RunOrigin.setManual(false)
 
         var lines: [String] = []
         for account in accounts {
@@ -105,6 +107,9 @@ enum PlatformCheckinService {
             return .failure("这个平台还没移植")
         }
         let options = overrideOptions ?? PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+        // 用户自己点的执行：B 站分享即使挨过风控也允许再试一次（与上游一致）。
+        RunOrigin.setManual(true)
+        defer { RunOrigin.setManual(false) }
         let started = Date()
         LogStore.info("平台", "开始 \(account.platform.label)｜\(account.display) 槽=\(options.sorted())")
         for slot in options.sorted() { onStep?(account.id, slot, .pending) }

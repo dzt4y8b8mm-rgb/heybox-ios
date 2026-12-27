@@ -329,19 +329,39 @@ struct BilibiliDriver: PlatformDriver {
             if progress?.shared == true {
                 onStep?("share", .done)
                 tasks["share"] = .finish
+            } else if !RunOrigin.isManual && BiliShareGuard.isPaused(account.id) {
+                // 上次被 B 站风控拦了：暂停期内自动执行不再硬撞，免得账号标记更重。
+                // 用户自己点执行时照常试一次（与上游一致）。
+                tasks["share"] = .skip
+                notes.append("分享暂停中（B 站风控），约 \(BiliShareGuard.pausedDays(account.id)) 天后再试")
             } else if let target {
                 onStep?("share", .running)
-                let code = await Self.shareVideo(cookies, csrf: csrf, aid: target.aid)
-                // -403 是「账号异常,操作失败」，重复分享同一视频时 B 站就这么回。
-                // 它不代表今天没分享，按已分享处理，别在界面上画红叉。
-                if code == 0 || code == -403 {
+                // 扫码登录的 buvid3 服务端没有设备档案，分享会直接 -403；先补一次，长期复用。
+                await Self.ensureDeviceProfile(account: account, cookies: cookies)
+                let outcome = await Self.shareVideo(cookies, csrf: csrf, aid: target.aid, bvid: target.bvid)
+                if outcome.ok {
                     tasks["share"] = .finish
                     onStep?("share", .done)
-                    if code == -403 { notes.append("分享返回 -403，按今日已分享处理") }
+                    BiliShareGuard.clearPause(account.id)
+                    if outcome.alreadyShared { notes.append("B 站回「重复分享」，按今日已分享处理") }
+                } else if outcome.blocked {
+                    // 「账号异常」有两种含义：真被风控，或今天其实已经分享过。
+                    // 用 B 站自己的经验流水再判一次，能区分就不误伤。
+                    let after = await Self.todayProgress(cookies)
+                    if after?.shared == true {
+                        tasks["share"] = .finish
+                        onStep?("share", .done)
+                        BiliShareGuard.clearPause(account.id)
+                        notes.append("B 站回「账号异常」，但今日经验里分享已完成")
+                    } else {
+                        tasks["share"] = .skip
+                        BiliShareGuard.pause(account.id)
+                        notes.append("分享被 B 站风控拦截，已暂停 7 天（自动执行会跳过分享）")
+                    }
                 } else {
                     tasks["share"] = .executed
                     onStep?("share", .failed)
-                    notes.append("分享失败（code \(code)）")
+                    notes.append("分享失败" + (outcome.message.map { "：\($0)" } ?? ""))
                 }
             } else {
                 tasks["share"] = .executed
@@ -482,12 +502,88 @@ struct BilibiliDriver: PlatformDriver {
     }
 
     /// 返回 B 站原始 code：0 = 成功，-403 = 重复分享 / 风控拒绝（今天多半已经分享过）。
-    static func shareVideo(_ cookies: [String: String], csrf: String, aid: Int64) async -> Int {
+    struct ShareOutcome {
+        var ok = false
+        /// B 站回「重复分享」（71000）：按今日已分享处理，不算失败。
+        var alreadyShared = false
+        /// 被风控拦了（403/412 或 -403/-412 或「账号异常」）：不能马上重试。
+        var blocked = false
+        var message: String?
+
+        init(ok: Bool = false, alreadyShared: Bool = false, blocked: Bool = false, message: String? = nil) {
+            self.ok = ok
+            self.alreadyShared = alreadyShared
+            self.blocked = blocked
+            self.message = message
+        }
+    }
+
+    /// 分享视频。Referer 必须是视频页，首页 Referer 和真实分享差得太远。
+    static func shareVideo(_ cookies: [String: String], csrf: String, aid: Int64, bvid: String) async -> ShareOutcome {
+        let referer = bvid.isEmpty ? "https://www.bilibili.com/" : "https://www.bilibili.com/video/\(bvid)"
         guard let response = try? await PlatformHTTP.postForm(
             shareAdd, form: ["aid": String(aid), "csrf": csrf],
-            cookies: cookies, headers: ["User-Agent": ua, "Referer": "https://www.bilibili.com/"]
-        ) else { return -1 }
-        return response.int("code")
+            cookies: cookies,
+            headers: ["User-Agent": ua, "Referer": referer, "Origin": "https://www.bilibili.com"]
+        ) else { return ShareOutcome(message: "网络异常") }
+
+        // 403/412 是 B 站的风控挑战页（HTML），不是 JSON；重试只会让标记更重。
+        if response.status == 403 || response.status == 412 {
+            return ShareOutcome(blocked: true, message: "被 B 站风控拦截（HTTP \(response.status)）")
+        }
+        guard response.json != nil else { return ShareOutcome(message: "返回异常") }
+        let code = response.int("code")
+        let message = response.string("message")
+        switch code {
+        case 0:
+            return ShareOutcome(ok: true)
+        case 71000:
+            return ShareOutcome(ok: true, alreadyShared: true)
+        case -403, -412:
+            return ShareOutcome(blocked: true, message: "账号异常")
+        default:
+            if message.contains("账号异常") { return ShareOutcome(blocked: true, message: message) }
+            return ShareOutcome(message: message.isEmpty ? "code \(code)" : String(message.prefix(24)))
+        }
+    }
+
+    /// 给当前的 buvid3 补一份 B 站服务端的设备档案。
+    ///
+    /// 扫码登录只拿得到 passport 的凭据，buvid3 是后来从 finger/spi 拿的，
+    /// B 站没有它的档案；分享这类写接口会直接 -403。上报一次就长期复用，
+    /// 只在 buvid3 变了（重登 / 换指纹）后重新做。
+    static func ensureDeviceProfile(account: PlatformAccount, cookies: [String: String]) async {
+        guard let buvid3 = cookies["buvid3"], !buvid3.isEmpty else { return }
+        if BiliShareGuard.gaiaDone(account.id, buvid3: buvid3) { return }
+
+        let uuid = cookies["_uuid"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? (UUID().uuidString + String(Int(Date().timeIntervalSince1970)) + "infoc")
+        let payload = BilibiliGaia.payload(userAgent: ua, deviceUUID: uuid)
+        // 只带设备指纹这一撮，别把登录票据也塞进去。
+        var deviceCookies: [String: String] = [:]
+        for key in ["buvid3", "buvid4", "buvid_fp", "b_nut", "_uuid"] {
+            if let value = cookies[key], !value.isEmpty { deviceCookies[key] = value }
+        }
+        let body: String
+        if let data = try? JSONSerialization.data(withJSONObject: ["payload": payload]),
+           let text = String(data: data, encoding: .utf8) {
+            body = text
+        } else {
+            return
+        }
+        guard let response = try? await PlatformHTTP.postJSON(
+            BilibiliGaia.reportURL, body: body, cookies: deviceCookies,
+            headers: [
+                "User-Agent": ua,
+                "Referer": "https://www.bilibili.com/",
+                "Origin": "https://www.bilibili.com",
+                "Accept": "application/json, text/plain, */*",
+                "Content-Type": "application/json",
+            ]
+        ) else { return }
+        if response.int("code") == 0 {
+            BiliShareGuard.markGaia(account.id, buvid3: buvid3)
+        }
     }
 }
 

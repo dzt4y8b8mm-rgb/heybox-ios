@@ -320,6 +320,8 @@ struct AboutDetailView: View {
     // 夸克网盘：接口与签名口径来自上游的 quark 实现，算法源头是 magpie-kbot
     private let quarkRefURL = URL(string: "https://github.com/huututu939/heybox-checkin/blob/main/app/src/main/java/com/heybox/checkin/core/platform/quark/QuarkCrypto.kt")!
     private let quarkAlgorithmURL = URL(string: "https://github.com/nircikt/magpie-kbot")!
+    // B 站 Gaia 设备档案的字段口径（上游注释指认，只核对字段名）
+    private let biliApiDocURL = URL(string: "https://github.com/SocialSisterYi/bilibili-API-collect")!
 
     private var versionText: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -433,10 +435,16 @@ struct AboutDetailView: View {
                 } label: {
                     linkRow(icon: "key", title: "夸克签名算法来源", value: "magpie-kbot")
                 }
+
+                Button {
+                    openURL(biliApiDocURL)
+                } label: {
+                    linkRow(icon: "book", title: "B 站接口字段参考", value: "bilibili-API-collect")
+                }
             } header: {
                 Text("参考项目")
             } footer: {
-                Text("前两个是签到与协议实现（MIT 许可）。中间两个是界面规则：间距阶梯、字号下限、单一强调色、空态必须给下一步，以及「不要卡片套卡片」「不要大写的分组小标签」这类反模式清单；分别以 MIT 与 Apache-2.0 许可开源，只借鉴规则，没有复制代码。落到这个 App 的版本写在仓库根的 DESIGN.md。最后两个是夸克网盘的来源：实现路径照上游的 `core/platform/quark/`，`kps` / `sign` / `vcode` 的算法与密钥源头是 magpie-kbot（都是 MIT），Swift 实现由本项目自行编写，没有复制它们的代码。完整清单见仓库 NOTICE。")
+                Text("前两个是签到与协议实现（MIT 许可）。中间两个是界面规则：间距阶梯、字号下限、单一强调色、空态必须给下一步，以及「不要卡片套卡片」「不要大写的分组小标签」这类反模式清单；分别以 MIT 与 Apache-2.0 许可开源，只借鉴规则，没有复制代码。落到这个 App 的版本写在仓库根的 DESIGN.md。最后两个是夸克网盘的来源：实现路径照上游的 `core/platform/quark/`，`kps` / `sign` / `vcode` 的算法与密钥源头是 magpie-kbot（都是 MIT），Swift 实现由本项目自行编写，没有复制它们的代码。最后一个是 B 站设备档案的字段口径：字段名照上游 `BilibiliGaia.kt`，上游注释指认其说明来自这个文档仓库（未声明开源许可证，本项目只核对字段名，未复制代码或文档正文）。完整清单见仓库 NOTICE。")
             }
 
             Section {
