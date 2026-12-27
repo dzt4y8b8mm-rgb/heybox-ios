@@ -13,6 +13,9 @@ enum QuickCheckin {
     struct Failure: Sendable {
         var label: String
         var reason: String
+        /// 这次没跑（同账号已经在执行）——不是失败：
+        /// 不进「未完成」、不计分母、不触发锁屏实时活动，只在摘要里单独说一句。
+        var isSkip: Bool = false
     }
 
     /// 单个账号最多等多久。超过就先算未完成，不让它拖死整条指令。
@@ -91,7 +94,10 @@ enum QuickCheckin {
     /// 只有整轮跑完，才有资格收掉锁屏实时活动和今天的提醒。
     private static func report(_ failures: [Failure], total: Int, finalize: Bool) async -> String {
         let ordered = failures.sorted { $0.label < $1.label }
-        LogStore.info("quick", "执行结束：\(total) 个账号，未完成 \(ordered.count) 个")
+        // 被 in-flight 挡下的账号不算未完成：它们没跑，也没失败。
+        let unfinished = ordered.filter { !$0.isSkip }
+        let skippedOnes = ordered.filter { $0.isSkip }
+        LogStore.info("quick", "执行结束：\(total) 个账号，未完成 \(unfinished.count) 个，跳过 \(skippedOnes.count) 个")
 
         if ordered.isEmpty {
             if finalize {
@@ -101,16 +107,35 @@ enum QuickCheckin {
             return total == 1 ? "这个账号签到完成" : "全部签到完成"
         }
 
-        let lines = ordered.map { "· \($0.label)：\($0.reason)" }
+        var parts: [String] = []
+        if !unfinished.isEmpty {
+            parts.append("未完成 \(unfinished.count) 个：\n" + unfinished.map { "· \($0.label)：\($0.reason)" }.joined(separator: "\n"))
+        }
+        if !skippedOnes.isEmpty {
+            // 跳过只是「这次没轮到它跑」，不当作失败，所以不进上面那段。
+            parts.append("\(skippedOnes.count) 个正在执行，已跳过本次重复触发：\n" + skippedOnes.map { "· \($0.label)" }.joined(separator: "\n"))
+        }
+
         // 到点才在锁屏挂实时活动；白天跑完没完成只是记一笔，不打扰。
-        if finalize && MissedReminder.isDueNow {
+        // 只有真的未完成才挂，跳过的账号不参与——它们可能马上就跑完了。
+        if finalize && MissedReminder.isDueNow && !unfinished.isEmpty {
             await MissedActivityController.show(
-                remaining: ordered.count,
+                remaining: unfinished.count,
                 total: total,
-                items: ordered.map { "\($0.label)：\($0.reason)" }
+                items: unfinished.map { "\($0.label)：\($0.reason)" }
             )
         }
-        return "未完成 \(ordered.count) 个：\n" + lines.joined(separator: "\n")
+        // 有账号被跳过时先不收掉提醒：它还没跑完，收掉会让人以为全都好了。
+        if finalize && finishedEverything(unfinished: unfinished, skipped: skippedOnes) {
+            await MissedActivityController.end()
+            await ReminderScheduler.cancelToday()
+        }
+        return parts.joined(separator: "\n")
+    }
+
+    /// 真的全部完成：没有未完成，也没有被跳过的。
+    private static func finishedEverything(unfinished: [Failure], skipped: [Failure]) -> Bool {
+        unfinished.isEmpty && skipped.isEmpty
     }
 
     // MARK: - 单账号
@@ -122,7 +147,7 @@ enum QuickCheckin {
         }
         guard let outcome else { return nil }
         // 「已经在跑」不算失败，也不能写记录；摘要里会单独说明。
-        if outcome.skipped { return Failure(label: label, reason: outcome.message) }
+        if outcome.skipped { return Failure(label: label, reason: outcome.message, isSkip: true) }
         RecordStore.merge(outcome: outcome, account: account.id)
         if let reason = heyboxReason(outcome) {
             return Failure(label: label, reason: reason)
@@ -146,7 +171,7 @@ enum QuickCheckin {
         }
         guard let result else { return nil }
         // 「已经在跑」不算失败，也不能写记录。
-        if result.skipped { return Failure(label: label, reason: result.summary) }
+        if result.skipped { return Failure(label: label, reason: result.summary, isSkip: true) }
         if let reason = platformReason(result, account: account) {
             return Failure(label: label, reason: reason)
         }
