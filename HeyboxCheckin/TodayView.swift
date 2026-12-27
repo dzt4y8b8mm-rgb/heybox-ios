@@ -42,7 +42,7 @@ struct TodayView: View {
                             PlatformSectionTitle(platform: .heybox)
                             ForEach(accounts) { account in
                                 NavigationLink {
-                                    AccountDetailView(accountId: account.id)
+                                    AccountDetailView(accountId: account.id, fromToday: true)
                                 } label: {
                                     AccountRowCard(
                                         account: account,
@@ -62,7 +62,7 @@ struct TodayView: View {
                                 .padding(.top, 6)
                             ForEach(platformAccounts.filter { $0.platform == kind }) { account in
                                 NavigationLink {
-                                    PlatformDetailView(accountId: account.id)
+                                    PlatformDetailView(accountId: account.id, fromToday: true)
                                 } label: {
                                     PlatformAccountRow(
                                         account: account,

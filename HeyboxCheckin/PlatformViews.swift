@@ -379,6 +379,8 @@ struct PlatformDetailView: View {
     let accountId: String
     /// 「账号」页进来的可开关任务；首页（今天）进来的只读。
     var editable: Bool = false
+    /// 从首页（今天）的二级菜单进来时给右上角「执行」；从「账号」页进来不给。
+    var fromToday: Bool = false
 
     @EnvironmentObject private var state: AppState
 
@@ -388,6 +390,8 @@ struct PlatformDetailView: View {
     /// 只靠实时读它不会触发重绘，表现就是「点了开关没变色、分母也不动」。
     @State private var slots: Set<String> = []
     @State private var message: String?
+    /// 单账号执行中：按钮转圈并禁用，避免连点。
+    @State private var running = false
     /// 重新登录：选中的登录方式（非 nil 就弹登录页）与多方式时的选择框。
     @State private var reloginMethod: PlatformLoginMethod?
     @State private var showReloginPicker = false
@@ -445,6 +449,23 @@ struct PlatformDetailView: View {
                 HStack(spacing: 6) {
                     PlatformBadge(platform: platform, size: 22)
                     Text(platform.label).font(.headline)
+                }
+            }
+            if fromToday {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await runOnce() }
+                    } label: {
+                        if running {
+                            HStack(spacing: 5) {
+                                ProgressView().controlSize(.mini)
+                                Text("执行中").font(.subheadline)
+                            }
+                        } else {
+                            Text("执行").font(.subheadline.weight(.medium))
+                        }
+                    }
+                    .disabled(running || account == nil)
                 }
             }
         }
@@ -625,6 +646,32 @@ struct PlatformDetailView: View {
             bindings = []
             if !error.isCancellation { errorText = error.localizedDescription }
         }
+    }
+
+    // MARK: - 单账号执行（只有从今天页进来才有按钮）
+
+    private func runOnce() async {
+        guard let account else { return }
+        running = true
+        message = nil
+        let appState = state
+        // PlatformCheckinService.run 内部会 claim in-flight、写当天记录、写回续期凭据。
+        let result = await PlatformCheckinService.run(account) { accountId, slot, status in
+            Task { @MainActor in
+                appState.setStep(accountId, slot: slot, status: status)
+            }
+        }
+        reload()
+        if result.skipped {
+            // 别处正在跑这个号：不是失败，摘要在页面里说一句就够，不弹错误。
+            message = result.summary
+        } else if result.success {
+            message = result.summary
+        } else {
+            message = nil
+            errorText = result.summary
+        }
+        running = false
     }
 
     private func reload() {

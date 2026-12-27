@@ -9,6 +9,9 @@ struct AccountDetailView: View {
 
     let accountId: String
     var editable: Bool = false
+    /// 从首页（今天）的二级菜单进来时给右上角「执行」；从「账号」页进来不给
+    /// ——那里是调任务开关的地方，误触一次就整轮跑起来了。
+    var fromToday: Bool = false
 
     @EnvironmentObject private var state: AppState
 
@@ -17,6 +20,8 @@ struct AccountDetailView: View {
     /// 四个开关的状态放 @State：UserDefaults 不可观察，只实时读它不会触发重绘。
     @State private var enabledRaw: Set<String> = []
     @State private var message: String?
+    /// 单账号执行中：按钮转圈并禁用，避免连点。
+    @State private var running = false
     /// 重新登录（过期账号）
     @State private var showRelogin = false
     @State private var reloginNote: String?
@@ -81,6 +86,26 @@ struct AccountDetailView: View {
                     Text("小黑盒").font(.subheadline.weight(.medium))
                 }
             }
+            if fromToday {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // 不自带底色，交给系统 toolbar 的玻璃胶囊，避免白底套玻璃的双层观感。
+                    Button {
+                        run()
+                    } label: {
+                        if running {
+                            HStack(spacing: 5) {
+                                ProgressView().controlSize(.mini)
+                                Text("执行中")
+                            }
+                            .font(.subheadline.weight(.semibold))
+                        } else {
+                            Text("执行")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                    }
+                    .disabled(running || account == nil)
+                }
+            }
         }
         .onAppear {
             load()
@@ -122,6 +147,37 @@ struct AccountDetailView: View {
             Text(reloginNote ?? "")
         }
         .toolbar(.hidden, for: .tabBar)
+    }
+
+    // MARK: - 单账号执行（只有从今天页进来才有按钮）
+
+    private func run() {
+        guard let account else { return }
+        running = true
+        message = nil
+        state.prepareSteps(account.id, slots: TaskKind.allCases.map(\.rawValue))
+        let appState = state
+        Task {
+            let outcome = await CheckinService.run(accountId: account.id) { step in
+                Task { @MainActor in
+                    appState.setStep(account.id, slot: step.kind.rawValue, status: step.status)
+                }
+            }
+            RecordStore.merge(outcome: outcome, account: account.id)
+            records = RecordStore.all()
+            state.recordVersion += 1
+            await TodayRefresher.refresh(state, account: account)
+            if outcome.skipped {
+                // 别处正在跑这个号：不是失败，摘要在页面里说一句就够。
+                message = outcome.message
+            } else if outcome.ok {
+                message = outcome.message
+            } else {
+                message = nil
+                errorText = outcome.message
+            }
+            running = false
+        }
     }
 
     // MARK: - H 币
