@@ -236,9 +236,17 @@ enum PlatformAccountStore {
 
     private static let storeKey = "platform-accounts"
 
-    static func all() -> [PlatformAccount] {
-        guard let text = KeychainStore.read(account: storeKey),
-              let data = text.data(using: .utf8),
+    /// 串行队列：见 `AccountStore` 的说明。快捷指令并发跑多账号时会同时写这里，
+    /// 没有这把锁就是「后写的整段覆盖先写的」，一个账号的 cookie 直接消失。
+    private static let queue = DispatchQueue(label: "cn.heybox.store.platform-account")
+    /// 存储后端：生产是钥匙串，测试换 `MemoryBackend`。
+    static var backend: StoreBackend = KeychainBackend()
+
+    static func all() -> [PlatformAccount] { queue.sync { allLocked() } }
+
+    /// 无锁读：只允许在 `queue` 内部调用。
+    private static func allLocked() -> [PlatformAccount] {
+        guard let data = backend.read(storeKey),
               let list = try? JSONDecoder().decode([PlatformAccount].self, from: data) else {
             return []
         }
@@ -253,69 +261,75 @@ enum PlatformAccountStore {
         all().filter { $0.enabled }
     }
 
-    /// 返回 nil 表示钥匙串没写进去——调用方要弹窗，不能当成添加成功。
+    /// 返回 nil 表示没写进去——调用方要弹窗，不能当成添加成功。
     @discardableResult
     static func upsert(_ account: PlatformAccount) -> PlatformAccount? {
-        var list = all()
-        let index: Int
-        if let existing = list.firstIndex(where: { $0.id == account.id }) {
-            var merged = account
-            merged.addedAt = list[existing].addedAt
-            merged.enabled = list[existing].enabled
-            // 重新登录同一个账号时，备注名是用户自己起的，不能被登录返回的默认名冲掉。
-            merged.displayName = list[existing].displayName
-            list[existing] = merged
-            index = existing
-        } else {
-            list.append(account)
-            index = list.count - 1
+        queue.sync {
+            var list = allLocked()
+            let index: Int
+            if let existing = list.firstIndex(where: { $0.id == account.id }) {
+                var merged = account
+                merged.addedAt = list[existing].addedAt
+                merged.enabled = list[existing].enabled
+                // 重新登录同一个账号时，备注名是用户自己起的，不能被登录返回的默认名冲掉。
+                merged.displayName = list[existing].displayName
+                list[existing] = merged
+                index = existing
+            } else {
+                list.append(account)
+                index = list.count - 1
+            }
+            guard saveLocked(list) else { return nil }
+            return list[index]
         }
-        guard save(list) else { return nil }
-        return list[index]
     }
 
     @discardableResult
     static func setCookies(_ id: String, _ cookies: [String: String]) -> Bool {
-        var list = all()
-        guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
-        list[index].cookies = cookies
-        return save(list)
+        queue.sync {
+            var list = allLocked()
+            guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
+            list[index].cookies = cookies
+            return saveLocked(list)
+        }
     }
 
     @discardableResult
     static func setEnabled(_ id: String, _ enabled: Bool) -> Bool {
-        var list = all()
-        guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
-        list[index].enabled = enabled
-        return save(list)
+        queue.sync {
+            var list = allLocked()
+            guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
+            list[index].enabled = enabled
+            return saveLocked(list)
+        }
     }
 
     @discardableResult
     static func rename(_ id: String, _ name: String) -> Bool {
-        var list = all()
-        guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        list[index].displayName = trimmed.isEmpty
-            ? "\(list[index].platform.label) \(list[index].accountId)"
-            : trimmed
-        return save(list)
+        queue.sync {
+            var list = allLocked()
+            guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            list[index].displayName = trimmed.isEmpty
+                ? "\(list[index].platform.label) \(list[index].accountId)"
+                : trimmed
+            return saveLocked(list)
+        }
     }
 
     @discardableResult
     static func remove(_ id: String) -> Bool {
-        var list = all()
-        list.removeAll { $0.id == id }
-        return save(list)
+        queue.sync {
+            var list = allLocked()
+            list.removeAll { $0.id == id }
+            return saveLocked(list)
+        }
     }
 
-    private static func save(_ list: [PlatformAccount]) -> Bool {
-        guard let data = try? JSONEncoder().encode(list),
-              let text = String(data: data, encoding: .utf8) else { return false }
-        if case .failure(let error) = KeychainStore.write(text, account: storeKey) {
-            LogStore.error("keychain", "平台账号列表写入失败：\(error.localizedDescription)")
-            return false
-        }
-        return true
+    /// 无锁写：只允许在 `queue` 内部调用。
+    private static func saveLocked(_ list: [PlatformAccount]) -> Bool {
+        guard let data = try? JSONEncoder().encode(list) else { return false }
+        return backend.write(data, account: storeKey)
     }
 }
 
@@ -671,6 +685,12 @@ enum PlatformRecordStore {
     private static let key = "platform-day-records"
     private static let keepDays = 120
 
+    /// 串行队列：见 `AccountStore` 的说明。快捷指令并发跑多账号时会同时 merge，
+    /// 没有这把锁就是「后写的整段覆盖先写的」，一个账号当天的记录直接消失。
+    private static let queue = DispatchQueue(label: "cn.heybox.store.platform-record")
+    /// 存储后端：生产是 UserDefaults（和改造前一致），测试换 `MemoryBackend`。
+    static var backend: StoreBackend = UserDefaultsBackend()
+
     private static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -683,8 +703,11 @@ enum PlatformRecordStore {
         dayFormatter.string(from: date)
     }
 
-    static func all() -> [PlatformDailyRecord] {
-        guard let data = UserDefaults.standard.data(forKey: key),
+    static func all() -> [PlatformDailyRecord] { queue.sync { allLocked() } }
+
+    /// 无锁读：只允许在 `queue` 内部调用。
+    private static func allLocked() -> [PlatformDailyRecord] {
+        guard let data = backend.read(key),
               let list = try? JSONDecoder().decode([PlatformDailyRecord].self, from: data) else {
             return []
         }
@@ -703,52 +726,56 @@ enum PlatformRecordStore {
     /// 合并一次执行结果：完成的任务只增不减，摘要取最新一次。
     @discardableResult
     static func merge(_ result: PlatformRunResult, account: String) -> PlatformDailyRecord {
-        let day = todayKey()
-        var list = all()
-        var record = list.first { $0.account == account && $0.day == day } ?? PlatformDailyRecord(
-            account: account, day: day, tasks: [:], summary: "", balance: nil, updatedAt: Date()
-        )
+        queue.sync {
+            let day = todayKey()
+            var list = allLocked()
+            var record = list.first { $0.account == account && $0.day == day } ?? PlatformDailyRecord(
+                account: account, day: day, tasks: [:], summary: "", balance: nil, updatedAt: Date()
+            )
 
-        for (slot, state) in result.tasks where state == .finish {
-            record.tasks[slot] = PlatformTaskState.finish.rawValue
-        }
-        for (slot, state) in result.tasks where state == .skip {
-            if record.tasks[slot] != PlatformTaskState.finish.rawValue {
-                record.tasks[slot] = PlatformTaskState.skip.rawValue
+            for (slot, state) in result.tasks where state == .finish {
+                record.tasks[slot] = PlatformTaskState.finish.rawValue
             }
-        }
-        for (slot, state) in result.tasks where state == .executed {
-            if record.tasks[slot] != PlatformTaskState.finish.rawValue {
-                record.tasks[slot] = PlatformTaskState.executed.rawValue
+            for (slot, state) in result.tasks where state == .skip {
+                if record.tasks[slot] != PlatformTaskState.finish.rawValue {
+                    record.tasks[slot] = PlatformTaskState.skip.rawValue
+                }
             }
-        }
-        if !result.summary.isEmpty { record.summary = result.summary }
-        if let balance = result.balance { record.balance = balance }
-        for (key, value) in result.rewards { record.rewards[key] = value }
-        for (key, value) in result.labels where !value.isEmpty { record.labels[key] = value }
-        record.updatedAt = Date()
+            for (slot, state) in result.tasks where state == .executed {
+                if record.tasks[slot] != PlatformTaskState.finish.rawValue {
+                    record.tasks[slot] = PlatformTaskState.executed.rawValue
+                }
+            }
+            if !result.summary.isEmpty { record.summary = result.summary }
+            if let balance = result.balance { record.balance = balance }
+            for (key, value) in result.rewards { record.rewards[key] = value }
+            for (key, value) in result.labels where !value.isEmpty { record.labels[key] = value }
+            record.updatedAt = Date()
 
-        list.removeAll { $0.account == account && $0.day == day }
-        list.append(record)
+            list.removeAll { $0.account == account && $0.day == day }
+            list.append(record)
 
-        var trimmed = list.sorted { $0.day > $1.day }
-        if trimmed.count > keepDays * 4 { trimmed = Array(trimmed.prefix(keepDays * 4)) }
-        if let data = try? JSONEncoder().encode(trimmed) {
-            UserDefaults.standard.set(data, forKey: key)
+            var trimmed = list.sorted { $0.day > $1.day }
+            if trimmed.count > keepDays * 4 { trimmed = Array(trimmed.prefix(keepDays * 4)) }
+            if let data = try? JSONEncoder().encode(trimmed) {
+                _ = backend.write(data, account: key)
+            }
+            return record
         }
-        return record
     }
 
     /// 用户手动把某项任务打开：把今天这条记录里「不适用（跳过）」的旧判定撤掉，
     /// 否则界面上开着、分母里却还当它不存在，看起来就像开关没生效。
     static func clearSkip(account: String, slot: String) {
-        let day = todayKey()
-        var list = all()
-        guard let index = list.firstIndex(where: { $0.account == account && $0.day == day }) else { return }
-        guard list[index].tasks[slot] == PlatformTaskState.skip.rawValue else { return }
-        list[index].tasks.removeValue(forKey: slot)
-        if let data = try? JSONEncoder().encode(list) {
-            UserDefaults.standard.set(data, forKey: key)
+        queue.sync {
+            let day = todayKey()
+            var list = allLocked()
+            guard let index = list.firstIndex(where: { $0.account == account && $0.day == day }) else { return }
+            guard list[index].tasks[slot] == PlatformTaskState.skip.rawValue else { return }
+            list[index].tasks.removeValue(forKey: slot)
+            if let data = try? JSONEncoder().encode(list) {
+                _ = backend.write(data, account: key)
+            }
         }
     }
 

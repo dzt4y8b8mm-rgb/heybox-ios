@@ -49,12 +49,23 @@ enum AccountStore {
     private static let listAccount = "heybox-accounts"
     private static let legacyAccount = "heybox-config"
 
+    /// 串行队列：读和写都从这里过，保证「整段读—改—写」是原子的。
+    ///
+    /// 为什么不用 actor：这些 API 全是同步 static，调用点散在 SwiftUI body、AppIntents、
+    /// 后台 Task 几十处，改成 actor 要全线 async，回归风险远大于收益。
+    /// 队列只包 JSON 编解码 + 存储读写，单次毫秒级，主线程 sync 不会卡界面，也绝不放网络请求。
+    private static let queue = DispatchQueue(label: "cn.heybox.store.account")
+    /// 存储后端：生产是钥匙串，测试换 `MemoryBackend`。
+    static var backend: StoreBackend = KeychainBackend()
+
     // MARK: - 读
 
-    static func all() -> [StoredAccount] {
-        migrateLegacyIfNeeded()
-        guard let text = KeychainStore.read(account: listAccount),
-              let data = text.data(using: .utf8),
+    static func all() -> [StoredAccount] { queue.sync { allLocked() } }
+
+    /// 无锁读：只允许在 `queue` 内部调用，外面一律走 `all()`。
+    private static func allLocked() -> [StoredAccount] {
+        migrateLocked()
+        guard let data = backend.read(listAccount),
               var list = try? JSONDecoder().decode([StoredAccount].self, from: data) else {
             return []
         }
@@ -71,41 +82,47 @@ enum AccountStore {
     // MARK: - 写
 
     /// 新增或更新账号（同 ID 视为同一账号，只刷新凭据）。
-    /// 返回 nil 表示钥匙串没写进去——调用方要弹窗，不能当成添加成功。
+    /// 返回 nil 表示没写进去——调用方要弹窗，不能当成添加成功。
     @discardableResult
     static func upsert(_ config: HeyboxConfig, alias: String? = nil) -> StoredAccount? {
-        var list = all()
-        let id = config.session.heyboxId
-        let index: Int
+        queue.sync {
+            var list = allLocked()
+            let id = config.session.heyboxId
+            let index: Int
 
-        if let existing = list.firstIndex(where: { $0.id == id }) {
-            list[existing].config = config
-            if let alias, !alias.isEmpty { list[existing].alias = alias }
-            index = existing
-        } else {
-            let name = (alias?.isEmpty == false) ? alias! : defaultAlias(id)
-            list.append(StoredAccount(config: config, alias: name, addedAt: Date()))
-            index = list.count - 1
+            if let existing = list.firstIndex(where: { $0.id == id }) {
+                list[existing].config = config
+                if let alias, !alias.isEmpty { list[existing].alias = alias }
+                index = existing
+            } else {
+                let name = (alias?.isEmpty == false) ? alias! : defaultAlias(id)
+                list.append(StoredAccount(config: config, alias: name, addedAt: Date()))
+                index = list.count - 1
+            }
+
+            guard saveLocked(list) else { return nil }
+            return list[index]
         }
-
-        guard save(list) else { return nil }
-        return list[index]
     }
 
     @discardableResult
     static func remove(_ id: String) -> Bool {
-        var list = all()
-        list.removeAll { $0.id == id }
-        return save(list)
+        queue.sync {
+            var list = allLocked()
+            list.removeAll { $0.id == id }
+            return saveLocked(list)
+        }
     }
 
     /// 开 / 关某个账号是否参与签到任务。
     @discardableResult
     static func setEnabled(_ id: String, _ enabled: Bool) -> Bool {
-        var list = all()
-        guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
-        list[index].enabled = enabled
-        return save(list)
+        queue.sync {
+            var list = allLocked()
+            guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
+            list[index].enabled = enabled
+            return saveLocked(list)
+        }
     }
 
     /// 参与签到任务的账号，按添加顺序。快捷指令和多账号一键执行只用这一批。
@@ -115,11 +132,13 @@ enum AccountStore {
 
     @discardableResult
     static func rename(_ id: String, alias: String) -> Bool {
-        var list = all()
-        guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
-        let trimmed = alias.trimmingCharacters(in: .whitespacesAndNewlines)
-        list[index].alias = trimmed.isEmpty ? defaultAlias(id) : trimmed
-        return save(list)
+        queue.sync {
+            var list = allLocked()
+            guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
+            let trimmed = alias.trimmingCharacters(in: .whitespacesAndNewlines)
+            list[index].alias = trimmed.isEmpty ? defaultAlias(id) : trimmed
+            return saveLocked(list)
+        }
     }
 
     static func defaultAlias(_ heyboxId: String) -> String {
@@ -127,21 +146,17 @@ enum AccountStore {
         return "小黑盒 \(tail)"
     }
 
-    private static func save(_ list: [StoredAccount]) -> Bool {
-        guard let data = try? JSONEncoder().encode(list),
-              let text = String(data: data, encoding: .utf8) else { return false }
-        if case .failure(let error) = KeychainStore.write(text, account: listAccount) {
-            LogStore.error("keychain", "账号列表写入失败：\(error.localizedDescription)")
-            return false
-        }
-        return true
+    /// 无锁写：只允许在 `queue` 内部调用。
+    private static func saveLocked(_ list: [StoredAccount]) -> Bool {
+        guard let data = try? JSONEncoder().encode(list) else { return false }
+        return backend.write(data, account: listAccount)
     }
 
     /// 0.3.x 及更早版本只有一个账号，存在 heybox-config 里；升级后自动搬进列表。
-    private static func migrateLegacyIfNeeded() {
-        guard KeychainStore.read(account: listAccount) == nil,
-              let text = KeychainStore.read(account: legacyAccount),
-              let data = text.data(using: .utf8),
+    /// 无锁版本，只允许在 `queue` 内部调用（由 `allLocked()` 触发）。
+    private static func migrateLocked() {
+        guard backend.read(listAccount) == nil,
+              let data = backend.read(legacyAccount),
               let config = try? JSONDecoder().decode(HeyboxConfig.self, from: data) else {
             return
         }
@@ -150,7 +165,7 @@ enum AccountStore {
             alias: defaultAlias(config.session.heyboxId),
             addedAt: Date()
         )
-        guard save([account]) else { return }
-        KeychainStore.delete(account: legacyAccount)
+        guard saveLocked([account]) else { return }
+        backend.delete(legacyAccount)
     }
 }

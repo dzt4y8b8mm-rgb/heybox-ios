@@ -74,6 +74,12 @@ enum RecordStore {
     private static let key = "heybox-day-records"
     private static let keepDays = 120
 
+    /// 串行队列：见 `AccountStore` 的说明。快捷指令并发跑多账号时会同时 merge，
+    /// 没有这把锁就是「后写的整段覆盖先写的」。
+    private static let queue = DispatchQueue(label: "cn.heybox.store.record")
+    /// 存储后端：生产是 UserDefaults（和改造前一致），测试换 `MemoryBackend`。
+    static var backend: StoreBackend = UserDefaultsBackend()
+
     private static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -86,8 +92,11 @@ enum RecordStore {
         dayFormatter.string(from: date)
     }
 
-    static func all() -> [DayRecord] {
-        guard let data = UserDefaults.standard.data(forKey: key),
+    static func all() -> [DayRecord] { queue.sync { allLocked() } }
+
+    /// 无锁读：只允许在 `queue` 内部调用。
+    private static func allLocked() -> [DayRecord] {
+        guard let data = backend.read(key),
               let list = try? JSONDecoder().decode([DayRecord].self, from: data) else {
             return []
         }
@@ -98,53 +107,60 @@ enum RecordStore {
     /// 把一次执行结果合并进当天的记录。
     @discardableResult
     static func merge(outcome: CheckinOutcome, account: String) -> DayRecord {
-        let day = todayKey()
-        var list = all()
+        queue.sync {
+            let day = todayKey()
+            var list = allLocked()
 
-        var record = list.first { $0.account == account && $0.day == day } ?? DayRecord(
-            account: account,
-            day: day,
-            signDone: false,
-            postDone: false,
-            commentDone: false,
-            gameDone: false,
-            coin: 0,
-            exp: 0,
-            streak: 0,
-            message: "",
-            updatedAt: Date()
-        )
+            var record = list.first { $0.account == account && $0.day == day } ?? DayRecord(
+                account: account,
+                day: day,
+                signDone: false,
+                postDone: false,
+                commentDone: false,
+                gameDone: false,
+                coin: 0,
+                exp: 0,
+                streak: 0,
+                message: "",
+                updatedAt: Date()
+            )
 
-        for kind in TaskKind.allCases {
-            guard outcome.results[kind] == .done else { continue }
-            switch kind {
-            case .sign: record.signDone = true
-            case .sharePost: record.postDone = true
-            case .shareComment: record.commentDone = true
-            case .shareGame: record.gameDone = true
+            for kind in TaskKind.allCases {
+                guard outcome.results[kind] == .done else { continue }
+                switch kind {
+                case .sign: record.signDone = true
+                case .sharePost: record.postDone = true
+                case .shareComment: record.commentDone = true
+                case .shareGame: record.gameDone = true
+                }
             }
-        }
-        if outcome.coin != 0 { record.coin = outcome.coin }
-        if outcome.exp != 0 { record.exp = outcome.exp }
-        if outcome.streak != 0 { record.streak = outcome.streak }
-        record.message = outcome.message
-        record.updatedAt = Date()
+            if outcome.coin != 0 { record.coin = outcome.coin }
+            if outcome.exp != 0 { record.exp = outcome.exp }
+            if outcome.streak != 0 { record.streak = outcome.streak }
+            record.message = outcome.message
+            record.updatedAt = Date()
 
-        list.removeAll { $0.account == account && $0.day == day }
-        list.append(record)
-        save(list)
-        return record
+            list.removeAll { $0.account == account && $0.day == day }
+            list.append(record)
+            saveLocked(list)
+            return record
+        }
     }
 
     static func save(_ list: [DayRecord]) {
+        queue.sync { saveLocked(list) }
+    }
+
+    /// 无锁写：只允许在 `queue` 内部调用。
+    private static func saveLocked(_ list: [DayRecord]) {
         var trimmed = list.sorted { $0.day > $1.day }
         if trimmed.count > keepDays { trimmed = Array(trimmed.prefix(keepDays)) }
         if let data = try? JSONEncoder().encode(trimmed) {
-            UserDefaults.standard.set(data, forKey: key)
+            _ = backend.write(data, account: key)
         }
     }
 
     static func clear() {
-        UserDefaults.standard.removeObject(forKey: key)
+        backend.delete(key)
     }
 }
