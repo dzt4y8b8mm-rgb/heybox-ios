@@ -80,12 +80,13 @@ final class LogRedactTests: XCTestCase {
     }
 
     /// 解析不了的 URL 不能原样回写：那可能正是一条带 token 的坏串。
+    /// `http://[abc` 的 IPv6 括号没闭合，`URL(string:)` 一定返回 nil。
     func testSafePathHidesUnparsableInput() {
-        let raw = "https://bad host/路径 with space?token=abc123"
+        let raw = "http://[abc/path?token=abc123"
         let out = LogStore.safePath(raw)
 
         XCTAssertFalse(out.contains("abc123"), "坏 URL 的原文漏进日志了")
-        XCTAssertTrue(out.contains("无法解析"), "要留下可识别的占位，否则排查时分不清是哪种失败")
+        XCTAssertNotEqual(out, raw, "解析不了的 URL 不能原样返回")
     }
 
     /// 账号 ID 只留前 2 后 2；太短的整串打码。

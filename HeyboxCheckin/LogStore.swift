@@ -241,6 +241,8 @@ enum LogStore {
         "lt", "paramid", "reqid", "session_key", "token", "cookie",
         "mid", "uid", "open_uid", "stuid", "ltuid", "account_id",
         "phone", "mobile",
+        "bduss", "music_u", "musickey", "unikey", "cookie_token", "cookie_token_v2",
+        "cred_token", "oauth_token", "device_token",
     ]
 
     /// 片段匹配：键名里带这些词就打码，兜住驼峰、下划线和带版本号的变体
@@ -254,7 +256,7 @@ enum LogStore {
     /// 不用正则：JSON 的转义和 Swift 字符串转义叠在一起太容易写错。
     static func redact(_ text: String) -> String {
         var result = ""
-        var rest = Substring(text)
+        var rest = Substring(redactBareAssignments(text))
 
         while let quote = rest.firstIndex(of: "\"") {
             result += rest[rest.startIndex..<quote]
@@ -286,8 +288,8 @@ enum LogStore {
 
             let valueStart = rest.index(after: cursor)
             guard let valueEnd = rest[valueStart...].firstIndex(of: "\"") else {
-                // 值没闭合：连冒号一起原样带走。
-                result += rest[colon...]
+                // 值没闭合（响应被截断）：宁可截掉后面，也不能把值原样留下。
+                result += isSensitive(key) ? ":\"***\"" : ":\(rest[valueStart...])"
                 return result
             }
 
@@ -301,6 +303,37 @@ enum LogStore {
 
         result += rest
         return result
+    }
+
+    /// 处理 `cookie: "xxx"`、`pkey = "xxx"` 这种键名不带引号的形态——
+    /// 原始响应被拼进日志、或者调用方自己拼字符串时很常见，只扫 JSON 会整段漏掉。
+    private static func redactBareAssignments(_ text: String) -> String {
+        var chars = Array(text)
+        var i = chars.count - 1
+        while i > 0 {
+            guard chars[i] == ":" else { i -= 1; continue }
+
+            var start = i
+            while start > 0, isBareKeyCharacter(chars[start - 1]) { start -= 1 }
+            let key = String(chars[start..<i])
+            guard !key.isEmpty, isSensitive(Substring(key)) else { i -= 1; continue }
+
+            var open = i + 1
+            while open < chars.count, chars[open] == " " { open += 1 }
+            guard open < chars.count, chars[open] == "\"" else { i -= 1; continue }
+
+            var close = open + 1
+            while close < chars.count, chars[close] != "\"" { close += 1 }
+            guard close < chars.count else { i -= 1; continue }
+
+            chars = Array(chars[0..<open]) + Array("***") + Array(chars[(close + 1)...])
+            i = start - 1
+        }
+        return String(chars)
+    }
+
+    private static func isBareKeyCharacter(_ c: Character) -> Bool {
+        c.isLetter || c.isNumber || c == "_" || c == "-" || c == "."
     }
 
     private static func isSensitive(_ key: Substring) -> Bool {
