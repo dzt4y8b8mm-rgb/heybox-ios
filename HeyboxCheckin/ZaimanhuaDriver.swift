@@ -185,7 +185,7 @@ struct ZaimanhuaDriver: PlatformDriver {
     /// `addinfo` → 四个字段。少于 4 段直接判为无效。
     static func parseAddInfo(_ raw: String) -> AddInfo? {
         let decoded = raw.removingPercentEncoding ?? raw
-        let parts = decoded.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        let parts = decoded.split(separator: "|", omittingEmptySubsequences: false).map { String($0) }
         guard parts.count >= 4 else { return nil }
         let token = firstNonEmpty([parts.count > 6 ? parts[6] : nil, firstJWT(in: decoded)])
         return AddInfo(
@@ -199,7 +199,8 @@ struct ZaimanhuaDriver: PlatformDriver {
     /// 解析接口信封。`errno` 与 `code` 两种键都认（Web 域回的是 `code`）。
     static func envelope(from body: String?) -> Envelope {
         guard let body, let json = dictionary(from: body) else { return .empty }
-        let errno = intValue(json["errno"]) ?? intValue(json["code"])
+        // intValue 返回 Int64，信封里的 errno 用 Int 存（与其它 driver 口径一致）。
+        let errno = (intValue(json["errno"]) ?? intValue(json["code"])).map { Int($0) }
         let message = (rawText(json["errmsg"]) ?? rawText(json["message"]) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let session = errno == errnoSession || isSessionMessage(message)
@@ -436,7 +437,8 @@ struct ZaimanhuaDriver: PlatformDriver {
         let sign = Self.signOutcome(signEnv)
         if sign.errno != 0 && sign.errno != 1 && !sign.already {
             onStep?("checkin", .failed)
-            let text = sign.message.isEmpty ? "签到失败（errno \(sign.errno.map(String.init) ?? "?")）" : sign.message
+            let code = sign.errno.map { String($0) } ?? "?"
+            let text = sign.message.isEmpty ? "签到失败（errno \(code)）" : sign.message
             return PlatformRunResult.failure(text)
         }
 
