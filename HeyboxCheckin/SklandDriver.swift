@@ -142,8 +142,14 @@ struct SklandDriver: PlatformDriver {
             }
             let oauth = JsonText.string(tokenJson["data"] as? [String: Any] ?? [:], "token") ?? ""
             guard !oauth.isEmpty else { return .failed("森空岛没有返回 OAuth Token") }
-            guard let cred = await exchangeCred(oauth: oauth) else {
+            let cred: Cred
+            switch await exchangeCred(oauth: oauth) {
+            case .ok(let fresh):
+                cred = fresh
+            case .rejected:
                 return .failed("获取森空岛凭据失败")
+            case .unreachable(let reason):
+                return .failed("获取森空岛凭据失败：\(reason)")
             }
             let cookies = ["cred": cred.cred, "token": cred.signToken, "oauth_token": oauth]
             let roles = (try? await fetchBindings(cred: cred.cred, token: cred.signToken)) ?? []
@@ -162,33 +168,57 @@ struct SklandDriver: PlatformDriver {
         var userId: String?
     }
 
+    /// 换证结果。网络问不到和服务端明确拒绝必须分开：前者只是这一趟没成功，
+    /// 账号还是好的；后者才是真的掉登录（照上游 `SklandClient` 的 FailureKind 口径）。
+    enum CredResult {
+        case ok(Cred)
+        /// 服务端明确拒绝：这张 oauth 换不出东西，需要重新扫码。
+        case rejected
+        /// 暂时问不到（网络不通、5xx、429），过一会儿还能再试。
+        case unreachable(String)
+    }
+
     /// OAuth token → 授权码 → cred + 签名 token。扫码登录和 cred 过期后自动续期走同一条链路。
-    static func exchangeCred(oauth: String) async -> Cred? {
+    static func exchangeCred(oauth: String) async -> CredResult {
+        let grantResponse: PlatformHTTP.Response
         do {
-            let grantResponse = try await PlatformHTTP.postJSON(
+            grantResponse = try await PlatformHTTP.postJSON(
                 grantURL,
                 body: "{\"appCode\":\"\(appCode)\",\"token\":\"\(oauth)\",\"type\":0}",
                 headers: hypergryphHeaders()
             )
-            guard let grantJson = grantResponse.json, JsonText.int(grantJson, "status") == 0,
-                  let code = JsonText.string(grantJson["data"] as? [String: Any] ?? [:], "code"), !code.isEmpty else {
-                return nil
-            }
-            let credResponse = try await PlatformHTTP.postJSON(
+        } catch {
+            LogStore.warn("skland", "换证请求失败（网络）：\(error.localizedDescription)")
+            return .unreachable(error.localizedDescription)
+        }
+        if grantResponse.status == 429 || (500..<600).contains(grantResponse.status) {
+            return .unreachable("HTTP \(grantResponse.status)")
+        }
+        guard let grantJson = grantResponse.json, JsonText.int(grantJson, "status") == 0,
+              let code = JsonText.string(grantJson["data"] as? [String: Any] ?? [:], "code"), !code.isEmpty else {
+            return .rejected
+        }
+
+        let credResponse: PlatformHTTP.Response
+        do {
+            credResponse = try await PlatformHTTP.postJSON(
                 credURL,
                 body: "{\"code\":\"\(code)\",\"kind\":1}",
                 headers: credHeaders()
             )
-            guard let credJson = credResponse.json, JsonText.int(credJson, "code") == 0,
-                  let data = credJson["data"] as? [String: Any],
-                  let cred = JsonText.string(data, "cred"), let signToken = JsonText.string(data, "token") else {
-                return nil
-            }
-            return Cred(cred: cred, signToken: signToken, userId: JsonText.string(data, "userId"))
         } catch {
-            LogStore.warn("skland", "换证失败：\(error.localizedDescription)")
-            return nil
+            LogStore.warn("skland", "换 cred 请求失败（网络）：\(error.localizedDescription)")
+            return .unreachable(error.localizedDescription)
         }
+        if credResponse.status == 429 || (500..<600).contains(credResponse.status) {
+            return .unreachable("HTTP \(credResponse.status)")
+        }
+        guard let credJson = credResponse.json, JsonText.int(credJson, "code") == 0,
+              let data = credJson["data"] as? [String: Any],
+              let cred = JsonText.string(data, "cred"), let signToken = JsonText.string(data, "token") else {
+            return .rejected
+        }
+        return .ok(Cred(cred: cred, signToken: signToken, userId: JsonText.string(data, "userId")))
     }
 
     // MARK: - 日常
@@ -203,7 +233,16 @@ struct SklandDriver: PlatformDriver {
         guard first.sessionExpired, let oauth = account.cookies["oauth_token"], !oauth.isEmpty else {
             return first
         }
-        guard let fresh = await Self.exchangeCred(oauth: oauth) else { return first }
+        let fresh: Cred
+        switch await Self.exchangeCred(oauth: oauth) {
+        case .ok(let cred):
+            fresh = cred
+        case .rejected:
+            return first
+        case .unreachable(let reason):
+            // 只是这一趟没换到（网络 / 服务端），别标成登录过期逼用户重扫
+            return PlatformRunResult.failure("刷新森空岛凭据失败：\(reason)")
+        }
         LogStore.info("skland", "cred 过期，用 OAuth token 换到新凭据")
         var cookies = account.cookies
         cookies["cred"] = fresh.cred
@@ -331,9 +370,17 @@ struct SklandDriver: PlatformDriver {
             _ = try await fetchBindings(cred: cred, token: token)
             return ProbeOutcome(.ok)
         } catch SklandError.sessionExpired {
-            guard let oauth = cookies["oauth_token"], !oauth.isEmpty,
-                  let fresh = await exchangeCred(oauth: oauth) else {
+            guard let oauth = cookies["oauth_token"], !oauth.isEmpty else {
                 return ProbeOutcome(.expired)
+            }
+            let fresh: Cred
+            switch await exchangeCred(oauth: oauth) {
+            case .ok(let cred):
+                fresh = cred
+            case .rejected:
+                return ProbeOutcome(.expired)
+            case .unreachable(let reason):
+                return ProbeOutcome(.failed("刷新失败：\(reason)"))
             }
             var next = cookies
             next["cred"] = fresh.cred
@@ -430,7 +477,7 @@ struct SklandDriver: PlatformDriver {
         } catch SklandError.sessionExpired {
             // cred 两小时就过期：拿 oauth_token 换一张再读一次
             if let oauth = cookies["oauth_token"], !oauth.isEmpty,
-               let fresh = await exchangeCred(oauth: oauth) {
+               case .ok(let fresh) = await exchangeCred(oauth: oauth) {
                 return reports(try await fetchBindings(cred: fresh.cred, token: fresh.signToken))
             }
             throw SklandError.sessionExpired
