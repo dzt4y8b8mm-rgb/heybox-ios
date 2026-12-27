@@ -146,6 +146,7 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 | `MissedActivityController.swift` | 实时活动的 start / update / end |
 | `HeyboxWidget/` | 锁屏卡片与灵动岛界面 |
 | `LogStore.swift` | 运行日志、脱敏、按天清理 |
+| `HeyboxCheckinTests/` | 单元测试：签名黄金向量、日志脱敏、记录合并、完成度分母、版本比较、错误文案 |
 
 ### 1. 小黑盒的请求签名
 
@@ -311,6 +312,8 @@ iOS 不允许 App 在后台准点醒来，但**允许提前预约未来的本地
 
 推 `main` 自动触发 `.github/workflows/build-ipa.yml`，在 `macos-15-intel` 上出未签名 IPA，产物名 `HeyboxCheckin-ipa-macos-15-intel.zip`。
 
+这条 workflow **先跑单元测试再打包**：`xcodegen generate` 之后先 `xcodebuild test` 到模拟器上，测试红了就直接结束，不会产出 IPA（测试日志同样作为产物上传）。机型不写死，从 `xcrun simctl` 里挑第一个可用的 iPhone 模拟器。
+
 ### 本地（macOS）
 
 需要 Xcode + [xcodegen](https://github.com/yonaskolb/XcodeGen)：
@@ -320,6 +323,15 @@ xcodegen generate
 xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
   -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
 ```
+
+改完代码先跑测试（就是 CI 上那一步）：
+
+```bash
+xcodebuild test -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
+  -destination 'platform=iOS Simulator,name=iPhone 16'
+```
+
+测试用 App 当 test host（`@testable import`），所以测的就是真机上跑的那份代码。签名黄金向量直接从仓库里的 `HeyboxCheckin/Resources/vectors.json` 读，不依赖 App bundle。
 
 ---
 
@@ -373,6 +385,7 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 
 - **功能一改，README 同版本跟上**：新增平台、换登录方式、删掉某个入口、调整完成度算法，都在同一个提交里改这一篇，不留「已经是这样了，介绍还写着上一版」的段落。
 - 版本号只来自 `project.yml`，每个版本在 [CHANGELOG.md](CHANGELOG.md) 留一条，Release 说明与 CHANGELOG 对得上。
+- **动这六块先看测试**：请求签名、日志脱敏、记录合并、完成度分母、版本比较、错误文案都有单测锁着（`HeyboxCheckinTests/`）。改坏了本地 `xcodebuild test` 就会红，CI 也不会出包。
 
 ---
 

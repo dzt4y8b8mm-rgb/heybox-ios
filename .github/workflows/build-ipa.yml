@@ -53,6 +53,49 @@ jobs:
       - name: 生成 Xcode 工程
         run: xcodegen generate
 
+      # 先测后打包：这一步红了就不会进打包步骤，也就没有 IPA 产物。
+      - name: 单元测试
+        run: |
+          set -e
+          # 机型名在不同 Xcode 版本里会变（iPhone 16 / 17 不一定都有），
+          # 所以从 simctl 里挑第一个可用的 iPhone 模拟器，按 UDID 指定，别写死机型。
+          DEST_ID=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | grep -oE "[0-9A-F-]{36}" || true)
+          if [ -z "$DEST_ID" ]; then
+            echo "---- 没有可用的 iPhone 模拟器，当前清单 ----"
+            xcrun simctl list devices available
+            echo "::error::这台 runner 上没有可用的 iPhone 模拟器"
+            exit 1
+          fi
+          echo "测试模拟器：$DEST_ID"
+
+          set +e
+          xcodebuild test \
+            -project HeyboxCheckin.xcodeproj \
+            -scheme HeyboxCheckin \
+            -destination "platform=iOS Simulator,id=$DEST_ID" \
+            -derivedDataPath test-build \
+            > test.log 2>&1
+          STATUS=$?
+          set -e
+
+          echo "---- 测试摘要 ----"
+          grep -E "Test Suite|Test Case.*(passed|failed)|Executed .* tests|error:" test.log | tail -40 || true
+
+          if [ $STATUS -ne 0 ]; then
+            echo "---- 测试失败，末尾日志 ----"
+            tail -300 test.log
+            exit $STATUS
+          fi
+          echo "---- 测试通过 ----"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-log-${{ matrix.runner }}
+          path: test.log
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: 编译（禁用签名）
         run: |
           set -o pipefail

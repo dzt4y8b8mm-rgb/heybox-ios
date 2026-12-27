@@ -14,6 +14,11 @@ settings:
     # 之前扩展写死 1，构建日志一直报 CFBundleVersion 不一致的警告。
     MARKETING_VERSION: "0.24.3"
     CURRENT_PROJECT_VERSION: "109"
+  configs:
+    # 测试 target 用 @testable import 读 App 内部类型，Debug 必须开 testability。
+    # 不写这一行时默认是 NO，CI 上会报「module was not compiled for testing」。
+    Debug:
+      ENABLE_TESTABILITY: "YES"
 
 targets:
   HeyboxCheckin:
@@ -63,7 +68,9 @@ targets:
         ENABLE_BITCODE: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     scheme:
-      testTargets: []
+      # 测试跑在打包之前（见 .github/workflows/build-ipa.yml），测试红就不出 IPA。
+      testTargets:
+        - HeyboxCheckinTests
       gatherCoverageData: false
 
   HeyboxWidget:
@@ -90,4 +97,23 @@ targets:
         CODE_SIGNING_REQUIRED: "NO"
         CODE_SIGN_IDENTITY: ""
         SKIP_INSTALL: "YES"
+        ENABLE_BITCODE: "NO"
+
+  HeyboxCheckinTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: HeyboxCheckinTests
+    dependencies:
+      - target: HeyboxCheckin
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.heybox.checkin.tests
+        # 用 App 当 test host，测的就是真机上跑的那份代码（@testable import 需要它）。
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/HeyboxCheckin.app/HeyboxCheckin"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        GENERATE_INFOPLIST_FILE: "YES"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
         ENABLE_BITCODE: "NO"
