@@ -60,19 +60,19 @@ struct SonkwoDriver: PlatformDriver {
         guard jar["access_token"]?.isEmpty == false else {
             return PlatformRunResult(success: false, summary: "", tasks: ["clock_in": .waiting],
                                      rewards: [:], labels: [:], balance: nil,
-                                     error: "杉果登录已过期，请重新登录", sessionExpired: true)
+                                     error: "杉果登录已过期，请重新登录", errorKind: .sessionExpired)
         }
 
         func failure(_ message: String) -> PlatformRunResult {
             PlatformRunResult(success: false, summary: "", tasks: ["clock_in": .waiting],
                               rewards: [:], labels: [:], balance: nil,
-                              error: message, sessionExpired: false,
+                              error: message, errorKind: .unknown,
                               refreshedCookies: refreshed)
         }
         func expired() -> PlatformRunResult {
             PlatformRunResult(success: false, summary: "", tasks: ["clock_in": .waiting],
                               rewards: [:], labels: [:], balance: nil,
-                              error: "杉果登录已过期，请重新登录", sessionExpired: true,
+                              error: "杉果登录已过期，请重新登录", errorKind: .sessionExpired,
                               refreshedCookies: refreshed)
         }
 
@@ -130,7 +130,7 @@ struct SonkwoDriver: PlatformDriver {
             return PlatformRunResult(success: true, summary: "杉果 今日已签到",
                                      tasks: ["clock_in": .finish],
                                      rewards: ["signed": 1], labels: [:], balance: nil,
-                                     error: nil, sessionExpired: false, refreshedCookies: refreshed)
+                                     error: nil, refreshedCookies: refreshed)
         }
 
         var score: Int64 = 0
@@ -141,7 +141,7 @@ struct SonkwoDriver: PlatformDriver {
             return PlatformRunResult(success: true, summary: "杉果 今日已签到",
                                      tasks: ["clock_in": .finish],
                                      rewards: ["signed": 1], labels: [:], balance: nil,
-                                     error: nil, sessionExpired: false, refreshedCookies: refreshed)
+                                     error: nil, refreshedCookies: refreshed)
         } catch SonkwoError.sessionExpired {
             switch await Self.refresh(jar) {
             case .ok(let next):
@@ -154,7 +154,7 @@ struct SonkwoDriver: PlatformDriver {
                     return PlatformRunResult(success: true, summary: "杉果 今日已签到",
                                              tasks: ["clock_in": .finish],
                                              rewards: ["signed": 1], labels: [:], balance: nil,
-                                             error: nil, sessionExpired: false, refreshedCookies: refreshed)
+                                             error: nil, refreshedCookies: refreshed)
                 } catch {
                     onStep?("clock_in", .failed)
                     return failure("签到失败：\(error.localizedDescription)")
@@ -179,7 +179,7 @@ struct SonkwoDriver: PlatformDriver {
                                  summary: score > 0 ? "杉果 果豆 +\(score)" : "杉果 签到成功",
                                  tasks: ["clock_in": .finish],
                                  rewards: rewards, labels: [:], balance: nil,
-                                 error: nil, sessionExpired: false, refreshedCookies: refreshed)
+                                 error: nil, refreshedCookies: refreshed)
     }
 
     // MARK: - 探测

@@ -364,14 +364,27 @@ struct PlatformRunResult {
     var labels: [String: String] = [:]
     var balance: Int64? = nil
     var error: String? = nil
-    var sessionExpired: Bool = false
+    /// 失败分类，见 `FailureKind`。为 nil 表示这次不是失败（成功，或被 in-flight 挡下）。
+    var errorKind: FailureKind? = nil
+    /// 凭据失效：**只能由 `errorKind` 推导，不再是一个可以独立写错的布尔。**
+    ///
+    /// 以前它是独立字段，各处 `failure(..., expired: true)` 自己记，于是「断网误判成登录过期」
+    /// 反复出现。现在只有 `.sessionExpired` 能让它为 true。
+    var sessionExpired: Bool { errorKind == .sessionExpired }
     var refreshedCookies: [String: String]? = nil
     /// 这次根本没跑：同一个账号已经有一份执行在跑，被 `Inflight` 挡下了。
     /// 调用方看到它**不能记失败、不能 merge 记录**。
     var skipped: Bool = false
 
+    /// 带分类的失败。第一批起新代码都走这个。
+    static func failure(_ message: String, kind: FailureKind) -> PlatformRunResult {
+        PlatformRunResult(success: false, summary: message, error: message, errorKind: kind)
+    }
+
+    /// 旧签名：过渡期兼容，`expired: true` 等价 `.sessionExpired`，否则 `.unknown`。
+    /// 第一批会逐平台换成 `failure(_:kind:)`；换完后 driver 里不应再出现 `expired: true`。
     static func failure(_ message: String, expired: Bool = false) -> PlatformRunResult {
-        PlatformRunResult(success: false, summary: message, error: message, sessionExpired: expired)
+        failure(message, kind: expired ? .sessionExpired : .unknown)
     }
 
     /// 同账号已有执行在跑：不是失败，是「这次没跑」。

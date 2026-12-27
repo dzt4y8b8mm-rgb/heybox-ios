@@ -353,7 +353,6 @@ struct SklandDriver: PlatformDriver {
                                  labels: labels,
                                  balance: nil,
                                  error: nil,
-                                 sessionExpired: false,
                                  refreshedCookies: nil)
     }
 

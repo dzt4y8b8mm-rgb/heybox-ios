@@ -486,7 +486,6 @@ struct ZaimanhuaDriver: PlatformDriver {
             labels: [:],
             balance: nil,
             error: nil,
-            sessionExpired: false,
             refreshedCookies: nil
         )
     }

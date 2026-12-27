@@ -200,7 +200,6 @@ struct SmzdmDriver: PlatformDriver {
                                  labels: [:],
                                  balance: hasGold ? gold : nil,
                                  error: nil,
-                                 sessionExpired: false,
                                  refreshedCookies: refreshed)
     }
 

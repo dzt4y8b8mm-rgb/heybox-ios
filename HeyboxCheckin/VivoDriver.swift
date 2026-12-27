@@ -240,7 +240,6 @@ struct VivoDriver: PlatformDriver {
             labels: [:],
             balance: nil,
             error: nil,
-            sessionExpired: false,
             refreshedCookies: Self.merged(base, response.cookies)
         )
     }

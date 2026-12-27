@@ -282,7 +282,6 @@ struct Cloud189Driver: PlatformDriver {
                                  labels: [:],
                                  balance: capacity,
                                  error: nil,
-                                 sessionExpired: false,
                                  refreshedCookies: latest)
     }
 

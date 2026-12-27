@@ -203,7 +203,6 @@ struct NeteaseDriver: PlatformDriver {
                                  labels: [:],
                                  balance: nil,
                                  error: anySuccess ? nil : summary,
-                                 sessionExpired: false,
                                  refreshedCookies: refreshed)
     }
 }

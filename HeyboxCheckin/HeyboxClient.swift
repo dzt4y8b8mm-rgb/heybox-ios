@@ -312,3 +312,31 @@ extension CharacterSet {
         return set
     }()
 }
+
+// MARK: - 失败分类
+
+extension HeyboxError {
+    /// 小黑盒的错误 → 统一失败分类。
+    ///
+    /// 这里**只看错误本身**（状态码 / 接口 status / 文案关键字），不看调用方拼好的 summary，
+    /// 避免「靠中文猜原因」那套又回来。
+    var failureKind: FailureKind {
+        switch self {
+        case .sessionExpired, .deviceTokenInvalid:
+            return .sessionExpired
+        case let .http(code, _):
+            return FailureKind.fromHTTPStatus(code)
+        case let .api(_, status, msg):
+            if status == "show_captcha" { return .captcha }
+            if msg.contains("验证码") { return .captcha }
+            if msg.contains("频繁") || msg.contains("次数") { return .rateLimited }
+            return .serverChanged
+        case .network:
+            return .network
+        case .response:
+            return .serverChanged
+        case .crypto, .input:
+            return .unknown
+        }
+    }
+}

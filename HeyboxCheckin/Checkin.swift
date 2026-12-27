@@ -28,9 +28,18 @@ struct CheckinOutcome {
     /// 这次根本没跑：同一个账号已经有一份执行在跑，被 `Inflight` 挡下了。
     /// 调用方看到它**不能记失败、不能 merge 记录**，否则一次重复点会把当天记录写坏。
     var skipped: Bool = false
+    /// 失败分类，见 `FailureKind`。nil 表示不是失败。与 `PlatformRunResult.errorKind` 同一套口径，
+    /// 小黑盒不能因为不走 `PlatformRunResult` 就漏在分类之外。
+    var errorKind: FailureKind?
+
+    static func failure(_ text: String, kind: FailureKind) -> CheckinOutcome {
+        var outcome = CheckinOutcome(ok: false, message: text)
+        outcome.errorKind = kind
+        return outcome
+    }
 
     static func failure(_ text: String) -> CheckinOutcome {
-        CheckinOutcome(ok: false, message: text)
+        failure(text, kind: .unknown)
     }
 
     static func alreadyRunning(_ display: String) -> CheckinOutcome {
@@ -176,16 +185,19 @@ enum CheckinService {
             return outcome
         } catch let error as HeyboxError {
             LogStore.error("checkin", "\(LogStore.maskId(account)) 中断：\(error.localizedDescription)")
+            // 分类由 `HeyboxError.failureKind` 唯一决定，文案只管给人看，不再参与判因。
+            // 注意：这里原来「登录已过期」没带 `expired: true`，等于过期了却不给重登入口，
+            // 全靠探测那条路兜；现在归类到 `.sessionExpired`，重登入口稳定出现。
             switch error {
             case .sessionExpired:
-                return .failure("登录已过期，请在 App 里重新登录")
+                return .failure("登录已过期，请在 App 里重新登录", kind: error.failureKind)
             case .deviceTokenInvalid:
-                return .failure("设备令牌失效，请在 App 里重新登录")
+                return .failure("设备令牌失效，请在 App 里重新登录", kind: error.failureKind)
             default:
-                return .failure(error.localizedDescription)
+                return .failure(error.localizedDescription, kind: error.failureKind)
             }
         } catch {
-            return .failure(error.localizedDescription)
+            return .failure(error.localizedDescription, kind: FailureKind.from(error))
         }
     }
 

@@ -427,7 +427,7 @@ struct QuarkDriver: PlatformDriver {
             return PlatformRunResult(success: true, summary: summary, tasks: ["sign": .finish],
                                      rewards: rewards, labels: [:],
                                      balance: capacityMb > 0 ? capacityMb : nil,
-                                     error: nil, sessionExpired: false,
+                                     error: nil,
                                      refreshedCookies: Self.cookieBag(creds))
         }
 
@@ -466,7 +466,7 @@ struct QuarkDriver: PlatformDriver {
         return PlatformRunResult(success: true, summary: summary, tasks: ["sign": .finish],
                                  rewards: rewards, labels: [:],
                                  balance: capacityMb > 0 ? capacityMb : nil,
-                                 error: nil, sessionExpired: false,
+                                 error: nil,
                                  refreshedCookies: Self.cookieBag(creds))
     }
 }
