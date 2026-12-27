@@ -15,10 +15,14 @@ struct TodayView: View {
     @State private var running = false
     @State private var showAdd = false
     @State private var pendingAdded: String?
-    @State private var addedName: String?
+    /// 今天页只有一个弹窗出口：加号成功、或者一键执行时有人被挡下，都走它。
+    /// SwiftUI 同一个视图上挂多个 `.alert` 会互相抢，所以合成一个枚举驱动。
+    @State private var notice: TodayNotice?
     @State private var message: String?
     /// 点「去扫码」时选中的米游社账号，非 nil 就弹扫码页。
     @State private var stokenTarget: PlatformAccount?
+    /// 一键执行时被 in-flight 挡下的账号（同账号正在跑）：结束后弹窗说一声，不静默跳过。
+    @State private var skippedLabels: [String] = []
 
     var body: some View {
         NavigationStack {
@@ -130,7 +134,7 @@ struct TodayView: View {
             .sheet(isPresented: $showAdd, onDismiss: {
                 if let name = pendingAdded {
                     pendingAdded = nil
-                    addedName = name
+                    notice = .added(name)
                 }
             }) {
                 AddAccountView { name in
@@ -139,13 +143,13 @@ struct TodayView: View {
                     pendingAdded = name
                 }
             }
-            .alert("添加成功", isPresented: Binding(
-                get: { addedName != nil },
-                set: { if !$0 { addedName = nil } }
+            .alert(notice?.title ?? "", isPresented: Binding(
+                get: { notice != nil },
+                set: { if !$0 { notice = nil } }
             )) {
-                Button("好") { addedName = nil }
+                Button("好") { notice = nil }
             } message: {
-                Text("\(addedName ?? "") 已加入账号列表，默认启用，可以直接在「今天」执行签到。")
+                Text(notice?.message ?? "")
             }
         }
     }
@@ -424,6 +428,7 @@ struct TodayView: View {
             return total == 0 || platformDone(account) < total
         }
         state.beginQueue(heyboxPending.map(\.id) + platformPending.map(\.id))
+        skippedLabels = []
 
         Task { @MainActor in
             let heyboxText = await CheckinService.runAll(
@@ -439,6 +444,12 @@ struct TodayView: View {
                     Task { @MainActor in
                         appState.setStep(accountId, slot: step.kind.rawValue, status: step.status)
                     }
+                },
+                onSkipped: { accountId, display in
+                    Task { @MainActor in
+                        appState.markFinished(accountId)
+                        skippedLabels.append("小黑盒｜\(display)")
+                    }
                 }
             )
             let platformText = await PlatformCheckinService.runAll(
@@ -451,6 +462,12 @@ struct TodayView: View {
                 onStep: { accountId, slot, status in
                     Task { @MainActor in
                         appState.setStep(accountId, slot: slot, status: status)
+                    }
+                },
+                onSkipped: { accountId, display in
+                    Task { @MainActor in
+                        appState.markFinished(accountId)
+                        skippedLabels.append(display)
                     }
                 }
             )
@@ -474,6 +491,10 @@ struct TodayView: View {
             }
             state.endQueue()
             running = false
+            // 有账号因为「已经在跑」被跳过：弹窗说明，不让用户以为它悄悄跑完了。
+            if !skippedLabels.isEmpty {
+                notice = .skipped(skippedLabels)
+            }
         }
     }
 }
@@ -558,5 +579,35 @@ struct AccountRowCard: View {
         .padding(.vertical, 14)
         .padding(.horizontal, 14)
         .background(CardStyle.background)
+    }
+}
+
+/// 今天页的弹窗内容。合成一个枚举是因为 SwiftUI 同一个视图挂多个 `.alert` 会互相抢。
+enum TodayNotice: Identifiable {
+    case added(String)
+    case skipped([String])
+
+    var id: String {
+        switch self {
+        case .added(let name): return "added-\(name)"
+        case .skipped(let labels): return "skipped-\(labels.joined(separator: ","))"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .added: return "添加成功"
+        case .skipped: return "这些账号正在执行"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .added(let name):
+            return "\(name) 已加入账号列表，默认启用，可以直接在「今天」执行签到。"
+        case .skipped(let labels):
+            return "已跳过本次重复触发：\n" + labels.joined(separator: "\n")
+                + "\n\n等它跑完再看结果，不用重复点。"
+        }
     }
 }

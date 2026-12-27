@@ -45,7 +45,9 @@ enum PlatformCheckinService {
     static func runAll(
         onAccount: ((String) -> Void)? = nil,
         onAccountEnd: ((String) -> Void)? = nil,
-        onStep: (@Sendable (String, String, TaskStatus) -> Void)? = nil
+        onStep: (@Sendable (String, String, TaskStatus) -> Void)? = nil,
+        /// 某个账号因为「已经在跑」被跳过时回调（App 内用它弹窗；快捷指令忽略）。
+        onSkipped: ((String, String) -> Void)? = nil
     ) async -> String {
         let accounts = PlatformAccountStore.enabled()
         guard !accounts.isEmpty else { return "" }
@@ -72,6 +74,15 @@ enum PlatformCheckinService {
                 continue
             }
 
+            // 同账号已经被另一条路占着（App 内点了执行、快捷指令同时在跑）：这轮跳过它。
+            let key = InflightKey.platform(account.id)
+            guard Inflight.claim(key) else {
+                LogStore.info("平台", "跳过 \(account.platform.label)｜\(LogStore.maskId(account.accountId))：正在执行")
+                onSkipped?(account.id, "\(account.platform.label)｜\(account.display)")
+                lines.append("\(account.platform.label)｜\(LogStore.maskId(account.accountId))：这个账号正在执行，已跳过本次重复触发")
+                onAccountEnd?(account.id)
+                continue
+            }
             let started = Date()
             LogStore.info("平台", "开始 \(account.platform.label)｜\(LogStore.maskId(account.accountId)) 槽=\(options.sorted())")
             // 先把要跑的槽标成「等待」，跑到哪一项再改哪一项
@@ -84,10 +95,14 @@ enum PlatformCheckinService {
             for slot in options.sorted() where !Self.isTerminal(phases[slot]) {
                 onStep?(account.id, slot, .done)
             }
+            Inflight.release(key)
             if let cookies = result.refreshedCookies {
                 PlatformAccountStore.setCookies(account.id, cookies)
             }
-            PlatformRecordStore.merge(result, account: account.id)
+            // 走的是 driver 直调，不会返回 skipped；这里保留判断，防止以后改成调 run() 时漏掉。
+            if !result.skipped {
+                PlatformRecordStore.merge(result, account: account.id)
+            }
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             LogStore.info("平台", "结束 \(account.platform.label)｜\(LogStore.maskId(account.accountId)) \(ms)ms success=\(result.success) tasks=\(Self.describe(result.tasks)) 摘要=\(result.summary.replacingOccurrences(of: "\n", with: " / "))")
             lines.append("\(account.platform.label)｜\(LogStore.maskId(account.accountId))：\(result.summary)")
@@ -102,6 +117,14 @@ enum PlatformCheckinService {
         options overrideOptions: Set<String>? = nil,
         onStep: (@Sendable (String, String, TaskStatus) -> Void)? = nil
     ) async -> PlatformRunResult {
+        // 同账号已经有执行在跑：直接返回，不排队、不记账。
+        let key = InflightKey.platform(account.id)
+        guard Inflight.claim(key) else {
+            LogStore.info("平台", "\(account.platform.label)｜\(LogStore.maskId(account.accountId)) 正在执行，跳过本次重复触发")
+            return .alreadyRunning()
+        }
+        defer { Inflight.release(key) }
+
         guard let driver = PlatformRegistry.driver(for: account.platform) else {
             LogStore.warn("平台", "\(account.platform.label) 还没移植")
             return .failure("这个平台还没移植")

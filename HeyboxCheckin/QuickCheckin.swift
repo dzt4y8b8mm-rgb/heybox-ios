@@ -121,6 +121,8 @@ enum QuickCheckin {
             await CheckinService.run(accountId: account.id)
         }
         guard let outcome else { return nil }
+        // 「已经在跑」不算失败，也不能写记录；摘要里会单独说明。
+        if outcome.skipped { return Failure(label: label, reason: outcome.message) }
         RecordStore.merge(outcome: outcome, account: account.id)
         if let reason = heyboxReason(outcome) {
             return Failure(label: label, reason: reason)
@@ -143,6 +145,8 @@ enum QuickCheckin {
             await PlatformCheckinService.run(account, options: options)
         }
         guard let result else { return nil }
+        // 「已经在跑」不算失败，也不能写记录。
+        if result.skipped { return Failure(label: label, reason: result.summary) }
         if let reason = platformReason(result, account: account) {
             return Failure(label: label, reason: reason)
         }
@@ -183,6 +187,8 @@ enum QuickCheckin {
     /// 全部完成返回 nil；否则返回一句原因。
     /// 用户主动关掉的任务只算 skipped，不算失败。
     private static func heyboxReason(_ outcome: CheckinOutcome) -> String? {
+        // 被 Inflight 挡下的那次什么都没跑，不能判成「任务未完成」。
+        if outcome.skipped { return nil }
         guard outcome.ok else {
             return outcome.message.isEmpty ? "执行失败" : outcome.message
         }
@@ -200,6 +206,7 @@ enum QuickCheckin {
     }
 
     private static func platformReason(_ result: PlatformRunResult, account: PlatformAccount) -> String? {
+        if result.skipped { return nil }
         if !result.success {
             return result.error ?? (result.summary.isEmpty ? "执行失败" : result.summary)
         }

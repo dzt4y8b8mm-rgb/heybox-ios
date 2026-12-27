@@ -357,9 +357,21 @@ struct PlatformRunResult {
     var error: String? = nil
     var sessionExpired: Bool = false
     var refreshedCookies: [String: String]? = nil
+    /// 这次根本没跑：同一个账号已经有一份执行在跑，被 `Inflight` 挡下了。
+    /// 调用方看到它**不能记失败、不能 merge 记录**。
+    var skipped: Bool = false
 
     static func failure(_ message: String, expired: Bool = false) -> PlatformRunResult {
         PlatformRunResult(success: false, summary: message, error: message, sessionExpired: expired)
+    }
+
+    /// 同账号已有执行在跑：不是失败，是「这次没跑」。
+    static func alreadyRunning() -> PlatformRunResult {
+        PlatformRunResult(
+            success: true,
+            summary: "这个账号正在执行，已跳过本次重复触发",
+            skipped: true
+        )
     }
 }
 

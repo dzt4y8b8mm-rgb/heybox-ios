@@ -25,9 +25,18 @@ struct CheckinOutcome {
     var streak: Int64 = 0
     var results: [TaskKind: TaskStatus] = [:]
     var notes: [TaskKind: String] = [:]
+    /// 这次根本没跑：同一个账号已经有一份执行在跑，被 `Inflight` 挡下了。
+    /// 调用方看到它**不能记失败、不能 merge 记录**，否则一次重复点会把当天记录写坏。
+    var skipped: Bool = false
 
     static func failure(_ text: String) -> CheckinOutcome {
         CheckinOutcome(ok: false, message: text)
+    }
+
+    static func alreadyRunning(_ display: String) -> CheckinOutcome {
+        var outcome = CheckinOutcome(ok: true, message: "这个账号正在执行，已跳过本次重复触发")
+        outcome.skipped = true
+        return outcome
     }
 }
 
@@ -50,6 +59,13 @@ enum CheckinService {
         }
         let client = HeyboxClient(config: config)
         let account = config.session.heyboxId
+        // 同账号已经有执行在跑：直接返回，不排队、不记账。
+        let key = InflightKey.heybox(account)
+        guard Inflight.claim(key) else {
+            LogStore.info("checkin", "\(LogStore.maskId(account)) 正在执行，跳过本次重复触发")
+            return .alreadyRunning(account)
+        }
+        defer { Inflight.release(key) }
         let startedAt = Date()
         LogStore.info("checkin", "\(LogStore.maskId(account)) 开始执行")
 
@@ -337,7 +353,9 @@ enum CheckinService {
     static func runAll(
         onAccountStart: ((String) -> Void)? = nil,
         onAccountEnd: ((String) -> Void)? = nil,
-        onStep: (@Sendable (String, CheckinStep) -> Void)? = nil
+        onStep: (@Sendable (String, CheckinStep) -> Void)? = nil,
+        /// 某个账号因为「已经在跑」被跳过时回调（App 内用它弹窗；快捷指令忽略）。
+        onSkipped: ((String, String) -> Void)? = nil
     ) async -> String {
         let all = AccountStore.all()
         guard !all.isEmpty else {
@@ -358,6 +376,13 @@ enum CheckinService {
             onAccountStart?(account.id)
             let outcome = await run(accountId: account.id) { step in
                 onStep?(account.id, step)
+            }
+            if outcome.skipped {
+                // 被挡下的这次没真跑，不能往当天记录里写东西。
+                onSkipped?(account.id, account.displayName)
+                onAccountEnd?(account.id)
+                lines.append("小黑盒｜\(account.displayName)：\(outcome.message)")
+                continue
             }
             RecordStore.merge(outcome: outcome, account: account.id)
             onAccountEnd?(account.id)
