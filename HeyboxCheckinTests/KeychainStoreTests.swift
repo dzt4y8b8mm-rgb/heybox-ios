@@ -10,9 +10,11 @@ final class KeychainStoreTests: XCTestCase {
 
     private let account = "test-keychain-store"
 
-    /// CI 里 App 不签名（`CODE_SIGNING_ALLOWED=NO`），模拟器访问钥匙串会返回
-    /// `-34018 A required entitlement isn't present`——这是构建方式的问题，不是代码问题。
-    /// 这种环境整组跳过；真机 / 本地签名构建照常跑。
+    /// 历史上 CI 里 App 不签名（`CODE_SIGNING_ALLOWED=NO`），模拟器访问钥匙串会返回
+    /// `-34018 A required entitlement isn't present`，这组只能整组 skip。
+    /// 2026-12-27 起 CI 的测试构建改成 ad-hoc 签名 + `Config/HeyboxCheckin.entitlements`，
+    /// 这 5 条在 CI 上是**真跑**的（run 52113827514：43 tests、0 skipped）。
+    /// probe 保留：本地不签名的构建、或以后 CI 配置回退时，仍然跳到明处而不是假绿。
     override func setUpWithError() throws {
         try super.setUpWithError()
         if case .failure(let error) = KeychainStore.write("probe", account: account) {
