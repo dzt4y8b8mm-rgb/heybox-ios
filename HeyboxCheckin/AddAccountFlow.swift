@@ -165,6 +165,9 @@ struct AddAccountLoginView: View {
     let method: PlatformLoginMethod
     /// 成功后的收尾：由上层关掉整个添加流程。
     let onFinished: (String) -> Void
+    /// 从账号详情页「重新登录」进来时带上当前账号 id：同一个号登回来不算重复，
+    /// 直接刷新那条账号的凭据（任务开关、备注名都不动）。
+    var reloginId: String? = nil
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var heyboxLogin = LoginFlow()
@@ -217,7 +220,7 @@ struct AddAccountLoginView: View {
         )) {
             Button("好") { duplicateId = nil }
         } message: {
-            Text("ID \(duplicateId ?? "") 已经在账号列表里，不会重复添加。要加别的号，换一个手机号或换一个账号再登一次。")
+            Text("ID \(duplicateId ?? "") 已经在账号列表里，不会重复添加。要加别的号，换一个手机号或换一个账号再登一次。如果只是想刷新这个号的登录，去账号详情页点「重新登录」。")
         }
         .sheet(isPresented: $showQR) {
             QRLoginSheet(platform: platform) {
@@ -622,7 +625,7 @@ struct AddAccountLoginView: View {
             let before = Set(AccountStore.all().map(\.id))
             let config = try await heyboxLogin.verify(code: sms)
             code = ""
-            if before.contains(config.session.heyboxId) {
+            if before.contains(config.session.heyboxId), reloginId != config.session.heyboxId {
                 duplicateId = config.session.heyboxId
                 return
             }

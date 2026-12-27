@@ -260,6 +260,8 @@ enum PlatformAccountStore {
             var merged = account
             merged.addedAt = list[index].addedAt
             merged.enabled = list[index].enabled
+            // 重新登录同一个账号时，备注名是用户自己起的，不能被登录返回的默认名冲掉。
+            merged.displayName = list[index].displayName
             list[index] = merged
         } else {
             list.append(account)

@@ -332,8 +332,11 @@ struct PlatformDetailView: View {
     /// 开关状态必须落到 @State：UserDefaults 不是可观察对象，
     /// 只靠实时读它不会触发重绘，表现就是「点了开关没变色、分母也不动」。
     @State private var slots: Set<String> = []
-    @State private var running = false
     @State private var message: String?
+    /// 重新登录：选中的登录方式（非 nil 就弹登录页）与多方式时的选择框。
+    @State private var reloginMethod: PlatformLoginMethod?
+    @State private var showReloginPicker = false
+    @State private var reloginChecking = false
     /// 单次执行失败走弹窗；成功的摘要仍然写在页面里。
     @State private var errorText: String?
     @State private var showQR = false
@@ -352,6 +355,9 @@ struct PlatformDetailView: View {
             VStack(alignment: .leading, spacing: 14) {
                 if let account {
                     header(account)
+                    if isExpired {
+                        expiredCard(account)
+                    }
                     balanceCard(account)
                     tasksCard(account)
                     if account.platform == .mihoyo {
@@ -386,27 +392,36 @@ struct PlatformDetailView: View {
                     Text(platform.label).font(.headline)
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await runOnce() }
-                } label: {
-                    if running {
-                        HStack(spacing: 5) {
-                            ProgressView().controlSize(.mini)
-                            Text("执行中").font(.subheadline)
-                        }
-                    } else {
-                        Text("执行").font(.subheadline.weight(.medium))
-                    }
-                }
-                .disabled(running || account == nil)
-            }
         }
         .onAppear(perform: reload)
         .sheet(isPresented: $showQR) {
             QRLoginSheet(platform: .mihoyo, allowsExisting: true) {
                 mergeScannedLogin()
             }
+        }
+        .sheet(item: $reloginMethod) { method in
+            NavigationStack {
+                AddAccountLoginView(
+                    platform: platform,
+                    method: method,
+                    onFinished: { name in
+                        reloginMethod = nil
+                        noticeTitle = "已重新登录"
+                        noticeBody = "\(name) 的登录凭据已更新，任务开关和备注名都没有动。"
+                        reload()
+                        Task { await refreshAfterRelogin() }
+                    },
+                    reloginId: accountId
+                )
+            }
+        }
+        .confirmationDialog("用哪种方式重新登录？", isPresented: $showReloginPicker, titleVisibility: .visible) {
+            ForEach(platform.loginMethods) { method in
+                Button(method.label) { reloginMethod = method }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("照上次的方式重登一次就行，登录成功后凭据会直接覆盖到这个账号上。")
         }
         .alert(noticeTitle, isPresented: Binding(
             get: { noticeBody != nil },
@@ -446,8 +461,8 @@ struct PlatformDetailView: View {
 
             if bindings.isEmpty {
                 Text(platform == .tieba
-                     ? "点右上角「重新检测」查一下这个账号关注了哪些吧。"
-                     : "点右上角「重新检测」查一下这个账号绑了哪些角色。")
+                     ? "点上面的「重新检测」查一下这个账号关注了哪些吧。"
+                     : "点上面的「重新检测」查一下这个账号绑了哪些角色。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
@@ -857,24 +872,70 @@ struct PlatformDetailView: View {
         }
     }
 
-    private func runOnce() async {
-        guard let account else { return }
-        running = true
-        message = nil
-        let appState = state
-        let result = await PlatformCheckinService.run(account) { accountId, slot, status in
-            Task { @MainActor in
-                appState.setStep(accountId, slot: slot, status: status)
+    /// 账号过期了：顶部摆一张说明卡 + 一个「重新登录」。
+    private var isExpired: Bool {
+        state.platformStatus[accountId] == .expired
+    }
+
+    private func expiredCard(_ account: PlatformAccount) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                Text("登录已过期")
+                    .font(.subheadline.weight(.semibold))
             }
+            Text("\(account.platform.label) 的凭据失效了，签到会一直失败。重新登录一次就能恢复，任务开关和备注名都不会动。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                let methods = platform.loginMethods
+                if methods.count <= 1 {
+                    reloginMethod = methods.first
+                } else {
+                    showReloginPicker = true
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if reloginChecking {
+                        ProgressView().controlSize(.mini)
+                    }
+                    Text("重新登录")
+                        .font(.subheadline.weight(.medium))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(reloginChecking)
         }
+        .padding(14)
+        .background(Color.orange.opacity(0.10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.orange.opacity(0.28), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    /// 重登回来立刻验一次：别让用户看着「已过期」的旧状态猜到底成没成。
+    private func refreshAfterRelogin() async {
+        guard let fresh = PlatformAccountStore.all().first(where: { $0.id == accountId }) else { return }
+        reloginChecking = true
+        defer { reloginChecking = false }
+        let result = await PlatformCheckinService.inspect(fresh)
+        if let cookies = result.refreshed {
+            PlatformAccountStore.setCookies(fresh.id, cookies)
+        }
+        state.platformStatus[fresh.id] = result.status
+        state.platformDone[fresh.id] = result.done
+        DailyCache.setPlatformDone(fresh.id, result.done)
         reload()
-        if result.success {
-            message = result.summary
-        } else {
-            message = nil
-            errorText = result.summary
+        if case let .failed(reason) = result.status {
+            errorText = "登录已经写进去了，但校验没通过：\(reason)"
         }
-        running = false
     }
 }
 

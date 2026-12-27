@@ -16,8 +16,11 @@ struct AccountDetailView: View {
     @State private var records: [DayRecord] = []
     /// 四个开关的状态放 @State：UserDefaults 不可观察，只实时读它不会触发重绘。
     @State private var enabledRaw: Set<String> = []
-    @State private var running = false
     @State private var message: String?
+    /// 重新登录（过期账号）
+    @State private var showRelogin = false
+    @State private var reloginNote: String?
+    @State private var reloginChecking = false
     /// 执行失败走弹窗；成功的摘要仍留在页面里。
     @State private var errorText: String?
 
@@ -42,6 +45,10 @@ struct AccountDetailView: View {
                     }
                 }
                 .padding(.top, 4)
+
+                if state.accountStatus[accountId] == .expired {
+                    expiredCard
+                }
 
                 coinCard
 
@@ -74,24 +81,6 @@ struct AccountDetailView: View {
                     Text("小黑盒").font(.subheadline.weight(.medium))
                 }
             }
-            ToolbarItem(placement: .navigationBarTrailing) {
-                // 不再自带底色，交给系统 toolbar 的玻璃胶囊，避免白底套玻璃的双层观感。
-                Button {
-                    run()
-                } label: {
-                    if running {
-                        HStack(spacing: 5) {
-                            ProgressView().controlSize(.mini)
-                            Text("执行中")
-                        }
-                        .font(.subheadline.weight(.semibold))
-                    } else {
-                        Text("执行")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                }
-                .disabled(running)
-            }
         }
         .onAppear {
             load()
@@ -108,6 +97,29 @@ struct AccountDetailView: View {
                 load()
             }
             await work.value
+        }
+        .sheet(isPresented: $showRelogin) {
+            NavigationStack {
+                AddAccountLoginView(
+                    platform: .heybox,
+                    method: .sms,
+                    onFinished: { name in
+                        showRelogin = false
+                        reloginNote = "\(name) 的登录凭据已更新。"
+                        load()
+                        Task { await refreshAfterRelogin() }
+                    },
+                    reloginId: accountId
+                )
+            }
+        }
+        .alert("已重新登录", isPresented: Binding(
+            get: { reloginNote != nil },
+            set: { if !$0 { reloginNote = nil } }
+        )) {
+            Button("好") { reloginNote = nil }
+        } message: {
+            Text(reloginNote ?? "")
         }
         .toolbar(.hidden, for: .tabBar)
     }
@@ -204,29 +216,55 @@ struct AccountDetailView: View {
         Set(TaskKind.allCases.filter { TaskPrefs.isEnabled($0, account: accountId) }.map(\.rawValue))
     }
 
-    private func run() {
-        guard let account else { return }
-        running = true
-        message = nil
-        state.prepareSteps(account.id, slots: TaskKind.allCases.map(\.rawValue))
-        let appState = state
-        Task {
-            let outcome = await CheckinService.run(accountId: account.id) { step in
-                Task { @MainActor in
-                    appState.setStep(account.id, slot: step.kind.rawValue, status: step.status)
+    /// 登录过期时摆一张说明卡 + 一个「重新登录」，别让用户被赶去「添加账号」重加一遍。
+    private var expiredCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                Text("登录已过期")
+                    .font(.subheadline.weight(.semibold))
+            }
+            Text("小黑盒的凭据失效了，签到会一直失败。重新登录一次就能恢复，备注名和任务开关都不会动。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                showRelogin = true
+            } label: {
+                HStack(spacing: 6) {
+                    if reloginChecking {
+                        ProgressView().controlSize(.mini)
+                    }
+                    Text("重新登录")
+                        .font(.subheadline.weight(.medium))
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
             }
-            RecordStore.merge(outcome: outcome, account: account.id)
-            records = RecordStore.all()
-            state.recordVersion += 1
-            await TodayRefresher.refresh(state, account: account)
-            if outcome.ok {
-                message = outcome.message
-            } else {
-                message = nil
-                errorText = outcome.message
-            }
-            running = false
+            .buttonStyle(.borderedProminent)
+            .disabled(reloginChecking)
+        }
+        .padding(14)
+        .background(Color.orange.opacity(0.10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.orange.opacity(0.28), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    /// 重登完立即验一次登录态，别让界面还挂着「已过期」。
+    private func refreshAfterRelogin() async {
+        guard let fresh = AccountStore.find(accountId) else { return }
+        reloginChecking = true
+        defer { reloginChecking = false }
+        let status = await AccountProbe.check(fresh.config)
+        state.accountStatus[accountId] = status
+        load()
+        if case let .failed(reason) = status {
+            errorText = "登录已经写进去了，但校验没通过：\(reason)"
         }
     }
 
