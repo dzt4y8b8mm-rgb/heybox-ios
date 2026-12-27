@@ -58,6 +58,8 @@ extension PlatformKind {
         case .cloud189: return [.qr]
         // vivo 社区只走网页登录：会话 Cookie（refresh_token）只在社区域上，扫码入口官方没开。
         case .vivo: return [.web]
+        // 再漫画照上游走网页登录：手机版登录页，登录态是 Cookie 里的 Bearer JWT。
+        case .zaimanhua: return [.web]
         // 夸克照上游走官方扫码：扫完换 service_ticket，签到时本地现算签名。
         case .quark: return [.qr]
         default: return []
@@ -386,6 +388,25 @@ struct AddAccountLoginView: View {
                         writeVivoAccount(cookies: cookies, accountId: accountId)
                     }
                 )
+            } else if platform == .zaimanhua {
+                WebLoginSheet(
+                    platform: .zaimanhua,
+                    // 照上游 1045d7f：对的是手机版登录页（账号密码 / 手机验证码都在这一页）；
+                    // PC 登录页要自己找登录框、按 1200px 宽度缩进手机屏，体验很差。
+                    startURL: URL(string: ZaimanhuaDriver.loginURL)!,
+                    // 登录态可能是 lginfo / addinfo，也可能只是单独一枚 token。
+                    requiredCookieKeys: ["lginfo", "addinfo", "token"],
+                    accountIdKeys: [],
+                    // 主域在前：手机版登录页会把 token 写在 .zaimanhua.com 上，另两个域是备用。
+                    cookieDomains: ["m.zaimanhua.com", "i.zaimanhua.com", "zaimanhua.com"],
+                    initialHint: "下面是再漫画手机版登录页：账号密码或手机验证码都行，登完自动带回凭据，不用手动关",
+                    // 账号 id 不在 Cookie 里（要拿 JWT 问 userInfo/get），只能走服务端解析。
+                    resolve: { cookies in await ZaimanhuaDriver.resolveProfile(cookies) },
+                    reloginId: reloginPlatformId,
+                    onSuccess: { cookies, accountId in
+                        writeZaimanhuaAccount(cookies: cookies, accountId: accountId)
+                    }
+                )
             } else if platform == .bilibili {
                 WebLoginSheet(
                     platform: .bilibili,
@@ -469,6 +490,35 @@ struct AddAccountLoginView: View {
         LogStore.info("vivo", "网页登录写入账号 \(LogStore.maskId(accountId))")
         Task {
             if let profile = await VivoDriver.resolveProfile(clean),
+               let name = profile.name, !name.isEmpty {
+                PlatformAccountStore.rename(saved.id, name)
+            }
+        }
+        onFinished(saved.display)
+    }
+
+    /// 再漫画账号落库：Cookie 里的 JWT 是登录态，uid 由 resolve 给出，昵称后台再补一次。
+    private func writeZaimanhuaAccount(cookies: [String: String], accountId: String) {
+        let clean = cookies.filter { !$0.value.isEmpty }
+        let account = PlatformAccount(
+            platform: .zaimanhua,
+            accountId: accountId,
+            displayName: "再漫画账号",
+            cookies: clean,
+            addedAt: Date(),
+            enabled: true
+        )
+        guard let saved = PlatformAccountStore.upsert(account) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        guard PlatformAccountStore.setCookies(saved.id, clean) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        LogStore.info("zaimanhua", "网页登录写入账号 \(LogStore.maskId(accountId))")
+        Task {
+            if let profile = await ZaimanhuaDriver.resolveProfile(clean),
                let name = profile.name, !name.isEmpty {
                 PlatformAccountStore.rename(saved.id, name)
             }

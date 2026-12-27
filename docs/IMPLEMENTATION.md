@@ -28,6 +28,7 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 | `QuarkDriver.swift` | 夸克网盘：CAS 扫码换票据、UOP 通道查账号与续票、`growth/info` / `growth/sign` 签到领空间、容量读取 |
 | `QuarkCrypto.swift` | 夸克网盘的凭据信封：AES-128-CBC + `0x3714` 头、UOP 通道签名、本地现算 `kps` / `sign` / `vcode` |
 | `VivoDriver.swift` | vivo 社区：`auth/auth` 登录态三态、`signIn/querySignInfo` 签到、积分与连签天数解析 |
+| `ZaimanhuaDriver.swift` | 再漫画：`lginfo` / `addinfo` / `token` 三种 Cookie 解 JWT、`task/sign_in` 签到、`task/list` + `task/get_reward` 领签到积分 |
 | `AddAccountFlow.swift` | 添加账号两级流程：平台 → 登录方式 → 独立登录页（短信 / 扫码 / 网页） |
 | `MiHoYoDriver.swift` | 米游社扫码 / stoken 换 ltoken / 社区打卡 / 四游戏签到 / 角色绑定检测 / DS 签名 |
 | `WebLoginSheet.swift` | 通用网页登录：WKWebView + 每秒读 cookie，凑齐凭据自动回写；另带「粘贴 Cookie」兜底 |
@@ -162,6 +163,18 @@ vivo 社区是上游 2.10.0 新接的平台。它的签到接口是全网少见�
 - **登录失效**：`code` 40000 / 40004 或文案命中「未登录 / 请先登录 / 重新登录」；HTTP 401 / 403 也算。429 单独说「请求太频繁」。断网、5xx 不算掉登录。
 - **登录页排版**：手机 UA 下 vivo 会把「请阅读并同意以下条款」排到屏幕外，登录按钮点不到。所以这个平台用桌面 UA 打开，页面给的是完整的一屏布局。
 
+### 13.5 再漫画：Cookie 里的 JWT + 三步领积分
+
+再漫画是上游 2.11.0（`0b54f6d`，登录页 `1045d7f`）新接的平台，本 App 照它的协议层逐项实现。
+
+- **登录**：手机版登录页 `m.zaimanhua.com/pages/user/user-login`。上游最初用的是 PC 登录页（固定 1200px 宽，得整页缩放才点得动输入框），`1045d7f` 换成手机版后拖动与输入都正常了——本 App 也停在这一页，不加概览模式、不加缩放。
+- **凭据在 Cookie 里叫三个名字**：`lginfo`（URL 编码后再 Base64 的 JSON）、`addinfo`（竖线分隔，第 7 段是 token）、或者手机版登录页直接写下的裸 `token`。三者任一出现就算有登录态；token 本身是 Bearer JWT。解析时最多三轮「URL 解码 → Base64 解码」，标准表与 URL 安全表都试，缺 padding 先补齐。账号 id 不在 Cookie 里时，再拿 JWT 调一次 `account-api.zaimanhua.com/v1/userInfo/get` 取 uid 与昵称；接口不通就退回 Cookie 里自带的 uid——刚在网页里登完时 Cookie 比接口更可靠。
+- **签到**：`POST /lpi/v1/task/sign_in`，form `_v=15`，头里带 `Authorization: Bearer …`、`Platform: h5`、`Origin` / `Referer`。App 域（`m.`）回 404 / 405 时转 Web 域（`i.`）。`errno` 0 成功、1 已签到、99 未登录；文案命中「已签到 / 请勿重复」也当已签。
+- **领积分**：签到成功后再拉 `GET /lpi/v1/task/list?_v=15`，找 id = 8 的签到任务，`status == 2`（可领取）才 `GET /task/get_reward?task_id=8&taskId=8&id=8&_v=15`（三个参数名一起带上，服务端认哪个都行）。积分取 `currency.credits`。
+- **失败边界**：任务列表或领奖读不到**不算签到失败**（签到已经成功了），摘要里写「积分领取待重试」，下次执行会再查。这是上游 `runDaily` 里的取舍，本 App 照抄。
+- **今日完成态**：签到接口同一天再调只回 `errno 1`，所以完成态只能靠探测；任务列表里 `status` 哪一档算「已签」上游也没实测，本 App 不猜，`inspect` 只判登录态——打开 App 后跑一次才显示「已完成」，和 vivo 一样。
+- **注意**：上游明确写了「按公开实现整理协议，尚未用真实账号验证」。本 App 同样**未真机验证**，首次执行以运行日志里的 `errno` / `errmsg` 为准。
+
 ### 14. 一键执行为什么不会超时
 
 iOS 给快捷指令（AppIntent）的执行时间有上限，上游 Android 版跑在常驻服务里可以慢慢等，一个账号几十秒，串行跑必然被系统掐断——表现就是报 `timeout`。
@@ -220,4 +233,5 @@ iOS 不允许 App 在后台准点醒来，但**允许提前预约未来的本地
 | 网易云音乐 | 扫码（常被风控 8821 拦）/ 手机号备用 | 网页登录 | 只留网页登录这条稳的路，扫码不放进列表 |
 | 天翼云盘 | 扫码 | 扫码 | 登录页票据 + `getUUID` + 轮询，扫完换 token |
 | 夸克网盘 | 扫码 | 扫码 | 照上游：CAS 二维码换 `service_ticket`，签到时本地现算 `kps` / `sign` / `vcode`；票据过期先用 UOP 通道续，续不到才要重扫 |
+| 再漫画 | 网页登录（手机版 `m.zaimanhua.com/pages/user/user-login`） | 网页登录 | 照上游 `1045d7f`：手机版登录页，账号密码 / 手机验证码都在这一页完成；读 `lginfo` / `addinfo` / `token` 里任一（都是同一枚 Bearer JWT），uid 与昵称再用 `userInfo/get` 查一次；不判「重复登录」，凭据齐了但解析不出 uid 就继续等 |
 | vivo社区 | 网页登录（`vivo` 通行证授权页） | 网页登录 | 照上游：停 `passport.vivo.com.cn/v3/web/login/authorize?client_id=10&response_type=code&redirect_uri=…/newbbs/`，带 `redirect_uri` 才会跳回社区、社区会话才落得下来；读 `refresh_token`（HttpOnly）或 `BBS-CSRF-TOKEN`，uid 与昵称再用 `auth/auth` 查一次；登录页在手机 UA 下排版溢出，用桌面 UA 打开 |
