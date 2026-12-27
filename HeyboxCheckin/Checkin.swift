@@ -30,7 +30,7 @@ struct CheckinOutcome {
     var skipped: Bool = false
     /// 失败分类，见 `FailureKind`。nil 表示不是失败。与 `PlatformRunResult.errorKind` 同一套口径，
     /// 小黑盒不能因为不走 `PlatformRunResult` 就漏在分类之外。
-    var errorKind: FailureKind?
+    var errorKind: FailureKind? = nil
 
     static func failure(_ text: String, kind: FailureKind) -> CheckinOutcome {
         var outcome = CheckinOutcome(ok: false, message: text)
