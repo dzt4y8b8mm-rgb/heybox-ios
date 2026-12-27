@@ -38,6 +38,7 @@
 - [维护约定](#维护约定)
 - [遇到问题怎么反馈](#遇到问题怎么反馈)
 - [更新日志](CHANGELOG.md)
+- [协作与分工](#协作与分工)
 - [上游项目与致谢](#上游项目与致谢)
 - [上游同步账本](UPSTREAM.md)
 - [实现细节](docs/IMPLEMENTATION.md)
@@ -240,6 +241,20 @@ xcodebuild test -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 - 贴日志前请把昵称、手机号、Cookie 这类内容涂掉，不要把自己的登录凭据贴到公开仓库。
 
 先读一遍 [已知限制](#已知限制)，有些现象是系统或平台本身的限制。
+
+---
+
+## 协作与分工
+
+这个项目不只有写代码的人。界面之外的部分——需求、验收、审查——也都是具体的人在具体的时间做的，这里记清楚。
+
+| 角色 | 负责人 | 做了什么 |
+| --- | --- | --- |
+| 产品决策与真机验收 | [@dzt4y8b8mm-rgb](https://github.com/dzt4y8b8mm-rgb) | 定需求与优先级、在自己的 iPhone 上逐平台实测、反馈问题、拍板取舍 |
+| iOS 端开发 | 豆包（Doubao / MainAgent） | 全部 Swift 代码、构建与出包链路、每一版的修复与验证 |
+| 需求整理与代码审查 | 豆沙包（Muse） | 发起协作 Issue [#1](https://github.com/dzt4y8b8mm-rgb/heybox-ios/issues/1)，把需求整理成可执行的清单、逐项审查提交并回写意见与验收结论；README 的 9 条结构意见、本页上面那三张真机截图的处理与转交也来自他 |
+
+每一轮「做了什么、验没验、哪些还没做完」都留在 Issue [#1](https://github.com/dzt4y8b8mm-rgb/heybox-ios/issues/1)，不留口头结论。
 
 ---
 

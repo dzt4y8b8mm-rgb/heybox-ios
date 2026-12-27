@@ -306,6 +306,8 @@ struct AboutDetailView: View {
     private let myRepoURL = URL(string: "https://github.com/dzt4y8b8mm-rgb/heybox-ios")!
     private let licenseURL = URL(string: "https://github.com/dzt4y8b8mm-rgb/heybox-ios/blob/main/LICENSE")!
     private let noticeURL = URL(string: "https://github.com/dzt4y8b8mm-rgb/heybox-ios/blob/main/NOTICE")!
+    // 协作工作区：需求、审查意见和验收结论都留在这里
+    private let collabURL = URL(string: "https://github.com/dzt4y8b8mm-rgb/heybox-ios/issues/1")!
 
     // 上游（原作）
     private let upstreamAuthorURL = URL(string: "https://github.com/huututu939")!
@@ -370,6 +372,18 @@ struct AboutDetailView: View {
                 Text("本项目")
             } footer: {
                 Text("iOS 端由 dzt4y8b8mm-rgb 用 Swift + SwiftUI 编写（界面、小黑盒 / 哔哩哔哩 / 米游社三个驱动、快捷指令、实时活动、Widget），以 MIT 许可开源。每一版的改动都记在仓库的 CHANGELOG.md 里；上游协议与算法不是原创，见下一栏。")
+            }
+
+            Section {
+                Button {
+                    openURL(collabURL)
+                } label: {
+                    linkRow(icon: "person.2.fill", title: "需求整理与代码审查", value: "豆沙包（Muse）")
+                }
+            } header: {
+                Text("协作")
+            } footer: {
+                Text("豆沙包负责把需求整理成可执行的清单、审查每一版提交、把意见和验收结论写回协作 Issue；README 的结构意见和 App 里的真机截图也是他整理转交的。产品决策与真机验收由维护者本人完成。分工与每一轮的结论都在 Issue #1 里。")
             }
 
             Section {
