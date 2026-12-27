@@ -28,12 +28,6 @@ struct SettingsView: View {
 
     @ObservedObject private var downloads = DownloadCenter.shared
 
-    private var versionText: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
-        return "版本 \(short)（\(build)）"
-    }
-
     var body: some View {
         NavigationStack {
             Form {
@@ -42,7 +36,6 @@ struct SettingsView: View {
                 entrySection
                 updateSection
                 downloadsSection
-                footerSection
             }
             .navigationTitle("设置")
             .onAppear {
@@ -410,18 +403,6 @@ struct SettingsView: View {
         }
     }
 
-    private var footerSection: some View {
-        Section {
-            VStack(spacing: 6) {
-                Text(versionText)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .listRowBackground(Color.clear)
-        }
-    }
 }
 
 /// 日志的预览 + 复制 + 分享。内容长了就滚动看，导出走系统分享。
