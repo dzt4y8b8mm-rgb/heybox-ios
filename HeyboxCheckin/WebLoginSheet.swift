@@ -339,14 +339,14 @@ struct WebLoginSheet: View {
         switch verdict {
         case .alreadyAdded(let id):
             probe?.invalidate()
-            LogStore.warn("weblogin", "\(platform.label) 账号 \(id) 已在列表里，跳过写入")
+            LogStore.warn("weblogin", "\(platform.label) 账号 \(LogStore.maskId(accountId)) 已在列表里，跳过写入")
             hint = "这个账号已经添加过了"
             prompt = CommitPrompt(kind: .alreadyAdded, accountId: id)
             return
         case .otherAccount(let id):
             // 先别写，等用户在弹窗里点确认。凭据先留在内存里。
             probe?.invalidate()
-            LogStore.info("weblogin", "\(platform.label) 重登时登成了另一个号 \(id)，等用户确认")
+            LogStore.info("weblogin", "\(platform.label) 重登时登成了另一个号 \(LogStore.maskId(accountId))，等用户确认")
             hint = "你登的是另一个账号，等你确认"
             pendingCookies = cookies
             prompt = CommitPrompt(kind: .otherAccount, accountId: id)
