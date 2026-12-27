@@ -63,6 +63,9 @@ struct WebLoginSheet: View {
     /// 账号 id 不在 cookie 里的平台（vivo 的 uid 要问 `auth/auth`）：凭据齐了之后调一次服务端解析。
     /// 返回 nil 表示还没读到（页面可能刚跳转完），这里继续等，不写死账号。
     var resolve: (([String: String]) async -> (accountId: String, name: String?)?)? = nil
+    /// 从账号详情页「重新登录」进来时带上目标账号的 id（`平台:账号`）：
+    /// 同一个号登回来是**刷新凭据**，不是重复添加，不能弹「已经添加过了」。
+    var reloginId: String? = nil
     let onSuccess: ([String: String], String) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -264,8 +267,9 @@ struct WebLoginSheet: View {
     /// 读到完整凭据后统一从这里写账号；网页轮询和粘贴 Cookie 两条路都走它。
     private func commit(cookies: [String: String], accountId: String) {
         // 同一个账号再登一次没有意义，直接告诉用户，别把列表里的旧凭据悄悄覆盖掉。
+        // 重登同一个号不算重复：只有「别的账号」才拦。
         let exists = PlatformAccountStore.all().contains {
-            $0.platform == platform && $0.accountId == accountId
+            $0.platform == platform && $0.accountId == accountId && $0.id != reloginId
         }
         if exists {
             probe?.invalidate()

@@ -10,6 +10,9 @@ struct QRLoginSheet: View {
     /// 允许扫到的账号已经在列表里。只有「扫码补 stoken」那种给老账号续期的场景才传 true；
     /// 从「添加账号」进来一律 false，扫到已有的号就提示，不重复写。
     var allowsExisting: Bool = false
+    /// 从账号详情页「重新登录」进来时带上目标账号的 id（`平台:账号`）：
+    /// 同一个号扫回来是刷新凭据，不算重复添加。
+    var reloginId: String? = nil
     let onSuccess: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -198,7 +201,7 @@ struct QRLoginSheet: View {
                 }
             case .success(let cookies, let accountId, let displayName):
                 if !allowsExisting, PlatformAccountStore.all().contains(where: {
-                    $0.platform == platform && $0.accountId == accountId
+                    $0.platform == platform && $0.accountId == accountId && $0.id != reloginId
                 }) {
                     pollTask?.cancel()
                     hint = "这个账号已经添加过了"

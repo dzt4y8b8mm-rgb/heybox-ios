@@ -169,6 +169,13 @@ struct AddAccountLoginView: View {
     /// 直接刷新那条账号的凭据（任务开关、备注名都不动）。
     var reloginId: String? = nil
 
+    /// 重登要放行的平台账号 id。详情页传进来的可能是 `平台:账号`（平台页），
+    /// 也可能是纯 heyboxId（小黑盒页），统一成 `平台:账号` 再往下传。
+    private var reloginPlatformId: String? {
+        guard let reloginId, !reloginId.isEmpty else { return nil }
+        return reloginId.contains(":") ? reloginId : "\(platform.rawValue):\(reloginId)"
+    }
+
     @Environment(\.dismiss) private var dismiss
     @StateObject private var heyboxLogin = LoginFlow()
 
@@ -216,6 +223,15 @@ struct AddAccountLoginView: View {
             .padding(20)
         }
         .errorAlert($errorText)
+        .toolbar {
+            // 从详情页「重新登录」进来是 sheet 弹出，外面没有导航返回箭头；
+            // 不给一个关闭按钮，用户只能靠下滑手势退出去。
+            if reloginId != nil {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("\(platform.label) · \(method.label)")
         .navigationBarTitleDisplayMode(.inline)
@@ -228,11 +244,11 @@ struct AddAccountLoginView: View {
             Text("ID \(duplicateId ?? "") 已经在账号列表里，不会重复添加。要加别的号，换一个手机号或换一个账号再登一次。如果只是想刷新这个号的登录，去账号详情页点「重新登录」。")
         }
         .sheet(isPresented: $showQR) {
-            QRLoginSheet(platform: platform) {
-                let latest = PlatformAccountStore.all()
-                    .filter { $0.platform == platform }
-                    .max { $0.addedAt < $1.addedAt }
-                onFinished(latest?.display ?? "\(platform.label) 账号")
+            QRLoginSheet(platform: platform, reloginId: reloginPlatformId) {
+                let list = PlatformAccountStore.all().filter { $0.platform == platform }
+                let target = list.first { $0.id == reloginPlatformId }
+                    ?? list.max { $0.addedAt < $1.addedAt }
+                onFinished(target?.display ?? "\(platform.label) 账号")
             }
         }
         .sheet(isPresented: $showWebLogin) {
@@ -268,6 +284,7 @@ struct AddAccountLoginView: View {
                     cookieDomains: ["baidu.com"],
                     initialHint: "在下面的百度登录页登录，成功后自动带回贴吧凭据，不用手动关",
                     accountIdBuilder: { cookies in TiebaDriver.accountId(for: cookies) },
+                    reloginId: reloginPlatformId,
                     onSuccess: { cookies, accountId in
                         writeTiebaAccount(cookies: cookies, accountId: accountId, name: nil)
                     }
@@ -288,6 +305,7 @@ struct AddAccountLoginView: View {
                     accountIdBuilder: { cookies in WeiboDriver.accountId(for: cookies) },
                     // 微博会给「访客」也发 SUB，只有 getPrivacy 认这个 cookie 才算真登录
                     verify: { cookies in await WeiboDriver.hasSession(cookies) },
+                    reloginId: reloginPlatformId,
                     onSuccess: { cookies, accountId in
                         writeWeiboAccount(cookies: cookies, accountId: accountId)
                     }
@@ -302,6 +320,7 @@ struct AddAccountLoginView: View {
                     cookieDomains: ["sonkwo.cn", "api.sonkwo.cn"],
                     initialHint: "下面是杉果登录页：输手机号和密码，页面出来要等一两秒（登录框是脚本画的），登完自动带回凭据，不用手动关",
                     accountIdBuilder: { cookies in SonkwoDriver.accountId(for: cookies) },
+                    reloginId: reloginPlatformId,
                     onSuccess: { cookies, accountId in
                         writeSonkwoAccount(cookies: cookies, accountId: accountId)
                     }
@@ -315,6 +334,7 @@ struct AddAccountLoginView: View {
                     cookieDomains: ["smzdm.com"],
                     initialHint: "在下面的什么值得买登录页登录，成功后自动带回 sess 凭据，不用手动关",
                     accountIdBuilder: { cookies in SmzdmDriver.accountId(for: cookies) },
+                    reloginId: reloginPlatformId,
                     onSuccess: { cookies, accountId in
                         writeSmzdmAccount(cookies: cookies, accountId: accountId)
                     }
@@ -331,6 +351,7 @@ struct AddAccountLoginView: View {
                     useDesktopUA: true,
                     accountIdBuilder: { cookies in NeteaseDriver.accountId(for: cookies) },
                     verify: { cookies in await NeteaseDriver.account(cookies) != nil },
+                    reloginId: reloginPlatformId,
                     onSuccess: { cookies, accountId in
                         writeNeteaseAccount(cookies: cookies, accountId: accountId)
                     }
@@ -348,6 +369,7 @@ struct AddAccountLoginView: View {
                     // 手机 UA 下登录页会把「同意条款」排到屏幕外，用电脑版布局才点得到
                     useDesktopUA: true,
                     resolve: { cookies in await VivoDriver.resolveProfile(cookies) },
+                    reloginId: reloginPlatformId,
                     onSuccess: { cookies, accountId in
                         writeVivoAccount(cookies: cookies, accountId: accountId)
                     }
@@ -358,7 +380,8 @@ struct AddAccountLoginView: View {
                     startURL: URL(string: "https://passport.bilibili.com/login")!,
                     requiredCookieKeys: ["SESSDATA"],
                     accountIdKeys: ["DedeUserID"],
-                    cookieDomains: ["bilibili.com"]
+                    cookieDomains: ["bilibili.com"],
+                    reloginId: reloginPlatformId
                 ) { cookies, accountId in
                     let account = PlatformAccount(
                         platform: .bilibili,
@@ -385,7 +408,8 @@ struct AddAccountLoginView: View {
                 startURL: URL(string: "https://user.mihoyo.com/#/login/captcha")!,
                 requiredCookieKeys: ["ltoken_v2", "ltoken"],
                 accountIdKeys: ["ltuid_v2", "ltuid", "account_id_v2", "account_id", "stuid"],
-                cookieDomains: ["mihoyo.com", "miyoushe.com"]
+                cookieDomains: ["mihoyo.com", "miyoushe.com"],
+                reloginId: reloginPlatformId
             ) { cookies, accountId in
                 let normalized = MiHoYoDriver.normalize(cookies)
                 let account = PlatformAccount(
