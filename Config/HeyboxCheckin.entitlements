@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  只给 CI 的模拟器测试用：App 不签名时钥匙串会返回 -34018，
+	  测试只能整组 skip，等于没测。CI 里用 ad-hoc 签名 + 这份 entitlement
+	  让钥匙串真能访问。
+	  正式打包（build-ipa 的编译步骤）仍传 CODE_SIGNING_ALLOWED=NO，不嵌这份。
+	-->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)cn.heybox.checkin</string>
+	</array>
+</dict>
+</plist>

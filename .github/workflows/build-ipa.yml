@@ -69,11 +69,20 @@ jobs:
           echo "测试模拟器：$DEST_ID"
 
           set +e
+          # 给 App 做 ad-hoc 签名并带上钥匙串 entitlement，否则模拟器里 SecItemAdd 返回
+          # -34018，KeychainStoreTests 只能整组 skip —— 那等于没测。
+          # 只影响这次测试构建；下面正式打包仍走 CODE_SIGNING_ALLOWED=NO。
           xcodebuild test \
             -project HeyboxCheckin.xcodeproj \
             -scheme HeyboxCheckin \
             -destination "platform=iOS Simulator,id=$DEST_ID" \
             -derivedDataPath test-build \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            CODE_SIGN_ENTITLEMENTS=Config/HeyboxCheckin.entitlements \
             > test.log 2>&1
           STATUS=$?
           set -e
