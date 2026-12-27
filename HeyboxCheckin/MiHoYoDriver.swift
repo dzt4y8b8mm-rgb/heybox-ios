@@ -218,7 +218,7 @@ struct MiHoYoDriver: PlatformDriver {
                 LogStore.warn("mihoyo", "扫码只拿到 stoken，游戏签到需要网页登录补 ltoken")
                 return .success(cookies: onlyStoken, accountId: aid, displayName: nickname)
             }
-            LogStore.info("mihoyo", "扫码登录成功 aid=\(aid) 有 ltoken=\(cookies["ltoken"] != nil)")
+            LogStore.info("mihoyo", "扫码登录成功 aid=\(LogStore.maskId(aid)) 有 ltoken=\(cookies["ltoken"] != nil)")
             return .success(cookies: cookies, accountId: aid, displayName: nickname)
         default:
             return .failed("米游社返回了未知的扫码状态")
@@ -740,15 +740,18 @@ enum MiHoYoStokenNeed {
         if let fresh = scoped.first(where: { $0.id == before.id }) {
             var merged = before
             merged.cookies = MiHoYoDriver.merge(before.cookies, with: fresh.cookies)
-            PlatformAccountStore.upsert(merged)
-            PlatformAccountStore.setCookies(merged.id, merged.cookies)
+            guard PlatformAccountStore.upsert(merged) != nil,
+                  PlatformAccountStore.setCookies(merged.id, merged.cookies) else {
+                LogStore.error("mihoyo", "补 stoken 写回钥匙串失败")
+                return (false, "钥匙串写入失败，stoken 没保存上。原来的登录信息没被动过，可以再试一次。")
+            }
             clear(before.id)
             let cookies = MiHoYoDriver.normalize(merged.cookies)
             let hasLToken = !(cookies["ltoken"] ?? cookies["ltoken_v2"] ?? "").isEmpty
             let message = hasLToken
                 ? "已补上 stoken 和 ltoken，社区打卡和游戏签到都能跑了"
                 : "已补上 stoken；没换到 ltoken，游戏签到还得网页登录一次"
-            LogStore.info("mihoyo", "补登录成功 \(before.accountId) 有 ltoken=\(hasLToken)")
+            LogStore.info("mihoyo", "补登录成功 \(LogStore.maskId(before.accountId)) 有 ltoken=\(hasLToken)")
             return (true, message)
         }
 

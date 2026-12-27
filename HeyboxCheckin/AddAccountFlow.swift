@@ -180,6 +180,11 @@ struct AddAccountLoginView: View {
     /// 报错统一走弹窗。
     @State private var errorText: String?
     @State private var duplicateId: String?
+
+    /// 钥匙串写不进去时的统一提示：说清「没保存上」和「旧凭据没被动过」，
+    /// 用户关掉弹窗还停在当前页，填过的内容不清空。
+    static let writeFailedText = "钥匙串写入失败，这个账号没保存上。原来的登录信息没被动过，可以再试一次。"
+
     @State private var showQR = false
     @State private var showWebLogin = false
     /// 风控（人机验证）单独弹一次，按钮是「再试一次」。
@@ -241,9 +246,15 @@ struct AddAccountLoginView: View {
                         addedAt: Date(),
                         enabled: true
                     )
-                    let saved = PlatformAccountStore.upsert(account)
-                    PlatformAccountStore.setCookies(saved.id, cookies)
-                    LogStore.info("kuro", "网页登录写入账号 \(accountId)")
+                    guard let saved = PlatformAccountStore.upsert(account) else {
+                        errorText = Self.writeFailedText
+                        return
+                    }
+                    guard PlatformAccountStore.setCookies(saved.id, cookies) else {
+                        errorText = Self.writeFailedText
+                        return
+                    }
+                    LogStore.info("kuro", "网页登录写入账号 \(LogStore.maskId(accountId))")
                     onFinished(saved.display)
                 }
             } else if platform == .tieba {
@@ -357,9 +368,15 @@ struct AddAccountLoginView: View {
                         addedAt: Date(),
                         enabled: true
                     )
-                    let saved = PlatformAccountStore.upsert(account)
-                    PlatformAccountStore.setCookies(saved.id, account.cookies)
-                    LogStore.info("bilibili", "网页登录写入账号 \(accountId)")
+                    guard let saved = PlatformAccountStore.upsert(account) else {
+                        errorText = Self.writeFailedText
+                        return
+                    }
+                    guard PlatformAccountStore.setCookies(saved.id, account.cookies) else {
+                        errorText = Self.writeFailedText
+                        return
+                    }
+                    LogStore.info("bilibili", "网页登录写入账号 \(LogStore.maskId(accountId))")
                     onFinished(saved.display)
                 }
             } else {
@@ -379,9 +396,15 @@ struct AddAccountLoginView: View {
                     addedAt: Date(),
                     enabled: true
                 )
-                let saved = PlatformAccountStore.upsert(account)
-                PlatformAccountStore.setCookies(saved.id, normalized)
-                LogStore.info("mihoyo", "网页登录写入账号 \(accountId) 有 ltoken=\(normalized["ltoken"] != nil)")
+                guard let saved = PlatformAccountStore.upsert(account) else {
+                    errorText = Self.writeFailedText
+                    return
+                }
+                guard PlatformAccountStore.setCookies(saved.id, normalized) else {
+                    errorText = Self.writeFailedText
+                    return
+                }
+                LogStore.info("mihoyo", "网页登录写入账号 \(LogStore.maskId(accountId)) 有 ltoken=\(normalized["ltoken"] != nil)")
                 onFinished("米游社 \(accountId)")
             }
             }
@@ -399,9 +422,15 @@ struct AddAccountLoginView: View {
             addedAt: Date(),
             enabled: true
         )
-        let saved = PlatformAccountStore.upsert(account)
-        PlatformAccountStore.setCookies(saved.id, clean)
-        LogStore.info("vivo", "网页登录写入账号 \(accountId)")
+        guard let saved = PlatformAccountStore.upsert(account) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        guard PlatformAccountStore.setCookies(saved.id, clean) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        LogStore.info("vivo", "网页登录写入账号 \(LogStore.maskId(accountId))")
         Task {
             if let profile = await VivoDriver.resolveProfile(clean),
                let name = profile.name, !name.isEmpty {
@@ -422,15 +451,21 @@ struct AddAccountLoginView: View {
             addedAt: Date(),
             enabled: true
         )
-        let saved = PlatformAccountStore.upsert(account)
-        PlatformAccountStore.setCookies(saved.id, clean)
-        LogStore.info("netease", "网页登录写入账号 \(accountId)")
+        guard let saved = PlatformAccountStore.upsert(account) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        guard PlatformAccountStore.setCookies(saved.id, clean) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        LogStore.info("netease", "网页登录写入账号 \(LogStore.maskId(accountId))")
         Task {
             if let info = await NeteaseDriver.account(clean) {
                 if let nickname = info.nickname, !nickname.isEmpty {
                     PlatformAccountStore.rename(saved.id, nickname)
                 }
-                LogStore.info("netease", "读到账号 uid=\(info.id)")
+                LogStore.info("netease", "读到账号 uid=\(LogStore.maskId(info.id))")
             }
         }
         onFinished(saved.display)
@@ -447,14 +482,20 @@ struct AddAccountLoginView: View {
             addedAt: Date(),
             enabled: true
         )
-        let saved = PlatformAccountStore.upsert(account)
-        PlatformAccountStore.setCookies(saved.id, clean)
-        LogStore.info("smzdm", "网页登录写入账号 \(accountId)")
+        guard let saved = PlatformAccountStore.upsert(account) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        guard PlatformAccountStore.setCookies(saved.id, clean) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        LogStore.info("smzdm", "网页登录写入账号 \(LogStore.maskId(accountId))")
         Task {
             if case .ok(let profile) = await SmzdmDriver.profileState(clean) {
                 if let name = profile.name, !name.isEmpty {
                     PlatformAccountStore.rename(saved.id, name)
-                    LogStore.info("smzdm", "读到昵称 \(name)")
+                    LogStore.info("smzdm", "读到昵称 \(LogStore.maskId(name))")
                 }
                 PlatformAccountStore.setCookies(saved.id, profile.cookies)
             }
@@ -473,9 +514,15 @@ struct AddAccountLoginView: View {
             addedAt: Date(),
             enabled: true
         )
-        let saved = PlatformAccountStore.upsert(account)
-        PlatformAccountStore.setCookies(saved.id, clean)
-        LogStore.info("sonkwo", "网页登录写入账号 \(accountId)")
+        guard let saved = PlatformAccountStore.upsert(account) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        guard PlatformAccountStore.setCookies(saved.id, clean) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        LogStore.info("sonkwo", "网页登录写入账号 \(LogStore.maskId(accountId))")
         onFinished(saved.display)
     }
 
@@ -490,14 +537,20 @@ struct AddAccountLoginView: View {
             addedAt: Date(),
             enabled: true
         )
-        let saved = PlatformAccountStore.upsert(account)
-        PlatformAccountStore.setCookies(saved.id, clean)
-        LogStore.info("weibo", "网页登录写入账号 \(accountId)")
+        guard let saved = PlatformAccountStore.upsert(account) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        guard PlatformAccountStore.setCookies(saved.id, clean) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        LogStore.info("weibo", "网页登录写入账号 \(LogStore.maskId(accountId))")
         Task {
             // 昵称必须真读到才算登录成功，所以这里只是补显示名。
             if let profile = await WeiboDriver.profile(clean), !profile.name.isEmpty {
                 PlatformAccountStore.rename(saved.id, profile.name)
-                LogStore.info("weibo", "读到微博昵称 \(profile.name) uid=\(profile.uid)")
+                LogStore.info("weibo", "读到微博昵称 \(LogStore.maskId(profile.name)) uid=\(LogStore.maskId(profile.uid))")
             }
         }
         onFinished(saved.display)
@@ -514,14 +567,20 @@ struct AddAccountLoginView: View {
             addedAt: Date(),
             enabled: true
         )
-        let saved = PlatformAccountStore.upsert(account)
-        PlatformAccountStore.setCookies(saved.id, clean)
-        LogStore.info("tieba", "网页登录写入账号 \(accountId)")
+        guard let saved = PlatformAccountStore.upsert(account) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        guard PlatformAccountStore.setCookies(saved.id, clean) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        LogStore.info("tieba", "网页登录写入账号 \(LogStore.maskId(accountId))")
         // 昵称能拿到就补上，拿不到不影响签到。
         Task {
             if let name = await TiebaDriver.userName(clean), !name.isEmpty {
                 PlatformAccountStore.rename(saved.id, name)
-                LogStore.info("tieba", "读到贴吧昵称 \(name)")
+                LogStore.info("tieba", "读到贴吧昵称 \(LogStore.maskId(name))")
             }
         }
         onFinished(saved.display)

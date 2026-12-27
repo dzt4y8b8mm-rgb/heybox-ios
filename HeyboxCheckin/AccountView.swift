@@ -15,6 +15,8 @@ struct AccountView: View {
     @State private var renameText = ""
     @State private var deleteTarget: StoredAccount?
     @State private var checking = false
+    /// 改备注 / 启停 / 移除这类写入失败时弹一次，说清「没保存上、原数据没动」。
+    @State private var storeError: String?
 
     var body: some View {
         NavigationStack {
@@ -42,7 +44,7 @@ struct AccountView: View {
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) {
-                                    PlatformAccountStore.remove(account.id)
+                                    if !PlatformAccountStore.remove(account.id) { storeError = Self.storeFailedText }
                                     PlatformTaskPrefs.remove(account.id)
                                     reload()
                                     state.accountVersion += 1
@@ -57,7 +59,9 @@ struct AccountView: View {
                                 }
                                 .tint(.orange)
                                 Button {
-                                    PlatformAccountStore.setEnabled(account.id, !account.enabled)
+                                    if !PlatformAccountStore.setEnabled(account.id, !account.enabled) {
+                                        storeError = Self.storeFailedText
+                                    }
                                     reload()
                                 } label: {
                                     Label(account.enabled ? "停用" : "启用",
@@ -122,12 +126,14 @@ struct AccountView: View {
                 TextField("例如：小号", text: $renameText)
                 Button("保存") {
                     if let target = renameTarget {
+                        var ok = false
                         switch target {
                         case .heybox(let account):
-                            AccountStore.rename(account.id, alias: renameText)
+                            ok = AccountStore.rename(account.id, alias: renameText)
                         case .platform(let account):
-                            PlatformAccountStore.rename(account.id, renameText)
+                            ok = PlatformAccountStore.rename(account.id, renameText)
                         }
+                        if !ok { storeError = Self.storeFailedText }
                         reload()
                         state.accountVersion += 1
                     }
@@ -143,7 +149,7 @@ struct AccountView: View {
             )) {
                 Button("移除", role: .destructive) {
                     if let target = deleteTarget {
-                        AccountStore.remove(target.id)
+                        if !AccountStore.remove(target.id) { storeError = Self.storeFailedText }
                         state.accountStatus.removeValue(forKey: target.id)
                         deleteTarget = nil
                         reload()
@@ -163,8 +169,12 @@ struct AccountView: View {
             } message: {
                 Text("\(addedName ?? "") 已加入账号列表，默认启用，可以直接去「今天」执行签到。")
             }
+            .errorAlert($storeError)
         }
     }
+
+    /// 改备注 / 启停 / 移除写不进钥匙串时的统一提示。
+    static let storeFailedText = "钥匙串写入失败，这次改动没保存上。原来的数据没被动过，可以再试一次。" 
 
     /// 有账号的其它平台，首页和账号页都按这个顺序分组。
     private var otherPlatforms: [PlatformKind] {
@@ -229,7 +239,7 @@ struct AccountView: View {
 
     /// 停用只是让它不参与自动签到，登录态和记录都保留。
     private func toggleEnabled(_ account: StoredAccount) {
-        AccountStore.setEnabled(account.id, !account.enabled)
+        if !AccountStore.setEnabled(account.id, !account.enabled) { storeError = Self.storeFailedText }
         reload()
         state.accountVersion += 1
         state.message = account.enabled

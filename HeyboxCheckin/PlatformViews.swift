@@ -213,9 +213,15 @@ struct QRLoginSheet: View {
                     addedAt: Date(),
                     enabled: true
                 )
-                let saved = PlatformAccountStore.upsert(account)
-                PlatformAccountStore.setCookies(saved.id, cookies)
-                LogStore.info("platform", "\(platform.label) 登录成功 \(accountId)")
+                guard let saved = PlatformAccountStore.upsert(account) else {
+                    errorText = "钥匙串写入失败，这个账号没保存上。原来的登录信息没被动过，可以再试一次。"
+                    return
+                }
+                guard PlatformAccountStore.setCookies(saved.id, cookies) else {
+                    errorText = "钥匙串写入失败，这个账号没保存上。原来的登录信息没被动过，可以再试一次。"
+                    return
+                }
+                LogStore.info("platform", "\(platform.label) 登录成功 \(LogStore.maskId(accountId))")
                 phase = .ready
                 hint = "登录成功"
                 onSuccess()
@@ -848,8 +854,13 @@ struct PlatformDetailView: View {
         if let fresh = scoped.first(where: { $0.id == before.id }) {
             var merged = before
             merged.cookies = MiHoYoDriver.merge(before.cookies, with: fresh.cookies)
-            PlatformAccountStore.upsert(merged)
-            PlatformAccountStore.setCookies(merged.id, merged.cookies)
+            guard PlatformAccountStore.upsert(merged) != nil,
+                  PlatformAccountStore.setCookies(merged.id, merged.cookies) else {
+                message = "钥匙串写入失败，stoken 没保存上。原来的登录信息没被动过，可以再试一次。"
+                noticeTitle = "没保存上"
+                noticeBody = message
+                return
+            }
             reload()
             let hasLToken = !((merged.cookies["ltoken"] ?? merged.cookies["ltoken_v2"]) ?? "").isEmpty
             message = hasLToken

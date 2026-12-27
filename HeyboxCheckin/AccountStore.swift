@@ -71,8 +71,9 @@ enum AccountStore {
     // MARK: - 写
 
     /// 新增或更新账号（同 ID 视为同一账号，只刷新凭据）。
+    /// 返回 nil 表示钥匙串没写进去——调用方要弹窗，不能当成添加成功。
     @discardableResult
-    static func upsert(_ config: HeyboxConfig, alias: String? = nil) -> StoredAccount {
+    static func upsert(_ config: HeyboxConfig, alias: String? = nil) -> StoredAccount? {
         var list = all()
         let id = config.session.heyboxId
         let index: Int
@@ -87,22 +88,24 @@ enum AccountStore {
             index = list.count - 1
         }
 
-        save(list)
+        guard save(list) else { return nil }
         return list[index]
     }
 
-    static func remove(_ id: String) {
+    @discardableResult
+    static func remove(_ id: String) -> Bool {
         var list = all()
         list.removeAll { $0.id == id }
-        save(list)
+        return save(list)
     }
 
     /// 开 / 关某个账号是否参与签到任务。
-    static func setEnabled(_ id: String, _ enabled: Bool) {
+    @discardableResult
+    static func setEnabled(_ id: String, _ enabled: Bool) -> Bool {
         var list = all()
-        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
         list[index].enabled = enabled
-        save(list)
+        return save(list)
     }
 
     /// 参与签到任务的账号，按添加顺序。快捷指令和多账号一键执行只用这一批。
@@ -110,12 +113,13 @@ enum AccountStore {
         all().filter { $0.enabled }
     }
 
-    static func rename(_ id: String, alias: String) {
+    @discardableResult
+    static func rename(_ id: String, alias: String) -> Bool {
         var list = all()
-        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
         let trimmed = alias.trimmingCharacters(in: .whitespacesAndNewlines)
         list[index].alias = trimmed.isEmpty ? defaultAlias(id) : trimmed
-        save(list)
+        return save(list)
     }
 
     static func defaultAlias(_ heyboxId: String) -> String {
@@ -123,10 +127,14 @@ enum AccountStore {
         return "小黑盒 \(tail)"
     }
 
-    private static func save(_ list: [StoredAccount]) {
+    private static func save(_ list: [StoredAccount]) -> Bool {
         guard let data = try? JSONEncoder().encode(list),
-              let text = String(data: data, encoding: .utf8) else { return }
-        KeychainStore.write(text, account: listAccount)
+              let text = String(data: data, encoding: .utf8) else { return false }
+        if case .failure(let error) = KeychainStore.write(text, account: listAccount) {
+            LogStore.error("keychain", "账号列表写入失败：\(error.localizedDescription)")
+            return false
+        }
+        return true
     }
 
     /// 0.3.x 及更早版本只有一个账号，存在 heybox-config 里；升级后自动搬进列表。
@@ -142,7 +150,7 @@ enum AccountStore {
             alias: defaultAlias(config.session.heyboxId),
             addedAt: Date()
         )
-        save([account])
+        guard save([account]) else { return }
         KeychainStore.delete(account: legacyAccount)
     }
 }

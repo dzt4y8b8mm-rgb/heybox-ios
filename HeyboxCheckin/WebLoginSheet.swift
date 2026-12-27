@@ -18,14 +18,20 @@ final class WebLoginSession: ObservableObject {
     }()
 
     /// 只取目标域名下的 cookie，避免把别的站点的东西一起带走。
+    ///
+    /// 按 `domains` 的顺序取，**靠前的域优先**：登录域上常留着登录中途的同名临时 Cookie
+    /// （贴吧的 BDUSS 就出现过），拿它去调接口会被判成「未登录」——网页里明明已经登上了。
+    /// 上游 e6a4220 的 audit 修的就是这个，这里对齐。
     func readCookies(domains: [String]) async -> [String: String] {
         await withCheckedContinuation { continuation in
             store.httpCookieStore.getAllCookies { list in
                 var out: [String: String] = [:]
-                for cookie in list {
-                    guard domains.contains(where: { cookie.domain.contains($0) }) else { continue }
-                    guard !cookie.value.isEmpty else { continue }
-                    out[cookie.name] = cookie.value
+                for domain in domains {
+                    for cookie in list where cookie.domain.contains(domain) {
+                        guard !cookie.value.isEmpty else { continue }
+                        // 已经在更靠前的域里取到同名值，就不覆盖。
+                        if out[cookie.name] == nil { out[cookie.name] = cookie.value }
+                    }
                 }
                 continuation.resume(returning: out)
             }

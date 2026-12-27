@@ -176,7 +176,7 @@ struct QuarkDriver: PlatformDriver {
                 return .failed("没能读到账号信息：\(error.localizedDescription)")
             }
             let creds = Credentials(ticket: info.ticket, uid: info.uid, nickname: info.nickname, utdid: utdid)
-            LogStore.info("quark", "扫码登录成功 uid=\(info.uid)")
+            LogStore.info("quark", "扫码登录成功 uid=\(LogStore.maskId(info.uid))")
             return .success(cookies: Self.cookieBag(creds),
                             accountId: info.uid,
                             displayName: info.nickname.isEmpty ? nil : info.nickname)

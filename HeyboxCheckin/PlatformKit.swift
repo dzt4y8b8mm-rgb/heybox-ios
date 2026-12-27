@@ -253,57 +253,69 @@ enum PlatformAccountStore {
         all().filter { $0.enabled }
     }
 
+    /// 返回 nil 表示钥匙串没写进去——调用方要弹窗，不能当成添加成功。
     @discardableResult
-    static func upsert(_ account: PlatformAccount) -> PlatformAccount {
+    static func upsert(_ account: PlatformAccount) -> PlatformAccount? {
         var list = all()
-        if let index = list.firstIndex(where: { $0.id == account.id }) {
+        let index: Int
+        if let existing = list.firstIndex(where: { $0.id == account.id }) {
             var merged = account
-            merged.addedAt = list[index].addedAt
-            merged.enabled = list[index].enabled
+            merged.addedAt = list[existing].addedAt
+            merged.enabled = list[existing].enabled
             // 重新登录同一个账号时，备注名是用户自己起的，不能被登录返回的默认名冲掉。
-            merged.displayName = list[index].displayName
-            list[index] = merged
+            merged.displayName = list[existing].displayName
+            list[existing] = merged
+            index = existing
         } else {
             list.append(account)
+            index = list.count - 1
         }
-        save(list)
-        return account
+        guard save(list) else { return nil }
+        return list[index]
     }
 
-    static func setCookies(_ id: String, _ cookies: [String: String]) {
+    @discardableResult
+    static func setCookies(_ id: String, _ cookies: [String: String]) -> Bool {
         var list = all()
-        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
         list[index].cookies = cookies
-        save(list)
+        return save(list)
     }
 
-    static func setEnabled(_ id: String, _ enabled: Bool) {
+    @discardableResult
+    static func setEnabled(_ id: String, _ enabled: Bool) -> Bool {
         var list = all()
-        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
         list[index].enabled = enabled
-        save(list)
+        return save(list)
     }
 
-    static func rename(_ id: String, _ name: String) {
+    @discardableResult
+    static func rename(_ id: String, _ name: String) -> Bool {
         var list = all()
-        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         list[index].displayName = trimmed.isEmpty
             ? "\(list[index].platform.label) \(list[index].accountId)"
             : trimmed
-        save(list)
+        return save(list)
     }
 
-    static func remove(_ id: String) {
+    @discardableResult
+    static func remove(_ id: String) -> Bool {
         var list = all()
         list.removeAll { $0.id == id }
-        save(list)
+        return save(list)
     }
 
-    private static func save(_ list: [PlatformAccount]) {
+    private static func save(_ list: [PlatformAccount]) -> Bool {
         guard let data = try? JSONEncoder().encode(list),
-              let text = String(data: data, encoding: .utf8) else { return }
-        KeychainStore.write(text, account: storeKey)
+              let text = String(data: data, encoding: .utf8) else { return false }
+        if case .failure(let error) = KeychainStore.write(text, account: storeKey) {
+            LogStore.error("keychain", "平台账号列表写入失败：\(error.localizedDescription)")
+            return false
+        }
+        return true
     }
 }
 

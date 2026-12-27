@@ -66,14 +66,14 @@ enum PlatformCheckinService {
             )
             let options = wanted.subtracting(finished)
             if options.isEmpty {
-                LogStore.info("平台", "跳过 \(account.platform.label)｜\(account.display)：今日已完成")
-                lines.append("\(account.platform.label)｜\(account.display)：今日已完成，跳过")
+                LogStore.info("平台", "跳过 \(account.platform.label)｜\(LogStore.maskId(account.accountId))：今日已完成")
+                lines.append("\(account.platform.label)｜\(LogStore.maskId(account.accountId))：今日已完成，跳过")
                 onAccountEnd?(account.id)
                 continue
             }
 
             let started = Date()
-            LogStore.info("平台", "开始 \(account.platform.label)｜\(account.display) 槽=\(options.sorted())")
+            LogStore.info("平台", "开始 \(account.platform.label)｜\(LogStore.maskId(account.accountId)) 槽=\(options.sorted())")
             // 先把要跑的槽标成「等待」，跑到哪一项再改哪一项
             for slot in options.sorted() { onStep?(account.id, slot, .pending) }
             var phases: [String: TaskStatus] = [:]
@@ -89,8 +89,8 @@ enum PlatformCheckinService {
             }
             PlatformRecordStore.merge(result, account: account.id)
             let ms = Int(Date().timeIntervalSince(started) * 1000)
-            LogStore.info("平台", "结束 \(account.platform.label)｜\(account.display) \(ms)ms success=\(result.success) tasks=\(Self.describe(result.tasks)) 摘要=\(result.summary.replacingOccurrences(of: "\n", with: " / "))")
-            lines.append("\(account.platform.label)｜\(account.display)：\(result.summary)")
+            LogStore.info("平台", "结束 \(account.platform.label)｜\(LogStore.maskId(account.accountId)) \(ms)ms success=\(result.success) tasks=\(Self.describe(result.tasks)) 摘要=\(result.summary.replacingOccurrences(of: "\n", with: " / "))")
+            lines.append("\(account.platform.label)｜\(LogStore.maskId(account.accountId))：\(result.summary)")
             onAccountEnd?(account.id)
         }
         return lines.joined(separator: "\n")
@@ -111,7 +111,7 @@ enum PlatformCheckinService {
         RunOrigin.setManual(true)
         defer { RunOrigin.setManual(false) }
         let started = Date()
-        LogStore.info("平台", "开始 \(account.platform.label)｜\(account.display) 槽=\(options.sorted())")
+        LogStore.info("平台", "开始 \(account.platform.label)｜\(LogStore.maskId(account.accountId)) 槽=\(options.sorted())")
         for slot in options.sorted() { onStep?(account.id, slot, .pending) }
         var phases: [String: TaskStatus] = [:]
         let result = await driver.runDaily(account, options: options) { slot, status in
@@ -128,7 +128,7 @@ enum PlatformCheckinService {
         }
         PlatformRecordStore.merge(result, account: account.id)
         let ms = Int(Date().timeIntervalSince(started) * 1000)
-        LogStore.info("平台", "结束 \(account.platform.label)｜\(account.display) \(ms)ms success=\(result.success) tasks=\(Self.describe(result.tasks)) 摘要=\(result.summary.replacingOccurrences(of: "\n", with: " / "))")
+        LogStore.info("平台", "结束 \(account.platform.label)｜\(LogStore.maskId(account.accountId)) \(ms)ms success=\(result.success) tasks=\(Self.describe(result.tasks)) 摘要=\(result.summary.replacingOccurrences(of: "\n", with: " / "))")
         return result
     }
 

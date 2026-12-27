@@ -2,7 +2,6 @@ import XCTest
 @testable import HeyboxCheckin
 
 /// 日志脱敏：这是「日志里不该出现凭证」这条底线的守门测试。
-/// 只测当前实现**已经做到**的事，第 3 项（脱敏收紧）会把标准抬高，届时这里同步加用例。
 final class LogRedactTests: XCTestCase {
 
     /// 已知凭证键名：值必须被打成 ***，键名和 JSON 结构保留。
@@ -17,6 +16,60 @@ final class LogRedactTests: XCTestCase {
         XCTAssertTrue(out.contains(#""status":"ok""#), "非敏感字段要原样保留，否则日志没法用")
     }
 
+    /// 键名变体：驼峰、下划线、后缀版本号，都要按「键名含敏感片段」拦住。
+    /// 这些是旧实现（固定 10 个键名精确匹配）漏掉的一批。
+    func testRedactMasksKeyNameVariants() {
+        let raw = #"""
+        {"refreshToken":"rt-111","heybox_token":"ht-222","ltoken_v2":"lt-333",
+         "sessionid":"sid-444","Authorization":"Bearer aaa-555","MUSIC_U":"mu-666",
+         "device_id":"dev-777","SECRETKEY":"sk-888"}
+        """#
+        let out = LogStore.redact(raw)
+
+        for secret in ["rt-111", "ht-222", "lt-333", "sid-444", "aaa-555", "mu-666", "dev-777", "sk-888"] {
+            XCTAssertFalse(out.contains(secret), "键名变体的值漏进日志了：\(secret)")
+        }
+        XCTAssertTrue(out.contains(#""refreshToken":"***""#), "打码要保留键名，否则看不出是哪个字段")
+    }
+
+    /// 一段真实形态的假 Cookie：打码后整串搜不到任何一段原文。
+    func testRedactLeavesNoRecoverableCookieFragment() {
+        let fakeCookie = "SUB=_2A25L" + String(repeating: "a1B2c3D4", count: 12)
+        let raw = "cookie: \"\(fakeCookie)\""
+        let out = LogStore.redact(raw)
+
+        XCTAssertFalse(out.contains(fakeCookie), "整串 Cookie 还在")
+        XCTAssertFalse(out.contains(String(fakeCookie.prefix(20))), "Cookie 前 20 位还在")
+    }
+
+    /// 对齐上游 e6a4220 的 audit 清单：手机号、验证码、小黑盒 ID 这类也要打掉，
+    /// 但 `error_code` 这种排查必需的字段必须留着（上游是精确键名匹配，我们照抄一半）。
+    func testRedactMasksUpstreamAuditKeys() {
+        let raw = #"{"phone_num":"13800001111","phone":"13800001111","heybox_id":"123456","code":"654321","mid":"abc","error_code":"E1001"}"#
+        let out = LogStore.redact(raw)
+
+        for secret in ["13800001111", "123456", "654321"] {
+            XCTAssertFalse(out.contains(secret), "上游 audit 要求打码的字段漏了：\(secret)")
+        }
+        XCTAssertTrue(out.contains(#""error_code":"E1001""#), "错误码是排查必需，不能被误打码")
+    }
+
+    /// 非敏感字段和非字符串值都不动，嵌套结构也不该被改坏。
+    func testRedactKeepsHarmlessContent() {
+        let raw = #"{"nickname":"小明","error_code":0,"task_list":["签到","抽奖"],"nested":{"status":"ok"}}"#
+        let out = LogStore.redact(raw)
+
+        XCTAssertEqual(out, raw, "没有敏感字段时应当原样输出")
+    }
+
+    /// 引号没闭合的畸形响应：不能崩，也不能把原文丢掉。
+    func testRedactSurvivesMalformedJSON() {
+        let raw = #"{"SESSDATA":"broken"#
+        let out = LogStore.redact(raw)
+
+        XCTAssertFalse(out.contains("broken"), "值没闭合时也要先打码")
+    }
+
     /// 键名本身保留，只丢查询参数的值。排查时只关心「打了哪个接口」。
     func testSafePathDropsQueryValues() {
         let out = LogStore.safePath("https://api.xiaoheihe.cn/bbs/app/api/task/list?pkey=very-secret&heybox_id=9")
@@ -24,6 +77,15 @@ final class LogRedactTests: XCTestCase {
         XCTAssertFalse(out.contains("very-secret"), "URL 查询参数的值漏进日志了")
         XCTAssertTrue(out.contains("api.xiaoheihe.cn"))
         XCTAssertTrue(out.contains("pkey"), "参数名要留下，否则不知道调的是哪个接口")
+    }
+
+    /// 解析不了的 URL 不能原样回写：那可能正是一条带 token 的坏串。
+    func testSafePathHidesUnparsableInput() {
+        let raw = "https://bad host/路径 with space?token=abc123"
+        let out = LogStore.safePath(raw)
+
+        XCTAssertFalse(out.contains("abc123"), "坏 URL 的原文漏进日志了")
+        XCTAssertTrue(out.contains("无法解析"), "要留下可识别的占位，否则排查时分不清是哪种失败")
     }
 
     /// 账号 ID 只留前 2 后 2；太短的整串打码。

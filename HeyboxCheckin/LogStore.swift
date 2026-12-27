@@ -211,7 +211,8 @@ enum LogStore {
     /// 只保留 host + path + 查询参数的键名，值一律丢掉。
     /// 排查时只关心"打了哪个接口"，不打 URL 里的 token / qrcode_key。
     static func safePath(_ raw: String) -> String {
-        guard let url = URL(string: raw) else { return raw }
+        // 解析不了就只报长度：原文可能就是一条带 token 的坏 URL，绝不能落进日志。
+        guard let url = URL(string: raw) else { return "<无法解析的路径，\(raw.count) 字符>" }
         var text = (url.host ?? "") + url.path
         if let query = url.query, !query.isEmpty {
             let keys = query.split(separator: "&").compactMap { part -> String? in
@@ -223,38 +224,89 @@ enum LogStore {
         return text
     }
 
+    /// 键名里只要带下面任何一个片段，值一律换成 ***。
+    ///
+    /// 以前的实现是拿 10 个固定键名精确匹配（SESSDATA、pkey、token…），
+    /// 结果 `refreshToken`（驼峰）、`heybox_token`、`ltoken_v2`、`sessionid`
+    /// 这类变体一个都拦不住——等于把凭据原样写进日志。现在改成按键名片段判断，
+    /// 可能多打掉几个无害字段，但漏一个就是真泄漏。
+    /// 精确键名：太短或太通用的词只能整名匹配，否则 `error_code`、`status_code`
+    /// 这类排查必需的字段会被误打码。这份表对齐上游 AppLog 的敏感键清单。
+    private static let sensitiveKeys: Set<String> = [
+        "sessdata", "bili_jct", "dedeuserid", "access_key", "refresh_token",
+        "pkey", "x_pkey", "heybox_id", "x_heybox_id", "x_xhh_tokenid",
+        "hkey", "nonce", "_time", "_rnd", "imei", "device_id", "phone_num", "code",
+        "login_ticket", "ticket", "stoken", "sess", "smzdm_id", "user_smzdm_id",
+        "sessionkey", "accesstoken", "refreshtoken", "redirecturl", "uuid", "encryuuid",
+        "lt", "paramid", "reqid", "session_key", "token", "cookie",
+        "mid", "uid", "open_uid", "stuid", "ltuid", "account_id",
+        "phone", "mobile",
+    ]
+
+    /// 片段匹配：键名里带这些词就打码，兜住驼峰、下划线和带版本号的变体
+    /// （`refreshToken`、`ltoken_v2`、`MUSIC_U` 这类上游精确表容易漏的写法）。
+    private static let sensitiveFragments = [
+        "token", "cookie", "session", "secret", "auth", "pass", "ticket",
+        "sign", "sess", "cred", "pkey", "jct", "key", "device", "uid",
+    ]
+
     /// 响应体里的凭证字段打码，保留结构和错误码，方便对账又不会泄漏。
     /// 不用正则：JSON 的转义和 Swift 字符串转义叠在一起太容易写错。
     static func redact(_ text: String) -> String {
-        var out = text
-        for key in ["SESSDATA", "bili_jct", "DedeUserID", "access_key", "refresh_token",
-                    "pkey", "token", "cookie", "session_key", "device_id"] {
-            out = redactValue(of: key, in: out)
-        }
-        return out
-    }
-
-    /// 把 `"KEY":"任意值"` 里的值换成 ***，键名和结构保留。
-    private static func redactValue(of key: String, in text: String) -> String {
         var result = ""
         var rest = Substring(text)
-        while let found = rest.range(of: "\"" + key + "\"") {
-            result += rest[rest.startIndex..<found.upperBound]
-            rest = rest[found.upperBound...]
-            // 跳过冒号与空白
-            while let first = rest.first, first == ":" || first == " " { rest = rest.dropFirst() }
-            if rest.first == "\"" {
-                rest = rest.dropFirst()
-                if let end = rest.firstIndex(of: "\"") {
-                    result += ":\"***\""
-                    rest = rest[rest.index(after: end)...]
-                } else {
-                    result += ":\"***"
-                }
+
+        while let quote = rest.firstIndex(of: "\"") {
+            result += rest[rest.startIndex..<quote]
+            let afterQuote = rest.index(after: quote)
+            guard let keyEnd = rest[afterQuote...].firstIndex(of: "\"") else {
+                // 引号没闭合：剩下的原样带走，不再猜结构。
+                result += rest[quote...]
+                return result
             }
+            let key = rest[afterQuote..<keyEnd]
+            result += "\"" + String(key) + "\""
+
+            // 键名后面必须是冒号，才算一个键值对；否则只是普通字符串。
+            var cursor = rest.index(after: keyEnd)
+            while cursor < rest.endIndex, rest[cursor] == " " { cursor = rest.index(after: cursor) }
+            guard cursor < rest.endIndex, rest[cursor] == ":" else {
+                rest = rest[rest.index(after: keyEnd)...]
+                continue
+            }
+            let colon = cursor
+            cursor = rest.index(after: cursor)
+            while cursor < rest.endIndex, rest[cursor] == " " { cursor = rest.index(after: cursor) }
+
+            // 值不是字符串（数字、对象、数组、布尔）就原样往下走。
+            guard cursor < rest.endIndex, rest[cursor] == "\"" else {
+                rest = rest[cursor...]
+                continue
+            }
+
+            let valueStart = rest.index(after: cursor)
+            guard let valueEnd = rest[valueStart...].firstIndex(of: "\"") else {
+                // 值没闭合：连冒号一起原样带走。
+                result += rest[colon...]
+                return result
+            }
+
+            if isSensitive(key) {
+                result += ":\"***\""
+            } else {
+                result += rest[colon...valueEnd]
+            }
+            rest = rest[rest.index(after: valueEnd)...]
         }
+
         result += rest
         return result
+    }
+
+    private static func isSensitive(_ key: Substring) -> Bool {
+        let lower = key.lowercased()
+        if sensitiveKeys.contains(lower) { return true }
+        return sensitiveFragments.contains { lower.contains($0) }
     }
 
     /// 账号 ID 只留前 2 后 2，中间打码。

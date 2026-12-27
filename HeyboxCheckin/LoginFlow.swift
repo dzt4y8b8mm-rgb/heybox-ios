@@ -96,7 +96,9 @@ final class LoginFlow: ObservableObject {
             authenticated.shaderVersion = shader
         }
 
-        SessionStore.save(authenticated)
+        guard SessionStore.save(authenticated) else {
+            throw HeyboxError.response("钥匙串写入失败，账号没保存上。原来的登录信息没被动过，可以直接再登录一次。")
+        }
         pending = nil
         pendingPhone = nil
 
