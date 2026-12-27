@@ -280,8 +280,10 @@ enum LogStore {
             cursor = rest.index(after: cursor)
             while cursor < rest.endIndex, rest[cursor] == " " { cursor = rest.index(after: cursor) }
 
-            // 值不是字符串（数字、对象、数组、布尔）就原样往下走。
+            // 值不是字符串（数字、对象、数组、布尔）就原样往下走——
+            // 但冒号要先补回去，否则 `"a":0` 会被压成 `"a"0`，JSON 就废了。
             guard cursor < rest.endIndex, rest[cursor] == "\"" else {
+                result += rest[colon..<cursor]
                 rest = rest[cursor...]
                 continue
             }
