@@ -32,8 +32,10 @@ struct QRLoginSheet: View {
     /// 扫码突然失败时弹窗说，不再只改下面那行小字。
     @State private var errorText: String?
     @State private var pollTask: Task<Void, Never>?
-    /// 扫到已经添加过的账号：弹窗告诉用户，关掉后回到「添加账号」页。
-    @State private var duplicateId: String?
+    /// 写入前的拦截提示：号已在列表里，或者重登时扫成了另一个号。
+    @State private var prompt: CommitPrompt?
+    /// 等用户在「你登的是另一个账号」弹窗里点确认的那次扫码结果。
+    @State private var pendingScan: (cookies: [String: String], accountId: String, displayName: String?)?
 
     var body: some View {
         NavigationStack {
@@ -124,16 +126,32 @@ struct QRLoginSheet: View {
             .onAppear { restart() }
             .onDisappear { pollTask?.cancel() }
             .errorAlert($errorText)
-            .alert("这个账号已经添加过了", isPresented: Binding(
-                get: { duplicateId != nil },
-                set: { if !$0 { duplicateId = nil } }
+            .alert(prompt?.title ?? "", isPresented: Binding(
+                get: { prompt != nil },
+                set: { if !$0 { prompt = nil; pendingScan = nil } }
             )) {
-                Button("好") {
-                    duplicateId = nil
-                    dismiss()
+                if prompt?.kind == .otherAccount {
+                    Button("新增这个账号") {
+                        let scan = pendingScan
+                        prompt = nil
+                        pendingScan = nil
+                        if let scan {
+                            applySuccess(cookies: scan.cookies, accountId: scan.accountId, displayName: scan.displayName)
+                        }
+                    }
+                    Button("取消", role: .cancel) {
+                        prompt = nil
+                        pendingScan = nil
+                        dismiss()
+                    }
+                } else {
+                    Button("好") {
+                        prompt = nil
+                        dismiss()
+                    }
                 }
             } message: {
-                Text("ID \(duplicateId ?? "") 已经在账号列表里，不会重复添加。要加别的号，关掉后重新点一次登录。")
+                Text(prompt?.message ?? "")
             }
         }
     }
@@ -141,6 +159,34 @@ struct QRLoginSheet: View {
     private var isErrorPhase: Bool {
         if case .failed = phase { return true }
         return false
+    }
+
+    /// 判重通过后真正落库。弹窗里点「新增这个账号」也走这里。
+    private func applySuccess(cookies: [String: String], accountId: String, displayName: String?) {
+        let account = PlatformAccount(
+            platform: platform,
+            accountId: accountId,
+            displayName: displayName?.isEmpty == false ? displayName! : "\(platform.label) \(accountId)",
+            cookies: cookies,
+            addedAt: Date(),
+            enabled: true
+        )
+        guard let saved = PlatformAccountStore.upsert(account) else {
+            errorText = "钥匙串写入失败，这个账号没保存上。原来的登录信息没被动过，可以再试一次。"
+            return
+        }
+        guard PlatformAccountStore.setCookies(saved.id, cookies) else {
+            errorText = "钥匙串写入失败，这个账号没保存上。原来的登录信息没被动过，可以再试一次。"
+            return
+        }
+        LogStore.info("platform", "\(platform.label) 登录成功 \(LogStore.maskId(accountId))")
+        phase = .ready
+        hint = "登录成功"
+        onSuccess()
+        Task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            dismiss()
+        }
     }
 
     private func restart() {
@@ -200,36 +246,36 @@ struct QRLoginSheet: View {
                     hint = "已扫码，请在手机上点「确认登录」"
                 }
             case .success(let cookies, let accountId, let displayName):
-                if !allowsExisting, PlatformAccountStore.all().contains(where: {
-                    $0.platform == platform && $0.accountId == accountId && $0.id != reloginId
-                }) {
-                    pollTask?.cancel()
-                    hint = "这个账号已经添加过了"
-                    duplicateId = accountId
-                    return
+                if !allowsExisting {
+                    // 判重口径和网页登录、小黑盒短信一致，走 DuplicateCheck。
+                    let existing = Set(
+                        PlatformAccountStore.all()
+                            .filter { $0.platform == platform }
+                            .map(\.id)
+                    )
+                    let verdict = DuplicateCheck.outcome(
+                        existing: existing,
+                        candidate: DuplicateCheck.id(platform: platform.rawValue, accountId: accountId),
+                        reloginId: reloginId
+                    )
+                    switch verdict {
+                    case .alreadyAdded(let id):
+                        pollTask?.cancel()
+                        hint = "这个账号已经添加过了"
+                        prompt = CommitPrompt(kind: .alreadyAdded, accountId: id)
+                        return
+                    case .otherAccount(let id):
+                        // 先不写，等用户在弹窗里点确认；扫码结果先留在内存。
+                        pollTask?.cancel()
+                        hint = "你登的是另一个账号，等你确认"
+                        pendingScan = (cookies, accountId, displayName)
+                        prompt = CommitPrompt(kind: .otherAccount, accountId: id)
+                        return
+                    case .proceed:
+                        break
+                    }
                 }
-                let account = PlatformAccount(
-                    platform: platform,
-                    accountId: accountId,
-                    displayName: displayName?.isEmpty == false ? displayName! : "\(platform.label) \(accountId)",
-                    cookies: cookies,
-                    addedAt: Date(),
-                    enabled: true
-                )
-                guard let saved = PlatformAccountStore.upsert(account) else {
-                    errorText = "钥匙串写入失败，这个账号没保存上。原来的登录信息没被动过，可以再试一次。"
-                    return
-                }
-                guard PlatformAccountStore.setCookies(saved.id, cookies) else {
-                    errorText = "钥匙串写入失败，这个账号没保存上。原来的登录信息没被动过，可以再试一次。"
-                    return
-                }
-                LogStore.info("platform", "\(platform.label) 登录成功 \(LogStore.maskId(accountId))")
-                phase = .ready
-                hint = "登录成功"
-                onSuccess()
-                try? await Task.sleep(nanoseconds: 600_000_000)
-                dismiss()
+                applySuccess(cookies: cookies, accountId: accountId, displayName: displayName)
                 return
             case .expired:
                 phase = .expired

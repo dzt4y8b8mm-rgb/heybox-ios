@@ -186,7 +186,7 @@ struct AddAccountLoginView: View {
     @State private var message: String?
     /// 报错统一走弹窗。
     @State private var errorText: String?
-    @State private var duplicateId: String?
+    @State private var prompt: CommitPrompt?
 
     /// 钥匙串写不进去时的统一提示：说清「没保存上」和「旧凭据没被动过」，
     /// 用户关掉弹窗还停在当前页，填过的内容不清空。
@@ -235,13 +235,25 @@ struct AddAccountLoginView: View {
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("\(platform.label) · \(method.label)")
         .navigationBarTitleDisplayMode(.inline)
-        .alert("这个账号已经添加过了", isPresented: Binding(
-            get: { duplicateId != nil },
-            set: { if !$0 { duplicateId = nil } }
+        .alert(prompt?.title ?? "", isPresented: Binding(
+            get: { prompt != nil },
+            set: { if !$0 { prompt = nil } }
         )) {
-            Button("好") { duplicateId = nil }
+            if prompt?.kind == .otherAccountAdded {
+                Button("知道了") {
+                    let heyboxId = prompt?.displayId ?? ""
+                    prompt = nil
+                    onFinished(AccountStore.defaultAlias(heyboxId))
+                }
+            } else {
+                Button("好") { prompt = nil }
+            }
         } message: {
-            Text("ID \(duplicateId ?? "") 已经在账号列表里，不会重复添加。要加别的号，换一个手机号或换一个账号再登一次。如果只是想刷新这个号的登录，去账号详情页点「重新登录」。")
+            if prompt?.kind == .otherAccountAdded {
+                Text(prompt?.message ?? "")
+            } else {
+                Text("ID \(prompt?.displayId ?? "") 已经在账号列表里，不会重复添加。要加别的号，换一个手机号再登一次；如果只是想刷新这个号的登录，去账号详情页点「重新登录」。")
+            }
         }
         .sheet(isPresented: $showQR) {
             QRLoginSheet(platform: platform, reloginId: reloginPlatformId) {
@@ -708,9 +720,22 @@ struct AddAccountLoginView: View {
             let before = Set(AccountStore.all().map(\.id))
             let config = try await heyboxLogin.verify(code: sms)
             code = ""
-            if before.contains(config.session.heyboxId), reloginId != config.session.heyboxId {
-                duplicateId = config.session.heyboxId
+            // 判重口径和网页、扫码两条路一致。
+            let verdict = DuplicateCheck.outcome(
+                existing: Set(before.map { DuplicateCheck.id(platform: "heybox", accountId: $0) }),
+                candidate: DuplicateCheck.id(platform: "heybox", accountId: config.session.heyboxId),
+                reloginId: reloginPlatformId
+            )
+            switch verdict {
+            case .alreadyAdded(let id):
+                prompt = CommitPrompt(kind: .alreadyAdded, accountId: id)
                 return
+            case .otherAccount(let id):
+                // 这条路的凭据在 verify 里已经写进钥匙串了，撤不回来，只能事后说清楚。
+                prompt = CommitPrompt(kind: .otherAccountAdded, accountId: id)
+                return
+            case .proceed:
+                break
             }
             onFinished(AccountStore.defaultAlias(config.session.heyboxId))
         } catch {

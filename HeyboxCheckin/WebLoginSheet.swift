@@ -39,6 +39,47 @@ final class WebLoginSession: ObservableObject {
     }
 }
 
+/// 写入前的拦截提示。两种：号已在列表里、重登却登成了另一个号。
+struct CommitPrompt: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case alreadyAdded
+        /// 重登时登成了另一个号：**写入之前**问一句，用户不确认就不写。
+        case otherAccount
+        /// 同上，但那条路（小黑盒短信）登录成功时凭据已经落库，只能事后告知。
+        case otherAccountAdded
+    }
+    let kind: Kind
+    /// 完格式的 id，`平台:账号`。
+    let accountId: String
+    var id: String { "\(kind)-\(accountId)" }
+
+    /// 文案里只露账号那一段，别把 `sonkwo:` 这种前缀摊给用户看。
+    var displayId: String {
+        if let colon = accountId.firstIndex(of: ":") {
+            return String(accountId[accountId.index(after: colon)...])
+        }
+        return accountId
+    }
+
+    var title: String {
+        switch kind {
+        case .alreadyAdded: return "这个账号已经添加过了"
+        case .otherAccount, .otherAccountAdded: return "你登的是另一个账号"
+        }
+    }
+
+    var message: String {
+        switch kind {
+        case .alreadyAdded:
+            return "ID \(displayId) 已经在账号列表里，不会重复添加。要加别的号，关掉后重新点一次登录。"
+        case .otherAccount:
+            return "ID \(displayId) 和你刚点的「重新登录」不是同一个号。要把它加进账号列表吗？不想加就点取消，这条不会留下。"
+        case .otherAccountAdded:
+            return "ID \(displayId) 和你刚点的「重新登录」不是同一个号，它已经加进账号列表了，原来那个号没被动过。下次重登记得用原来那个号登录。"
+        }
+    }
+}
+
 struct WebLoginSheet: View {
 
     let platform: PlatformKind
@@ -73,8 +114,10 @@ struct WebLoginSheet: View {
     @State private var found = false
     @State private var probe: Timer?
     @StateObject private var session = WebLoginSession()
-    /// 这个账号已经在列表里了：弹窗提示，关掉后退回「添加账号」页。
-    @State private var duplicateId: String?
+    /// 写完之前的拦截提示：号已经在列表里，或者重登时登成了另一个号。
+    @State private var prompt: CommitPrompt?
+    /// 等用户在「你登的是另一个账号」弹窗里点确认的那份凭据。
+    @State private var pendingCookies: [String: String]?
     /// 手工粘贴 Cookie：网页登录被风控卡住时的备用入口，上游也留了这条路。
     @State private var showPaste = false
     /// 上次问服务端「这真的是登录态吗」的时间与结果，用于节流。
@@ -123,16 +166,31 @@ struct WebLoginSheet: View {
             }
             .onDisappear { probe?.invalidate() }
             .sheet(isPresented: $showPaste) { pasteSheet }
-            .alert("这个账号已经添加过了", isPresented: Binding(
-                get: { duplicateId != nil },
-                set: { if !$0 { duplicateId = nil } }
+            .alert(prompt?.title ?? "", isPresented: Binding(
+                get: { prompt != nil },
+                set: { if !$0 { prompt = nil; pendingCookies = nil } }
             )) {
-                Button("好") {
-                    duplicateId = nil
-                    dismiss()
+                if prompt?.kind == .otherAccount {
+                    Button("新增这个账号") {
+                        let id = prompt?.accountId ?? ""
+                        let cookies = pendingCookies ?? [:]
+                        prompt = nil
+                        pendingCookies = nil
+                        finish(cookies: cookies, accountId: id)
+                    }
+                    Button("取消", role: .cancel) {
+                        prompt = nil
+                        pendingCookies = nil
+                        dismiss()
+                    }
+                } else {
+                    Button("好") {
+                        prompt = nil
+                        dismiss()
+                    }
                 }
             } message: {
-                Text("ID \(duplicateId ?? "") 已经在账号列表里，不会重复添加。要加别的号，关掉后重新点一次登录。")
+                Text(prompt?.message ?? "")
             }
         }
     }
@@ -266,19 +324,41 @@ struct WebLoginSheet: View {
 
     /// 读到完整凭据后统一从这里写账号；网页轮询和粘贴 Cookie 两条路都走它。
     private func commit(cookies: [String: String], accountId: String) {
-        // 同一个账号再登一次没有意义，直接告诉用户，别把列表里的旧凭据悄悄覆盖掉。
-        // 重登同一个号不算重复：只有「别的账号」才拦。
-        let exists = PlatformAccountStore.all().contains {
-            $0.platform == platform && $0.accountId == accountId && $0.id != reloginId
-        }
-        if exists {
+        // 判重口径统一走 DuplicateCheck：三处入口（网页 / 扫码 / 小黑盒短信）必须一样，
+        // 以前各写各的，重登同一个号就被拦下来了。
+        let existing = Set(
+            PlatformAccountStore.all()
+                .filter { $0.platform == platform }
+                .map(\.id)
+        )
+        let verdict = DuplicateCheck.outcome(
+            existing: existing,
+            candidate: DuplicateCheck.id(platform: platform.rawValue, accountId: accountId),
+            reloginId: reloginId
+        )
+        switch verdict {
+        case .alreadyAdded(let id):
             probe?.invalidate()
-            LogStore.warn("weblogin", "\(platform.label) 账号 \(accountId) 已在列表里，跳过写入")
+            LogStore.warn("weblogin", "\(platform.label) 账号 \(id) 已在列表里，跳过写入")
             hint = "这个账号已经添加过了"
-            duplicateId = accountId
+            prompt = CommitPrompt(kind: .alreadyAdded, accountId: id)
             return
+        case .otherAccount(let id):
+            // 先别写，等用户在弹窗里点确认。凭据先留在内存里。
+            probe?.invalidate()
+            LogStore.info("weblogin", "\(platform.label) 重登时登成了另一个号 \(id)，等用户确认")
+            hint = "你登的是另一个账号，等你确认"
+            pendingCookies = cookies
+            prompt = CommitPrompt(kind: .otherAccount, accountId: id)
+            return
+        case .proceed:
+            break
         }
+        finish(cookies: cookies, accountId: accountId)
+    }
 
+    /// 判定通过后真正交回凭据。
+    private func finish(cookies: [String: String], accountId: String) {
         found = true
         probe?.invalidate()
         LogStore.info("weblogin", "\(platform.label) 网页登录拿到 \(cookies.count) 个 cookie，账号 \(accountId)")
