@@ -49,6 +49,13 @@
 
 ## 功能
 
+### 界面
+
+| 今天 | 账号 | 锁屏实时活动 |
+| :--: | :--: | :--: |
+| <img src="docs/screenshots/today.jpg" width="240" alt="今天页"> | <img src="docs/screenshots/accounts.jpg" width="240" alt="账号页"> | <img src="docs/screenshots/live-activity.jpg" width="360" alt="锁屏实时活动"> |
+| 进度条 + 一键执行，按平台分组的今日任务 | 多平台多账号，状态点、掩码 ID、启停一目了然 | 锁屏上看还差几个、每个账号卡在哪 |
+
 ### 签到
 
 | 平台 | 登录方式 | 任务 |
