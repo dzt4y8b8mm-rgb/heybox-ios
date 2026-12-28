@@ -60,6 +60,8 @@ extension PlatformKind {
         case .vivo: return [.web]
         // 再漫画照上游走网页登录：手机版登录页，登录态是 Cookie 里的 Bearer JWT。
         case .zaimanhua: return [.web]
+        // 百度网盘和贴吧共用百度通行证，只有网页登录。
+        case .baidupan: return [.web]
         // 夸克照上游走官方扫码：扫完换 service_ticket，签到时本地现算签名。
         case .quark: return [.qr]
         default: return []
@@ -287,6 +289,23 @@ struct AddAccountLoginView: View {
                     LogStore.info("kuro", "网页登录写入账号 \(LogStore.maskId(accountId))")
                     onFinished(saved.display)
                 }
+            } else if platform == .baidupan {
+                WebLoginSheet(
+                    platform: .baidupan,
+                    // 照上游：带 `u=pan.baidu.com` 的通行证登录页，登录完跳回网盘，BDUSS 才落在 .baidu.com 上。
+                    // 停在 wappass 首页也能登，但跳不回网盘就没法确认登录真的对网盘生效。
+                    startURL: URL(string: "https://wappass.baidu.com/passport/?login&u=https%3A%2F%2Fpan.baidu.com%2F")!,
+                    requiredCookieKeys: ["BDUSS"],
+                    accountIdKeys: ["BDUSS"],
+                    cookieDomains: ["pan.baidu.com", "wappass.baidu.com", "baidu.com"],
+                    // 和贴吧同一个通行证：一个号登过贴吧，网盘这边可能一进页面就自动登上了。
+                    initialHint: "和贴吧同一个百度账号，登完自动跳回网盘",
+                    accountIdBuilder: { cookies in BaiduPanDriver.accountId(for: cookies) },
+                    reloginId: reloginPlatformId,
+                    onSuccess: { cookies, accountId in
+                        writeBaiduPanAccount(cookies: cookies, accountId: accountId)
+                    }
+                )
             } else if platform == .tieba {
                 WebLoginSheet(
                     platform: .tieba,
@@ -648,6 +667,38 @@ struct AddAccountLoginView: View {
     }
 
     /// 贴吧账号落库：BDUSS 是密码等价物，id 用它的哈希，显示名取不到昵称就用 id 尾号。
+    /// 百度网盘账号落库：和贴吧同一张通行证、同一个 BDUSS 哈希当 id，
+    /// 但平台不同，各自一个账号条目，签到记录也分开算。
+    private func writeBaiduPanAccount(cookies: [String: String], accountId: String) {
+        let clean = cookies.filter { !$0.value.isEmpty }
+        let account = PlatformAccount(
+            platform: .baidupan,
+            accountId: accountId,
+            displayName: "百度网盘账号",
+            cookies: clean,
+            addedAt: Date(),
+            enabled: true
+        )
+        guard let saved = PlatformAccountStore.upsert(account) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        guard PlatformAccountStore.setCookies(saved.id, clean) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        LogStore.info("baidupan", "网页登录写入账号 \(LogStore.maskId(accountId))")
+        // 昵称能读到就补上，读不到不影响签到。
+        Task {
+            if let profile = await BaiduPanDriver.resolveProfile(clean),
+               let name = profile.name, !name.isEmpty {
+                PlatformAccountStore.rename(saved.id, name)
+                LogStore.info("baidupan", "读到网盘昵称 \(LogStore.maskId(name))")
+            }
+        }
+        onFinished(saved.display)
+    }
+
     private func writeTiebaAccount(cookies: [String: String], accountId: String, name: String?) {
         let clean = cookies.filter { !$0.value.isEmpty }
         let account = PlatformAccount(

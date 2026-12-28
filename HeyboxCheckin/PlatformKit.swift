@@ -26,6 +26,8 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
     case vivo
     /// 再漫画：手机版网页登录拿 Bearer JWT，`task/sign_in` 每日签到并领签到积分。
     case zaimanhua
+    /// 百度网盘：网页登录（同一套百度通行证）拿 BDUSS，成长值签到 / 每日答题 / PC 积分签到三槽。
+    case baidupan
 
     var id: String { rawValue }
 
@@ -45,6 +47,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .quark: return "夸克网盘"
         case .vivo: return "vivo社区"
         case .zaimanhua: return "再漫画"
+        case .baidupan: return "百度网盘"
         }
     }
 
@@ -52,7 +55,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
     var available: Bool {
         switch self {
         case .heybox, .bilibili, .mihoyo, .kuro, .tieba, .weibo, .sonkwo, .smzdm, .skland,
-             .netease, .cloud189, .quark, .vivo, .zaimanhua: return true
+             .netease, .cloud189, .quark, .vivo, .zaimanhua, .baidupan: return true
         default: return false
         }
     }
@@ -73,6 +76,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .quark: return "square.stack.3d.up.fill"
         case .vivo: return "bolt.horizontal.fill"
         case .zaimanhua: return "book.fill"
+        case .baidupan: return "externaldrive.fill"
         }
     }
 
@@ -92,6 +96,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .quark: return Color(red: 0.20, green: 0.36, blue: 0.94)
         case .vivo: return Color(red: 0.26, green: 0.38, blue: 0.95)
         case .zaimanhua: return Color(red: 0.96, green: 0.45, blue: 0.30)
+        case .baidupan: return Color(red: 0.18, green: 0.42, blue: 0.90)
         }
     }
 
@@ -112,6 +117,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .quark: return ["sign"]
         case .vivo: return ["checkin"]
         case .zaimanhua: return ["checkin"]
+        case .baidupan: return ["growth", "answer", "points"]
         default: return []
         }
     }
@@ -151,6 +157,9 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
             return ["checkin": "社区签到"]
         case .zaimanhua:
             return ["checkin": "每日签到"]
+        case .baidupan:
+            // 三槽对应的奖励不同：成长值走会员成长任务，答题 3 点，积分签到每天一次。
+            return ["growth": "成长值签到", "answer": "每日答题", "points": "积分签到"]
         default:
             return [:]
         }
@@ -186,6 +195,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .quark: return "总容量 (MB)"
         case .vivo: return "积分"
         case .zaimanhua: return "积分"
+        case .baidupan: return "积分"
         default: return "余额"
         }
     }
@@ -466,6 +476,7 @@ enum PlatformRegistry {
         case .quark: return QuarkDriver()
         case .vivo: return VivoDriver()
         case .zaimanhua: return ZaimanhuaDriver()
+        case .baidupan: return BaiduPanDriver()
         default: return nil
         }
     }

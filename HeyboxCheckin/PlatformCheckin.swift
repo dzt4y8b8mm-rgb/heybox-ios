@@ -307,6 +307,15 @@ enum PlatformCheckinService {
             // vivo 的签到接口同一天再调一次只回「已签到」，所以完成态只能靠探测拿。
             let probe = await VivoDriver.probe(account.cookies)
             return Inspection(probe)
+        case .baidupan:
+            // 三条通道都有只读状态接口：先探登录态，再读出今天哪几槽已签，今日页直接对得上服务端。
+            let outcome = await BaiduPanDriver.probeOutcome(account.cookies)
+            guard outcome.status == .ok else {
+                return Inspection(outcome.status, refreshed: outcome.refreshed)
+            }
+            let jar = outcome.refreshed ?? account.cookies
+            let done = await BaiduPanDriver.todayDoneSlots(jar)
+            return Inspection(.ok, done: done, refreshed: outcome.refreshed)
         case .zaimanhua:
             // 再漫画的签到接口同一天再调一次只回「已签到」（errno 1），完成态同样只能靠探测登录。
             // 任务列表里 id=8 的 status 哪一档算「已签」上游也没实测，这里不猜，只判登录态。
@@ -369,6 +378,8 @@ enum PlatformCheckinService {
             return await VivoDriver.probe(account.cookies)
         case .zaimanhua:
             return await ZaimanhuaDriver.probe(account.cookies)
+        case .baidupan:
+            return await BaiduPanDriver.probe(account.cookies)
         default:
             return .unknown
         }
