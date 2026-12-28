@@ -27,7 +27,7 @@ final class WebLoginSession: ObservableObject {
             store.httpCookieStore.getAllCookies { list in
                 var out: [String: String] = [:]
                 for domain in domains {
-                    for cookie in list where cookie.domain.contains(domain) {
+                    for cookie in list where WebCookieDomain.matches(cookieDomain: cookie.domain, target: domain) {
                         guard !cookie.value.isEmpty else { continue }
                         // 已经在更靠前的域里取到同名值，就不覆盖。
                         if out[cookie.name] == nil { out[cookie.name] = cookie.value }
@@ -36,6 +36,55 @@ final class WebLoginSession: ObservableObject {
                 continuation.resume(returning: out)
             }
         }
+    }
+}
+
+/// cookie 域名的匹配规则。
+///
+/// 以前是 `cookie.domain.contains(domain)`——只认「cookie 的域包含我们查的子域」这一个方向，
+/// 于是落在**父域**上的 cookie 全被丢掉。vivo 的会话凭据 `refresh_token` 就写在 `.vivo.com.cn` 上，
+/// `".vivo.com.cn".contains("bbs.vivo.com.cn")` 是 false，凭据一条都读不到，
+/// 登录完成后只剩 bbs 自己下发的 CSRF，服务端判未登录，界面就永远停在「正在读账号信息」。
+///
+/// 现在三个方向都认：同域、父域（目标以 `.cookie域` 结尾）、子域。
+/// 注意不能靠 `contains` 兜底跨站：`vvivo.com.cn` 不能命中 `bbs.vivo.com.cn`。
+enum WebCookieDomain {
+
+    static func normalized(_ domain: String) -> String {
+        let lowered = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lowered.hasPrefix(".") ? String(lowered.dropFirst()) : lowered
+    }
+
+    static func matches(cookieDomain: String, target: String) -> Bool {
+        let cookie = normalized(cookieDomain)
+        let want = normalized(target)
+        guard !cookie.isEmpty, !want.isEmpty else { return false }
+        if cookie == want { return true }
+        // 父域：cookie 在上级域上（`.vivo.com.cn` → 目标 `bbs.vivo.com.cn`）
+        if want.hasSuffix("." + cookie) { return true }
+        // 子域：cookie 在更具体的主机上（目标 `163.com` → cookie `music.163.com`）
+        if cookie.hasSuffix("." + want) { return true }
+        return false
+    }
+}
+
+/// 从登录后落地的 URL 里取账号 id。
+///
+/// vivo 的回调落在 `https://bbs.vivo.com.cn/newbbs?openid=<uid>`，而它 `auth/auth` 返回的账号 id
+/// 正是 `openId`——所以账号 id 有两条来源。原来只用服务端解析这一条，服务端不认就彻底卡死。
+enum WebLoginURL {
+
+    static func accountId(url: URL?, keys: [String]) -> String? {
+        guard let url, !keys.isEmpty, let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else {
+            return nil
+        }
+        for key in keys {
+            if let value = items.first(where: { $0.name.caseInsensitiveCompare(key) == .orderedSame })?.value,
+               !value.trimmingCharacters(in: .whitespaces).isEmpty {
+                return value.trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
     }
 }
 
@@ -104,6 +153,12 @@ struct WebLoginSheet: View {
     /// 账号 id 不在 cookie 里的平台（vivo 的 uid 要问 `auth/auth`）：凭据齐了之后调一次服务端解析。
     /// 返回 nil 表示还没读到（页面可能刚跳转完），这里继续等，不写死账号。
     var resolve: (([String: String]) async -> (accountId: String, name: String?)?)? = nil
+    /// 解析失败时给一句话的原因（vivo 用它把 `.expired` 与「服务异常」分开）。
+    /// 原来是吞进一个 nil，界面只能说「稍等一下」，用户和我都不知道卡在哪。
+    var diagnose: (([String: String]) async -> String?)? = nil
+    /// 从登录后落地的 URL 里取账号 id 的 query 键名（vivo 用 `openid`）。
+    /// 服务端解析读不到 id 时，这里还有第二条路，不至于彻底卡死。
+    var urlAccountIdKeys: [String] = []
     /// 从账号详情页「重新登录」进来时带上目标账号的 id（`平台:账号`）：
     /// 同一个号登回来是**刷新凭据**，不是重复添加，不能弹「已经添加过了」。
     var reloginId: String? = nil
@@ -126,25 +181,55 @@ struct WebLoginSheet: View {
     /// 服务端解析出来的账号（vivo 这类 id 不在 cookie 里的平台）。
     @State private var lastResolveAt = Date.distantPast
     @State private var resolvedProfile: (accountId: String, name: String?)?
+    /// 登录后落地的 URL（`didFinish` 最后一条），用来兜底取账号 id。
+    @State private var landedURL: URL?
+    /// 第一次读到完整凭据的时间：解析卡住超过 15 秒就出「手动完成」入口。
+    @State private var credentialSince: Date?
+    /// 判定停滞：凭据齐了但服务端一直不认。
+    @State private var stalled = false
+    /// 停滞原因（给用户看的那句）。
+    @State private var stalledReason: String?
+    /// 手动完成前的确认弹窗。
+    @State private var manualConfirm = false
+    @State private var lastLogAt = Date.distantPast
+    @State private var stalledReasonAt: Date?
+    /// 最近一次读到的凭据：用户点「用当前凭据直接完成」时用它写账号。
+    @State private var lastCookies: [String: String] = [:]
     @State private var pasteText = ""
     @State private var pasteError: String?
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.mini)
-                    Text(hint)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                    Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        // 停滞时不再转圈：一直转会让用户以为还在处理，就在那儿干等。
+                        if stalled {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.orange)
+                        } else {
+                            ProgressView().controlSize(.mini)
+                        }
+                        Text(hint)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                        Spacer(minLength: 0)
+                    }
+                    if stalled, manualId != nil {
+                        Button("用当前凭据直接完成") { manualConfirm = true }
+                            .font(.footnote.weight(.semibold))
+                            .buttonStyle(.borderless)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background(Color(.secondarySystemBackground))
 
-                WebView(url: startURL, configuration: session.configuration, desktop: useDesktopUA)
+                WebView(url: startURL, configuration: session.configuration, desktop: useDesktopUA) { url in
+                    landedURL = url
+                }
                     .ignoresSafeArea(edges: .bottom)
             }
             .navigationTitle("登录\(platform.label)")
@@ -166,6 +251,12 @@ struct WebLoginSheet: View {
             }
             .onDisappear { probe?.invalidate() }
             .sheet(isPresented: $showPaste) { pasteSheet }
+            .confirmationDialog("凭据可能不完整，仍要加进去吗", isPresented: $manualConfirm, titleVisibility: .visible) {
+                Button("加进去") { manualComplete() }
+                Button("再等等", role: .cancel) { }
+            } message: {
+                Text("现在读到的是部分凭据（\(stalledReason ?? "服务端没说明原因")）。加进去之后如果签到提示登录过期，到这个账号的详情页点一次「重新登录」就行，不用删掉重加。")
+            }
             .alert(prompt?.title ?? "", isPresented: Binding(
                 get: { prompt != nil },
                 set: { if !$0 { prompt = nil; pendingCookies = nil } }
@@ -280,8 +371,19 @@ struct WebLoginSheet: View {
     private func check() async {
         guard !found else { return }
         let cookies = await session.readCookies(domains: cookieDomains)
-        guard !cookies.isEmpty else { return }
-        guard requiredCookieKeys.contains(where: { !(cookies[$0] ?? "").isEmpty }) else { return }
+        if !cookies.isEmpty { lastCookies = cookies }
+        logProgress(cookies: cookies, stage: "读 cookie")
+        guard !cookies.isEmpty else {
+            // 以前这里是静默 return，真机上就看不出「根本没读到目标域的 cookie」。
+            logProgress(cookies: cookies, stage: "目标域下一条 cookie 都没有（可能还停在登录前，或凭据落在父域）")
+            return
+        }
+        let presentKeys = requiredCookieKeys.filter { !(cookies[$0] ?? "").isEmpty }
+        guard !presentKeys.isEmpty else {
+            logProgress(cookies: cookies, stage: "cookie 有了，但 \(requiredCookieKeys.joined(separator: "/")) 都不在里面")
+            return
+        }
+        if credentialSince == nil { credentialSince = Date() }
 
         // 有 cookie 不等于登录：微博给访客也会发 SUB，必须让服务端点头。
         // 校验要打一次接口，所以 3 秒最多问一次，别每秒都打。
@@ -290,6 +392,7 @@ struct WebLoginSheet: View {
             if now.timeIntervalSince(lastVerifyAt) >= 3 {
                 lastVerifyAt = now
                 verifyPassed = await verify(cookies)
+                logProgress(cookies: cookies, stage: "服务端校验 \(verifyPassed ? "通过" : "不通过")")
             }
             guard verifyPassed else {
                 setHint("读到了凭据，但服务端不认——可能还是访客态，请在这个页面真正登录一次")
@@ -305,16 +408,76 @@ struct WebLoginSheet: View {
                 resolvedProfile = await resolve(cookies)
             }
             guard let profile = resolvedProfile else {
-                setHint("已经登录上了，正在读账号信息，稍等一下")
+                // 解析失败不再只说「稍等一下」：把原因问出来（vivo 会区分未登录 / 请求太频繁 / 服务异常）。
+                let reason = await diagnoseReason(cookies)
+                logProgress(cookies: cookies, stage: "服务端解析没成：\(reason ?? "没有原因")")
+                markStalledIfNeeded(reason: reason)
+                if stalled {
+                    setHint("读到了凭据，但 \(platform.label) 没认（\(reason ?? "原因未知")）。可以点「用当前凭据直接完成」，或关掉重来。")
+                } else {
+                    setHint("已经登录上了，正在读账号信息，稍等一下")
+                }
                 return
             }
             derived = profile.accountId
         }
         guard let accountId = derived, !accountId.isEmpty else {
+            // 最后一条兜底：vivo 回落的 URL 上带着 openid，直接用它。
+            if let fromURL = WebLoginURL.accountId(url: landedURL, keys: urlAccountIdKeys) {
+                logProgress(cookies: cookies, stage: "cookie 里没有 id，改用落地 URL 上的 \(urlAccountIdKeys.joined(separator: "/"))")
+                commit(cookies: cookies, accountId: fromURL)
+                return
+            }
             setHint("已读到登录凭据，但还缺账号 id，稍等一下")
             return
         }
         commit(cookies: cookies, accountId: accountId)
+    }
+
+    /// 手动完成可用的账号 id：服务端解析出来的优先，其次登录后落地 URL 上的 openid。
+    private var manualId: String? {
+        if let resolvedProfile { return resolvedProfile.accountId }
+        return WebLoginURL.accountId(url: landedURL, keys: urlAccountIdKeys)
+    }
+
+    /// 问一次「为什么解析不出来」，3 秒节流。
+    private func diagnoseReason(_ cookies: [String: String]) async -> String? {
+        guard let diagnose else { return nil }
+        let now = Date()
+        if now.timeIntervalSince(stalledReasonAt ?? .distantPast) >= 3 {
+            stalledReasonAt = now
+            stalledReason = await diagnose(cookies)
+        }
+        return stalledReason
+    }
+
+    /// 凭据齐了 15 秒还解析不出来就算停滞，给用户一个出口。
+    private func markStalledIfNeeded(reason: String?) {
+        guard let since = credentialSince else { return }
+        guard Date().timeIntervalSince(since) >= 15 else { return }
+        guard !stalled else { return }
+        stalled = true
+        LogStore.warn("weblogin", "\(platform.label) 登录判定停滞：凭据已读到，解析 15 秒未成功（\(reason ?? "无原因")）")
+    }
+
+    /// 用户点「用当前凭据直接完成」：不再等服务端解析，按已有 id 写入。
+    ///
+    /// 为什么要明说风险：如果凭据本身不完整（比如会话 token 没读到），加进去之后签到会报登录过期。
+    /// 这时候用户只要在账号详情页点一次「重新登录」即可，不需要删掉重加。
+    private func manualComplete() {
+        guard let id = manualId else { return }
+        let source = resolvedProfile != nil ? "服务端解析" : "落地 URL"
+        LogStore.warn("weblogin", "\(platform.label) 用户选择用当前凭据直接完成，id 来源=\(source)")
+        commit(cookies: lastCookies, accountId: id)
+    }
+
+    /// 判定过程的日志：只记 cookie **名字**与数量，绝不记值。
+    private func logProgress(cookies: [String: String], stage: String) {
+        let now = Date()
+        guard now.timeIntervalSince(lastLogAt) >= 3 else { return }
+        lastLogAt = now
+        let names = cookies.keys.sorted().joined(separator: ",")
+        LogStore.info("weblogin", "\(platform.label) \(stage)｜cookie \(cookies.count) 个[\(names)]｜落地 \(LogStore.safePath(landedURL?.absoluteString ?? "-"))")
     }
 
     /// 轮询每秒跑一次，同样的提示不要反复赋值，免得界面闪。
@@ -385,6 +548,8 @@ private struct WebView: UIViewRepresentable {
     let configuration: WKWebViewConfiguration
     /// 桌面 UA：只给那些「手机 UA 下拿不到登录框」的平台用，默认还是手机 UA。
     var desktop: Bool = false
+    /// 每条页面加载完回调一次落地 URL：完成判定卡住时用它兜底取账号 id。
+    var onNavigation: ((URL) -> Void)? = nil
 
     func makeUIView(context: Context) -> WKWebView {
         let view = WKWebView(frame: .zero, configuration: configuration)
@@ -395,6 +560,7 @@ private struct WebView: UIViewRepresentable {
                 + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
         view.allowsBackForwardNavigationGestures = true
         view.navigationDelegate = context.coordinator
+        context.coordinator.onNavigation = onNavigation
         view.load(URLRequest(url: url))
         return view
     }
@@ -404,6 +570,8 @@ private struct WebView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
+        var onNavigation: ((URL) -> Void)?
+
         func webView(_ webView: WKWebView,
                      decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -420,6 +588,7 @@ private struct WebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             LogStore.info("weblogin", "页面加载完 \(LogStore.safePath(webView.url?.absoluteString ?? ""))")
+            if let url = webView.url { onNavigation?(url) }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

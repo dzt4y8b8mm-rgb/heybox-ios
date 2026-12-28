@@ -378,11 +378,16 @@ struct AddAccountLoginView: View {
                     startURL: URL(string: "https://passport.vivo.com.cn/v3/web/login/authorize?client_id=10&response_type=code&redirect_uri=https%3A%2F%2Fbbs.vivo.com.cn%2Fnewbbs%2F")!,
                     requiredCookieKeys: ["refresh_token", "BBS-CSRF-TOKEN"],
                     accountIdKeys: ["openId"],
-                    cookieDomains: ["bbs.vivo.com.cn", "passport.vivo.com.cn"],
+                    // 加上父域：vivo 的会话 token 有可能落在 `.vivo.com.cn` 上，只查两个子域会整条漏读。
+                    cookieDomains: ["bbs.vivo.com.cn", "passport.vivo.com.cn", "vivo.com.cn"],
                     initialHint: "下面是 vivo 通行证登录页：输手机号收验证码，登完会自动跳回社区，凭据跟着回来，不用手动关",
                     // 手机 UA 下登录页会把「同意条款」排到屏幕外，用电脑版布局才点得到
                     useDesktopUA: true,
                     resolve: { cookies in await VivoDriver.resolveProfile(cookies) },
+                    // 服务端不认时把原因问出来写进提示，别让用户干等。
+                    diagnose: { cookies in await VivoDriver.resolveFailureText(cookies) },
+                    // 跳回社区时 URL 上带着 openid，正是 vivo 的账号 id：服务端读不到就用它兜底。
+                    urlAccountIdKeys: ["openid"],
                     reloginId: reloginPlatformId,
                     onSuccess: { cookies, accountId in
                         writeVivoAccount(cookies: cookies, accountId: accountId)

@@ -127,6 +127,19 @@ struct VivoDriver: PlatformDriver {
         return nil
     }
 
+    /// 解析失败的一句话原因，给网页登录的停滞提示用。
+    /// 原来 `.expired` 与 `.unavailable` 都被压成 nil，界面只能说「稍等一下」，分不清是「服务端不认」还是「服务炸了」。
+    static func resolveFailureText(_ cookies: [String: String]) async -> String? {
+        switch await profileResult(cookies) {
+        case .ok:
+            return nil
+        case .expired:
+            return "服务端说这次不是登录态（可能只拿到部分凭据）"
+        case .unavailable(let message):
+            return message
+        }
+    }
+
     static func probe(_ cookies: [String: String]) async -> AccountStatus {
         switch await profileResult(cookies) {
         case .ok: return .ok
