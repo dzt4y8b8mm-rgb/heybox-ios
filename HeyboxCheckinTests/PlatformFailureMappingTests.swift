@@ -10,7 +10,7 @@ final class PlatformFailureMappingTests: XCTestCase {
 
     /// 每个平台的「异常 → 分类」函数。新增平台时必须在这里补一行，否则这条用例会漏掉它。
     private static let mappers: [(name: String, map: (Error) -> FailureKind)] = [
-        ("小黑盒", HeyboxError.failureKind),
+        ("小黑盒", HeyboxError.failureKind(of:)),
         ("哔哩哔哩", BilibiliDriver.failureKind),
         ("百度贴吧", TiebaDriver.failureKind),
         ("库街区", KuroDriver.failureKind),
@@ -72,45 +72,45 @@ final class PlatformFailureMappingTests: XCTestCase {
     }
 
     func testKuroErrorMapping() {
-        XCTAssertEqual(KuroDriver.failureKind(KuroError.sessionExpired), .sessionExpired)
+        XCTAssertEqual(KuroDriver.failureKind(KuroDriver.KuroError.sessionExpired), .sessionExpired)
         // 库街区的「验证码/人机验证/安全验证/频繁/风控」是一句文案，必须按关键字拆开。
-        XCTAssertEqual(KuroDriver.failureKind(KuroError.message("库街区要求人工验证：请完成安全验证")), .captcha)
-        XCTAssertEqual(KuroDriver.failureKind(KuroError.message("请求过于频繁")), .rateLimited)
-        XCTAssertEqual(KuroDriver.failureKind(KuroError.message("触发风控")), .riskBlocked)
-        XCTAssertEqual(KuroDriver.failureKind(KuroError.message("本月签到活动已结束")), .notApplicable)
-        XCTAssertEqual(KuroDriver.failureKind(KuroError.message("未知错误")), .unknown)
+        XCTAssertEqual(KuroDriver.failureKind(KuroDriver.KuroError.message("库街区要求人工验证：请完成安全验证")), .captcha)
+        XCTAssertEqual(KuroDriver.failureKind(KuroDriver.KuroError.message("请求过于频繁")), .rateLimited)
+        XCTAssertEqual(KuroDriver.failureKind(KuroDriver.KuroError.message("触发风控")), .riskBlocked)
+        XCTAssertEqual(KuroDriver.failureKind(KuroDriver.KuroError.message("本月签到活动已结束")), .notApplicable)
+        XCTAssertEqual(KuroDriver.failureKind(KuroDriver.KuroError.message("未知错误")), .unknown)
     }
 
     func testCloud189IpMismatchIsNetworkNotExpired() {
         // 天翼把 sessionKey 绑在换发时的出口 IP 上：换网络就能解，判成过期会让用户白重扫。
-        let kind = Cloud189Driver.failureKind(CloudError.ipMismatch("1.2.3.4"))
+        let kind = Cloud189Driver.failureKind(Cloud189Driver.CloudError.ipMismatch("1.2.3.4"))
         XCTAssertEqual(kind, .network)
         XCTAssertFalse(kind.needsRelogin)
-        XCTAssertEqual(Cloud189Driver.failureKind(CloudError.rejected("拒绝")), .sessionExpired)
+        XCTAssertEqual(Cloud189Driver.failureKind(Cloud189Driver.CloudError.rejected("拒绝")), .sessionExpired)
     }
 
     func testSonkwoAlreadyIsNotApplicable() {
-        XCTAssertEqual(SonkwoDriver.failureKind(SonkwoError.already), .notApplicable)
-        XCTAssertFalse(SonkwoDriver.failureKind(SonkwoError.already).isFailure)
-        XCTAssertEqual(SonkwoDriver.failureKind(SonkwoError.sessionExpired), .sessionExpired)
+        XCTAssertEqual(SonkwoDriver.failureKind(SonkwoDriver.SonkwoError.already), .notApplicable)
+        XCTAssertFalse(SonkwoDriver.failureKind(SonkwoDriver.SonkwoError.already).isFailure)
+        XCTAssertEqual(SonkwoDriver.failureKind(SonkwoDriver.SonkwoError.sessionExpired), .sessionExpired)
     }
 
     func testOtherPlatformExpiredMapping() {
-        XCTAssertEqual(QuarkDriver.failureKind(QuarkError.expired), .sessionExpired)
-        XCTAssertEqual(VivoDriver.failureKind(VivoError.expired), .sessionExpired)
-        XCTAssertEqual(WeiboDriver.failureKind(WeiboError.sessionExpired), .sessionExpired)
-        XCTAssertEqual(SklandDriver.failureKind(SklandError.sessionExpired), .sessionExpired)
-        XCTAssertEqual(MiHoYoDriver.failureKind(MiHoYoError.sessionExpired), .sessionExpired)
-        XCTAssertEqual(ZaimanhuaDriver.failureKind(ZaimanhuaError.message("任务失败")), .unknown)
+        XCTAssertEqual(QuarkDriver.failureKind(QuarkDriver.QuarkError.expired), .sessionExpired)
+        XCTAssertEqual(VivoDriver.failureKind(VivoDriver.VivoError.expired), .sessionExpired)
+        XCTAssertEqual(WeiboDriver.failureKind(WeiboDriver.WeiboError.sessionExpired), .sessionExpired)
+        XCTAssertEqual(SklandDriver.failureKind(SklandDriver.SklandError.sessionExpired), .sessionExpired)
+        XCTAssertEqual(MiHoYoDriver.failureKind(MiHoYoDriver.MiHoYoError.sessionExpired), .sessionExpired)
+        XCTAssertEqual(ZaimanhuaDriver.failureKind(ZaimanhuaDriver.ZaimanhuaError.message("任务失败")), .unknown)
     }
 
     /// 平台自定义的「非过期」错误不许被通用兜底翻成过期。
     func testCustomErrorsNeverBecomeSessionExpiredByDefault() {
-        XCTAssertEqual(QuarkDriver.failureKind(QuarkError.message("签到失败")), .unknown)
-        XCTAssertEqual(VivoDriver.failureKind(VivoError.message("签到失败")), .unknown)
-        XCTAssertEqual(WeiboDriver.failureKind(WeiboError.message("签到失败")), .unknown)
-        XCTAssertEqual(SklandDriver.failureKind(SklandError.message("签到失败")), .unknown)
-        XCTAssertEqual(MiHoYoDriver.failureKind(MiHoYoError.message("签到失败")), .unknown)
-        XCTAssertEqual(TiebaDriver.failureKind(TiebaError.message("签到失败")), .unknown)
+        XCTAssertEqual(QuarkDriver.failureKind(QuarkDriver.QuarkError.message("签到失败")), .unknown)
+        XCTAssertEqual(VivoDriver.failureKind(VivoDriver.VivoError.message("签到失败")), .unknown)
+        XCTAssertEqual(WeiboDriver.failureKind(WeiboDriver.WeiboError.message("签到失败")), .unknown)
+        XCTAssertEqual(SklandDriver.failureKind(SklandDriver.SklandError.message("签到失败")), .unknown)
+        XCTAssertEqual(MiHoYoDriver.failureKind(MiHoYoDriver.MiHoYoError.message("签到失败")), .unknown)
+        XCTAssertEqual(TiebaDriver.failureKind(TiebaDriver.TiebaError.message("签到失败")), .unknown)
     }
 }
