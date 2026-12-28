@@ -84,7 +84,10 @@ enum PlatformCheckinService {
             onAccount?(account.id)
 
             // 一键执行只补没做完的：今天已经记成完成（完成状态只增不减）的槽不再打请求。
+            // 今天「不适用」的槽（没开会员 / 没绑角色）自动跳过，不占分母也不打请求。
+            let notEligible = DailyCache.platformEligibility(account.id)?.notEligibleSlots ?? []
             let wanted = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+                .subtracting(notEligible)
             let finished = Set(
                 (PlatformRecordStore.today(account: account.id)?.tasks ?? [:])
                     .filter { $0.value == PlatformTaskState.finish.rawValue }
@@ -212,6 +215,8 @@ enum PlatformCheckinService {
             LogStore.warn("平台", "\(account.platform.label) 还没移植")
             return .failure("这个平台还没移植")
         }
+        // 用户自己点的执行：不剔「不适用」的槽——可能刚开了会员 / 刚绑了角色，
+        // 以服务端这次的结果为准（自动路径才按资格检测跳过）。
         let options = overrideOptions ?? PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
         // 用户自己点的执行：B 站分享即使挨过风控也允许再试一次（与上游一致）。
         RunOrigin.setManual(true)
@@ -484,6 +489,8 @@ extension PlatformCheckinService {
 
         case .baidupan:
             return await BaiduPanDriver.eligibility(cookies)
+        case .bilibili:
+            return await BilibiliDriver.eligibility(cookies)
 
         case .tieba:
             var report = EligibilityReport()
@@ -502,6 +509,9 @@ extension PlatformCheckinService {
                 LogStore.warn("tieba", "资格检测失败：\(error.localizedDescription)")
             }
             return report
+
+        case .workbuddy:
+            return await WorkBuddyDriver.eligibility(cookies)
 
         default:
             return EligibilityReport()

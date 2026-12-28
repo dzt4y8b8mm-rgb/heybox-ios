@@ -470,6 +470,44 @@ struct WorkBuddyDriver: PlatformDriver {
         throw ApiError.kind(.unknown, "WorkBuddy 请求失败（HTTP \(status)）")
     }
 
+    /// 只读资格检测：企业账号 / 当前没有签到活动 → 这个槽「不适用」，不占分母、自动跳过。
+    /// 查不到（断网 / 登录过期 / 接口异常）不算「不适用」。
+    static func eligibility(_ creds: [String: String]) async -> EligibilityReport {
+        guard let status = await fetchStatusQuietly(creds) else { return EligibilityReport() }
+        var report = EligibilityReport()
+        switch status {
+        case .active(let checkedIn, _, _, let activityName):
+            report.slots["checkin"] = .eligible
+            let name = (activityName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let state = checkedIn ? "今天已签" : "今天还没签"
+            report.rows = [EligibilityRow(
+                id: "checkin",
+                label: "每日签到",
+                bound: true,
+                detail: name.isEmpty ? state : "\(state) · \(name)"
+            )]
+        case .noActivity(let message):
+            report.slots["checkin"] = .notEligible(reason: "当前没有签到活动")
+            let detail = (message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            report.rows = [EligibilityRow(
+                id: "checkin",
+                label: "每日签到",
+                bound: false,
+                detail: detail.isEmpty ? "当前没有签到活动" : detail
+            )]
+        case .enterprise(let message):
+            report.slots["checkin"] = .notEligible(reason: "企业账号不支持个人签到")
+            let detail = (message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            report.rows = [EligibilityRow(
+                id: "checkin",
+                label: "每日签到",
+                bound: false,
+                detail: detail.isEmpty ? "企业账号不支持个人签到" : detail
+            )]
+        }
+        return report
+    }
+
     static func fetchStatusQuietly(_ creds: [String: String]) async -> Status? {
         try? await fetchStatus(creds)
     }

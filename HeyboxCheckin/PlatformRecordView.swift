@@ -100,7 +100,10 @@ struct PlatformRecordView: View {
     }
 
     private var todayStat: String {
-        let p = PlatformRecordStore.today(account: accountId)?.progress(in: slots) ?? (done: 0, total: total)
+        // 今天「不适用」的槽（没开会员 / 没绑角色）不占分母，和今天页口径一致。
+        let todaySlots = slots.subtracting(DailyCache.platformEligibility(accountId)?.notEligibleSlots ?? [])
+        let p = PlatformRecordStore.today(account: accountId)?.progress(in: todaySlots)
+            ?? (done: 0, total: todaySlots.count)
         return "\(p.done)/\(p.total)"
     }
 

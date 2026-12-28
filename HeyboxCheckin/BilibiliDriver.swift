@@ -130,6 +130,25 @@ struct BilibiliDriver: PlatformDriver {
         return nav
     }
 
+    // MARK: - 资格检测（大会员）
+
+    /// 只读资格检测：大会员权益只有大会员能领，没开就标「不适用」，不占分母。
+    /// 读不到 nav（断网 / 风控 / 登录过期）不算「不适用」。
+    static func eligibility(_ cookies: [String: String]) async -> EligibilityReport {
+        guard let profile = try? await BilibiliDriver.nav(cookies: cookies), profile.isLogin else {
+            return EligibilityReport()
+        }
+        var report = EligibilityReport()
+        report.slots["vip"] = profile.isVip ? .eligible : .notEligible(reason: "需要大会员")
+        report.rows = [EligibilityRow(
+            id: "vip",
+            label: "大会员",
+            bound: profile.isVip,
+            detail: profile.isVip ? "已开通：大会员权益可领" : "未开通：大会员权益不适用"
+        )]
+        return report
+    }
+
     // MARK: - 设备指纹与票据
 
     private static let browserCookieKeys: Set<String> = ["buvid3", "buvid4", "buvid_fp", "_uuid", "b_nut"]

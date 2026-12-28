@@ -77,9 +77,11 @@ enum MissedReminder {
         }
 
         for account in PlatformAccountStore.enabled() {
+            // 分母剔除今天「不适用」的槽（资格检测判的 + 记录里跳过的），否则永远提示差一项。
+            let notEligible = DailyCache.platformEligibility(account.id)?.notEligibleSlots ?? []
             let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+                .subtracting(notEligible)
             guard !slots.isEmpty else { continue }
-            // 分母剔除今天标记跳过的项（没开通大会员、没绑角色），否则永远提示差一项。
             let p = PlatformRecordStore.today(account: account.id)?.progress(in: slots)
                 ?? (done: 0, total: slots.count)
             if p.done < p.total {

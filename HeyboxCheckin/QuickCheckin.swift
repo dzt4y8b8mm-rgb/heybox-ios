@@ -190,7 +190,10 @@ enum QuickCheckin {
             return Failure(label: label, reason: RiskGuard.pausedText(account.id), isSkip: true)
         }
         // 只补没做完的槽：今天已完成的不再打请求，省时间也少一次风控机会。
+        // 今天「不适用」的槽（没开会员 / 没绑角色）自动跳过，不占快捷指令的 20 秒预算。
+        let notEligible = DailyCache.platformEligibility(account.id)?.notEligibleSlots ?? []
         let wanted = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+            .subtracting(notEligible)
         let finished = Set(
             (PlatformRecordStore.today(account: account.id)?.tasks ?? [:])
                 .filter { $0.value == PlatformTaskState.finish.rawValue }

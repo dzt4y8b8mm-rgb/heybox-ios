@@ -373,7 +373,10 @@ struct TodayView: View {
     /// 关掉的槽不算；今天判定不适用（没开大会员、没绑角色）的槽也不占格子，
     /// 否则「明明全做完了还差一项」。
     private func platformProgress(_ account: PlatformAccount) -> (done: Int, total: Int) {
+        // 今天判定「不适用」的槽（没开会员 / 没绑角色）不占格子：不剔的话没开大会员的号永远差一项。
+        let notEligible = state.platformEligibility[account.id]?.notEligibleSlots ?? []
         let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+            .subtracting(notEligible)
         guard let record = platformRecords[account.id] else {
             return ((state.platformDone[account.id] ?? []).intersection(slots).count, slots.count)
         }
@@ -410,6 +413,15 @@ struct TodayView: View {
             state.platformStatus[account.id] = result.status
             state.platformDone[account.id] = result.done
             DailyCache.setPlatformDone(account.id, result.done)
+            // 顺带做只读资格检测：今天哪些槽「不适用」，今天页的分母马上就能对上。
+            if account.platform.hasEligibilityCheck {
+                let report = await PlatformCheckinService.eligibility(account)
+                let previous = state.platformEligibility[account.id]
+                if report.hasVerdicts || previous == nil {
+                    state.platformEligibility[account.id] = report
+                    DailyCache.setPlatformEligibility(account.id, report)
+                }
+            }
         }
     }
 
@@ -455,7 +467,9 @@ struct TodayView: View {
         }
         let platformAccounts = PlatformAccountStore.enabled()
         for account in platformAccounts {
+            let notEligible = state.platformEligibility[account.id]?.notEligibleSlots ?? []
             let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+                .subtracting(notEligible)
             state.prepareSteps(account.id, slots: Array(slots))
         }
 

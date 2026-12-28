@@ -33,6 +33,10 @@ struct EligibilityReport: Equatable, Codable {
     /// 米游社缺 ltoken 时单独提示去补 stoken。
     var needsStoken: Bool = false
 
+    /// 这次查到了槽的结论（哪怕都是 unknown）。一个都没有说明什么都没查到，
+    /// 不能拿它覆盖当天已有的结论（一次断网不该把「不适用」冲回分母）。
+    var hasVerdicts: Bool { !slots.isEmpty }
+
     /// 今天「不适用」的槽（不进分母、自动跳过）。
     var notEligibleSlots: Set<String> {
         Set(slots.filter { $0.value.isNotEligible }.keys)

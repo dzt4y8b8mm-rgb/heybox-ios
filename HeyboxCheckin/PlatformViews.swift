@@ -625,12 +625,15 @@ struct PlatformDetailView: View {
         }
         let report = await PlatformCheckinService.eligibility(account)
         guard !Task.isCancelled else { return }
-        eligibility = report
-        state.platformEligibility[account.id] = report
-        DailyCache.setPlatformEligibility(account.id, report)
+        let previous = state.platformEligibility[account.id]
+        // 这次什么都没查到（断网 / 登录过期）就维持当天已有结论，别把它冲掉。
+        let merged = (report.hasVerdicts || previous == nil) ? report : (previous ?? report)
+        eligibility = merged
+        state.platformEligibility[account.id] = merged
+        DailyCache.setPlatformEligibility(account.id, merged)
         // 资格从「不适用」变成「有资格」（刚开了会员 / 刚绑了角色）：把今天被记成跳过的那条撤掉，
         // 不然界面恢复正常了、分母里还当它不存在。只动判定为 eligible 的槽。
-        for (slot, verdict) in report.slots where verdict == .eligible {
+        for (slot, verdict) in merged.slots where verdict == .eligible {
             PlatformRecordStore.clearSkip(account: account.id, slot: slot)
         }
         record = PlatformRecordStore.today(account: accountId)
@@ -1118,9 +1121,13 @@ struct PlatformWeekStrip: View {
             ForEach(days, id: \.self) { day in
                 let key = PlatformRecordStore.todayKey(day)
                 let record = records.first { $0.account == account && $0.day == key }
-                let p = record?.progress(in: slots) ?? (done: 0, total: total)
-                let done = p.total > 0 && p.done >= p.total
                 let isToday = Calendar.current.isDateInToday(day)
+                // 今天「不适用」的槽不占格子；以前的日期照旧按记录里的 skip 算。
+                let daySlots = isToday
+                    ? slots.subtracting(DailyCache.platformEligibility(account)?.notEligibleSlots ?? [])
+                    : slots
+                let p = record?.progress(in: daySlots) ?? (done: 0, total: daySlots.count)
+                let done = p.total > 0 && p.done >= p.total
 
                 VStack(spacing: 7) {
                     Text(TodayFormat.weekday(day))
