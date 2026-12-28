@@ -167,7 +167,7 @@ struct AccountView: View {
             )) {
                 Button("好") { addedName = nil }
             } message: {
-                Text("\(addedName ?? "") 已加入账号列表，默认启用，可以直接去「今天」执行签到。")
+                Text(Copy.added(addedName ?? ""))
             }
             .errorAlert($storeError)
         }

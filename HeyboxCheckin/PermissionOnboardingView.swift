@@ -38,7 +38,7 @@ struct PermissionOnboardingView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("还差两步")
                         .font(.system(size: 30, weight: .bold))
-                    Text("盒签要用下面三项，前两项关系到不漏签，第三项关系到能不能联网。")
+                    Text("前两项关系到不漏签，第三项关系到能不能联网。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -118,7 +118,7 @@ struct PermissionOnboardingView: View {
                 finish()
             }
         } message: {
-            Text("以后想开：设置 → 关于 → 权限，点右侧的「未授权」就会跳到系统设置里对应的开关。不会再来打扰你。")
+            Text("随时能在设置里补开，不会再来打扰你。")
         }
         .alert(settingAlertTitle, isPresented: $showSettingAlert) {
             Button("稍后") { finish() }
@@ -142,7 +142,7 @@ struct PermissionOnboardingView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("网络访问（无线数据）")
                     .font(.subheadline.weight(.semibold))
-                Text("国行 iPhone 第一次联网会弹「允许“盒签”使用无线数据？」，要选「允许」或「无线局域网与蜂窝网络」。这点点了不允许，就只能在 设置 → 盒签 → 无线数据 里重新打开。")
+                Text("国行 iPhone 第一次联网会问「允许“盒签”使用无线数据？」，选「允许」或「无线局域网与蜂窝网络」；点了不允许，只能在 设置 → 盒签 → 无线数据 里重开。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineSpacing(2)

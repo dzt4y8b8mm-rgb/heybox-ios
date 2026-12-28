@@ -153,7 +153,7 @@ struct SettingsView: View {
         } header: {
             Text("签到提醒")
         } footer: {
-            Text("到点提醒不需要快捷指令：App 每次打开都会把未来一个月的提醒提前预约好，到点由系统自己弹，App 不用在运行。今天全部签完会撤掉今天那条；没签完就按时响。\n\n打开过 App 会记住当天状态；跨过零点自动按新的一天算，默认是未签到。\n\n想额外要「还差几个账号」这种具体内容，可以在「快捷指令 → 自动化」里加一条每天 \(reminderTime.formatted(date: .omitted, time: .shortened)) 运行「检查未完成签到」，它会在通知里列出未完成的账号。\n\n锁屏实时活动只在到了上面这个提醒时间之后才挂出来；还没到点就打开又退出，不会弹。")
+            Text("到点由系统弹，不用快捷指令。细节见「帮助」。")
         }
     }
 
@@ -161,6 +161,15 @@ struct SettingsView: View {
 
     private var entrySection: some View {
         Section {
+            NavigationLink {
+                HelpDetailView()
+                    .toolbar(.hidden, for: .tabBar)
+            } label: {
+                entryLabel(icon: "questionmark.circle",
+                           title: "帮助",
+                           detail: "定时签到、到点提醒、更新与文件")
+            }
+
             NavigationLink {
                 DiagnosticsDetailView()
                     .toolbar(.hidden, for: .tabBar)
@@ -246,7 +255,7 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
         } footer: {
-            Text("从 GitHub Releases 查最新版本。打开设置时自动查一次，一天最多一次；点这一行随时都能再查一遍。有新版本就下载到本机，再从分享面板交给 SideStore。如果这个版本的包之前已经下过，点这一行会先问你要不要直接分享给 SideStore 安装，不用再下一次。")
+            Text("从 GitHub Releases 查最新版，一天自动查一次；点这行随时再查。")
         }
     }
 
@@ -271,7 +280,7 @@ struct SettingsView: View {
                 .padding(.vertical, 2)
             }
         } footer: {
-            Text("应用内下载的 IPA 都存在这里，也能在「文件」App 的「盒签」文件夹里找到。进去后左滑可删除或用其他 App 打开，右上角可以多选、全选、一键清空。")
+            Text("应用内下载的 IPA 都存在这里。")
         }
     }
 

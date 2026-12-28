@@ -1,6 +1,14 @@
 import SwiftUI
 
 /// 各页共用的卡片底、平台图标、时间格式和统计口径。
+/// 跨页面共用的一句文案：同一件事只在这里写一次，改口径改这里。
+enum Copy {
+    /// 添加账号成功：今天页与账号页两个入口都用这一句。
+    static func added(_ name: String) -> String {
+        "\(name) 已添加，可在「今天」直接执行"
+    }
+}
+
 enum CardStyle {
     static var background: some View {
         RoundedRectangle(cornerRadius: 18, style: .continuous)

@@ -671,7 +671,7 @@ enum TodayNotice: Identifiable {
     var message: String {
         switch self {
         case .added(let name):
-            return "\(name) 已加入账号列表，默认启用，可以直接在「今天」执行签到。"
+            return Copy.added(name)
         case .skipped(let labels):
             return "已跳过本次重复触发：\n" + labels.joined(separator: "\n")
                 + "\n\n等它跑完再看结果，不用重复点。"

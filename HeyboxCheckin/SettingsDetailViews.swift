@@ -2,6 +2,64 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
+// MARK: - 帮助（二级页）
+
+/// 设置 → 帮助：把设置页原来那几段长说明收进来，设置页本体只留一行现状。
+/// 规则见 DESIGN.md：能跳转就不在主页堆解释，细节放二级页。
+struct HelpDetailView: View {
+
+    var body: some View {
+        Form {
+            scheduleSection
+            reminderSection
+            updateSection
+            fileSection
+        }
+        .navigationTitle("帮助")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var scheduleSection: some View {
+        Section {
+            Text("到「快捷指令 → 自动化」新建一条个人自动化，时间选你想签到的点，动作选「一键签到」，跑的是所有启用账号。\n\n账号多、整条跑不完时，改用「签到指定账号」，一个动作跑一两个账号，避免整条超时。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("怎么定时签到")
+        }
+    }
+
+    private var reminderSection: some View {
+        Section {
+            Text("到点提醒不需要快捷指令：App 每次打开都会把未来一个月的提醒提前预约好，到点由系统自己弹，App 不用在运行。今天全部签完会撤掉今天那条；没签完就按时响。\n\n打开过 App 会记住当天状态；跨过零点自动按新的一天算，默认是未签到。\n\n想额外要「还差几个账号」这种具体内容，可以在「快捷指令 → 自动化」里加一条每天固定时间运行「检查未完成签到」，它会在通知里列出未完成的账号。\n\n锁屏实时活动只在到了提醒时间之后才挂出来；还没到点就打开又退出，不会弹。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("到点未完成提醒")
+        }
+    }
+
+    private var updateSection: some View {
+        Section {
+            Text("从 GitHub Releases 查最新版本。打开设置时自动查一次，一天最多一次；点「检查更新」随时都能再查一遍。\n\n有新版本就下载到本机，再从分享面板交给 SideStore 安装，账号和记录都保留。如果这个版本的包之前已经下过，点「检查更新」会先问你要不要直接分享给 SideStore，不用再下一次。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("检查更新与安装")
+        }
+    }
+
+    private var fileSection: some View {
+        Section {
+            Text("应用内下载的 IPA 都存在「已下载」里，也能在「文件」App 的「盒签」文件夹里找到。进去后左滑可删除或用其他 App 打开，右上角可以多选、全选、一键清空。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("下载的文件放哪")
+        }
+    }
+}
+
 // MARK: - 诊断（二级页）
 
 /// 设置 → 诊断：签名自检、任务列表、调试（模拟通知 / 实时活动）、运行日志。
