@@ -69,6 +69,7 @@ extension PlatformKind {
         case .baidupan: return [.web]
         // 起点读书没有可用的网页签到入口，只能粘抓包凭据。
         case .qidian: return [.paste]
+        case .workbuddy: return [.web]
         // 夸克照上游走官方扫码：扫完换 service_ticket，签到时本地现算签名。
         case .quark: return [.qr]
         default: return []
@@ -300,6 +301,11 @@ struct AddAccountLoginView: View {
                     }
                     LogStore.info("kuro", "网页登录写入账号 \(LogStore.maskId(accountId))")
                     onFinished(saved.display)
+                }
+            } else if platform == .workbuddy {
+                // 不是网页读 Cookie，是 OAuth 插件授权：先申请 state 再交给 WebView。
+                WorkBuddyLoginSheet { cookies, accountId, name in
+                    writeWorkBuddyAccount(cookies: cookies, accountId: accountId, name: name)
                 }
             } else if platform == .baidupan {
                 WebLoginSheet(
@@ -681,6 +687,27 @@ struct AddAccountLoginView: View {
     /// 贴吧账号落库：BDUSS 是密码等价物，id 用它的哈希，显示名取不到昵称就用 id 尾号。
     /// 百度网盘账号落库：和贴吧同一张通行证、同一个 BDUSS 哈希当 id，
     /// 但平台不同，各自一个账号条目，签到记录也分开算。
+    private func writeWorkBuddyAccount(cookies: [String: String], accountId: String, name: String?) {
+        let account = PlatformAccount(
+            platform: .workbuddy,
+            accountId: accountId,
+            displayName: name ?? "WorkBuddy \(accountId)",
+            cookies: cookies,
+            addedAt: Date(),
+            enabled: true
+        )
+        guard let saved = PlatformAccountStore.upsert(account) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        guard PlatformAccountStore.setCookies(saved.id, cookies) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        LogStore.info("workbuddy", "插件授权写入账号 \(LogStore.maskId(accountId))")
+        onFinished(saved.display)
+    }
+
     private func writeBaiduPanAccount(cookies: [String: String], accountId: String) {
         let clean = cookies.filter { !$0.value.isEmpty }
         let account = PlatformAccount(

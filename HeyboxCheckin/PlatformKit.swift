@@ -30,6 +30,8 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
     case baidupan
     /// 起点读书：没有网页签到入口，粘贴抓包拿到的 QDInfo / SDKSign / ywkey / ywguid 四项后签到。
     case qidian
+    /// WorkBuddy：OAuth 插件授权拿令牌，`billing/meter` 的每日签到一槽（成长中心单独排期）。
+    case workbuddy
 
     var id: String { rawValue }
 
@@ -51,6 +53,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .zaimanhua: return "再漫画"
         case .baidupan: return "百度网盘"
         case .qidian: return "起点读书"
+        case .workbuddy: return "WorkBuddy"
         }
     }
 
@@ -58,7 +61,8 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
     var available: Bool {
         switch self {
         case .heybox, .bilibili, .mihoyo, .kuro, .tieba, .weibo, .sonkwo, .smzdm, .skland,
-             .netease, .cloud189, .quark, .vivo, .zaimanhua, .baidupan, .qidian: return true
+             .netease, .cloud189, .quark, .vivo, .zaimanhua, .baidupan, .qidian,
+             .workbuddy: return true
         default: return false
         }
     }
@@ -81,6 +85,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .zaimanhua: return "book.fill"
         case .baidupan: return "externaldrive.fill"
         case .qidian: return "books.vertical.fill"
+        case .workbuddy: return "sparkles"
         }
     }
 
@@ -102,6 +107,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .zaimanhua: return Color(red: 0.96, green: 0.45, blue: 0.30)
         case .baidupan: return Color(red: 0.18, green: 0.42, blue: 0.90)
         case .qidian: return Color(red: 0.69, green: 0.22, blue: 0.20)
+        case .workbuddy: return Color(red: 0.35, green: 0.30, blue: 0.85)
         }
     }
 
@@ -124,6 +130,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .zaimanhua: return ["checkin"]
         case .baidupan: return ["growth", "answer", "points"]
         case .qidian: return ["checkin"]
+        case .workbuddy: return ["checkin"]
         default: return []
         }
     }
@@ -168,6 +175,9 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
             return ["growth": "成长值签到", "answer": "每日答题", "points": "积分签到"]
         case .qidian:
             return ["checkin": "每日签到"]
+        case .workbuddy:
+            // 成长中心（六个动态槽）按拍板不进首批，这一槽只对应计费中心的每日签到。
+            return ["checkin": "每日签到"]
         default:
             return [:]
         }
@@ -206,6 +216,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .baidupan: return "积分"
         // 起点余额「点币」的单位上游没写清，0.25.0 不展示余额；这里保留一个名字备用。
         case .qidian: return "点币"
+        case .workbuddy: return "积分"
         default: return "余额"
         }
     }
@@ -488,6 +499,7 @@ enum PlatformRegistry {
         case .zaimanhua: return ZaimanhuaDriver()
         case .baidupan: return BaiduPanDriver()
         case .qidian: return QidianDriver()
+        case .workbuddy: return WorkBuddyDriver()
         default: return nil
         }
     }

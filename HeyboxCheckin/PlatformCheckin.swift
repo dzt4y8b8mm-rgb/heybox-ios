@@ -307,6 +307,18 @@ enum PlatformCheckinService {
             // vivo 的签到接口同一天再调一次只回「已签到」，所以完成态只能靠探测拿。
             let probe = await VivoDriver.probe(account.cookies)
             return Inspection(probe)
+        case .workbuddy:
+            // 只读状态接口就能看出今天签没签，探测顺带把续期后的凭据交回调用方。
+            let outcome = await WorkBuddyDriver.probeOutcome(account.cookies)
+            guard outcome.status == .ok else {
+                return Inspection(outcome.status, refreshed: outcome.refreshed)
+            }
+            let jar = outcome.refreshed ?? account.cookies
+            if let status = await WorkBuddyDriver.fetchStatusQuietly(jar),
+               case .active(let checkedIn, _, _, _) = status {
+                return Inspection(.ok, done: checkedIn ? ["checkin"] : [], refreshed: outcome.refreshed)
+            }
+            return Inspection(.ok, refreshed: outcome.refreshed)
         case .qidian:
             // 起点有只读的签到详情接口，探测通过后顺带读出今天签没签。
             let outcome = await QidianDriver.probeOutcome(account.cookies)
@@ -392,6 +404,10 @@ enum PlatformCheckinService {
             return await BaiduPanDriver.probe(account.cookies)
         case .qidian:
             return await QidianDriver.probe(account.cookies)
+        case .workbuddy:
+            let outcome = await WorkBuddyDriver.probeOutcome(account.cookies)
+            if let fresh = outcome.refreshed { PlatformAccountStore.setCookies(account.id, fresh) }
+            return outcome.status
         default:
             return .unknown
         }
