@@ -482,6 +482,9 @@ extension PlatformCheckinService {
             }
             return report
 
+        case .baidupan:
+            return await BaiduPanDriver.eligibility(cookies)
+
         case .tieba:
             var report = EligibilityReport()
             do {

@@ -429,6 +429,65 @@ struct BaiduPanDriver: PlatformDriver {
         return .failed(error.localizedDescription)
     }
 
+    // MARK: - 资格检测（超级会员）
+
+    /// 业务码 / 文案判「不是超级会员」：`10001 / not vip`、`421003 / signin not allow`。
+    static func notVip(code: Int?, message: String) -> Bool {
+        if code == growthNotAllowedCode || code == 10001 { return true }
+        let text = message.lowercased()
+        return text.contains("not vip") || text.contains("signin not allow")
+    }
+
+    /// 只读资格检测：成长值签到 / 每日答题是超级会员才有的任务。
+    /// 判据就是执行时那两个业务码；查不到（断网 / -6 登录过期 / 没见过的码）不算「不适用」。
+    static func eligibility(_ cookies: [String: String]) async -> EligibilityReport {
+        var report = EligibilityReport()
+        var vip: Bool?
+
+        do {
+            let status = try await growthStatus(cookies)
+            if status.loginExpired {
+                // 登录过期：两个槽都留 unknown，交给登录态那条线去判
+                LogStore.warn("baidupan", "资格检测：登录已过期")
+                return report
+            }
+            if status.ok {
+                vip = true
+                report.slots["growth"] = .eligible
+            } else if notVip(code: status.code, message: status.message) {
+                vip = false
+                report.slots["growth"] = .notEligible(reason: "需要超级会员")
+            }
+        } catch {
+            LogStore.warn("baidupan", "资格检测 growth 失败：\(error.localizedDescription)")
+        }
+
+        do {
+            let question = try await dailyQuestion(cookies)
+            if question.code == -6 {
+                // 登录过期：answer 留 unknown
+            } else if question.ok {
+                if vip == nil { vip = true }
+                report.slots["answer"] = .eligible
+            } else if notVip(code: question.code, message: question.message) {
+                if vip == nil { vip = false }
+                report.slots["answer"] = .notEligible(reason: "需要超级会员")
+            }
+        } catch {
+            LogStore.warn("baidupan", "资格检测 answer 失败：\(error.localizedDescription)")
+        }
+
+        if let vip {
+            report.rows = [EligibilityRow(
+                id: "vip",
+                label: "超级会员",
+                bound: vip,
+                detail: vip ? "已开通：成长值签到、每日答题都能做" : "未开通：成长值签到、每日答题不适用"
+            )]
+        }
+        return report
+    }
+
     // MARK: - 日常
 
     func generateQR() async throws -> (url: String, key: String) {

@@ -881,18 +881,18 @@ struct PlatformDetailView: View {
         let enabled = slots.contains(slot)
         let phase = state.stepPhase(account.id, slot: slot)
         let done = record?.tasks[slot] == PlatformTaskState.finish.rawValue
+        // 今天「不适用」：资格检测判的（没开会员 / 没绑角色）或今天记录里服务端标的跳过。
+        // 它不进分母、自动执行跳过，行上标「不适用」，开关直接关掉置灰不给操作。
+        // 不能画绿勾：0.25.1 的「三项全绿却显示 2/2」就是这么来的。
         let notApplicable = notApplicableSlots.contains(slot) && !done
-        // 今天判了「不适用」的槽（skipped）：按上游详情页的口径写「未开放」，不再画绿勾。
-        // 它本来就不进分母（2/2 里的 2），画成绿勾就成了「三项全绿却显示 2/2」。
-        let skipped = enabled && !done && record?.tasks[slot] == PlatformTaskState.skip.rawValue
 
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(platform.taskTitles[slot] ?? slot)
                     .font(.subheadline)
-                    .foregroundStyle(enabled ? .primary : .secondary)
+                    .foregroundStyle(enabled && !notApplicable ? .primary : .secondary)
 
-                if skipped, let note = skipNote(slot) {
+                if notApplicable, let note = notApplicableNote(slot) {
                     Text(note)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -906,46 +906,58 @@ struct PlatformDetailView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.trailing, editable ? 6 : 0)
-            } else if skipped {
-                Text("未开放")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.trailing, editable ? 6 : 0)
             } else {
                 TaskStateMark(phase: phase, done: done, enabled: enabled)
                     .padding(.trailing, editable ? 6 : 0)
             }
 
             if editable {
-                Toggle("", isOn: Binding(
-                    // get 每次实时读 UserDefaults：写回页面求值时的常量会让开关点一下弹回，
-                    // 表现为「点了没反应，退出再进来才变」。
-                    get: {
-                        PlatformTaskPrefs.enabledSlots(account.platform, account: account.id).contains(slot)
-                    },
-                    set: { value in
-                        PlatformTaskPrefs.setEnabled(account.platform, account: account.id, slot: slot, value)
-                        // 打开某项时，把今天「这项不适用」的旧判定撤掉，否则分母不会跟着变。
-                        if value { PlatformRecordStore.clearSkip(account: account.id, slot: slot) }
-                        slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
-                        record = PlatformRecordStore.today(account: accountId)
-                        // 只推本地版本号（不推 accountVersion）：今天页读到就会重算分母，
-                        // 又不会因此触发一次多余的全量网络重扫。
-                        state.recordVersion += 1
-                    }
-                ))
-                .labelsHidden()
-                .tint(.orange)
+                if notApplicable {
+                    // 不适用的任务选项：直接关闭、置灰、点不动；不改写用户存着的开关值，
+                    // 等开了会员 / 绑了角色（资格恢复）就照原样回来。
+                    Toggle("", isOn: .constant(false))
+                        .labelsHidden()
+                        .tint(Color(.systemGray3))
+                        .disabled(true)
+                } else {
+                    Toggle("", isOn: Binding(
+                        // get 每次实时读 UserDefaults：写回页面求值时的常量会让开关点一下弹回，
+                        // 表现为「点了没反应，退出再进来才变」。
+                        get: {
+                            PlatformTaskPrefs.enabledSlots(account.platform, account: account.id).contains(slot)
+                        },
+                        set: { value in
+                            PlatformTaskPrefs.setEnabled(account.platform, account: account.id, slot: slot, value)
+                            // 打开某项时，把今天「这项不适用」的旧判定撤掉，否则分母不会跟着变。
+                            if value { PlatformRecordStore.clearSkip(account: account.id, slot: slot) }
+                            slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+                            record = PlatformRecordStore.today(account: accountId)
+                            // 只推本地版本号（不推 accountVersion）：今天页读到就会重算分母，
+                            // 又不会因此触发一次多余的全量网络重扫。
+                            state.recordVersion += 1
+                        }
+                    ))
+                    .labelsHidden()
+                    .tint(.orange)
+                }
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
     }
 
-    /// 「未开放」那一行为什么没开。照上游 `BaiduPanTaskRows` 的口径：
-    /// 百度网盘的成长值签到 / 每日答题都是超级会员才有的任务。
-    private func skipNote(_ slot: String) -> String? {
-        platform == .baidupan ? "需要超级会员" : nil
+    /// 「不适用」那一行为什么不适用：优先用资格检测给的原因，没检测到时按平台兜底
+    /// （和 0.25.1 百度网盘「需要超级会员」的说明一致）。
+    private func notApplicableNote(_ slot: String) -> String? {
+        if let reason = eligibility.slots[slot]?.reason { return reason }
+        switch platform {
+        case .baidupan:
+            return ["growth", "answer"].contains(slot) ? "需要超级会员" : nil
+        case .bilibili:
+            return slot == "vip" ? "需要大会员" : nil
+        default:
+            return nil
+        }
     }
 
     /// 米游社补登录：stoken 会过期，过期后社区打卡就废了，扫一次码换新的。
