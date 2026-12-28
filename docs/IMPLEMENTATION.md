@@ -190,6 +190,7 @@ vivo 社区是上游 2.10.0 新接的平台。它的签到接口是全网少见�
   - 每日答题：`/act/v2/membergrowv2/getdailyquestion|answerquestion`。**答案直接在题面里**（`data.answer`），所以是取题 → 原样提交 `ask_id` + `answer`，不用推理；`answer_status == 1` 表示已答。
   - 积分签到：`/coins/pc/signinlist|signin`，必须用 PC 客户端 UA（`baidunetdisk/8.8.8 … Electron/22.3.27`）和 `operation/activitys/goldcoin` 作为 Referer，否则服务端不认这次签到。余额取 `points_balance`。
 - **业务码口径**：`421001` 今天已签（不是失败）、`421003` / `signin not allow` 是「这个账号没有这项任务」——普通账号没有成长值通道，判 `skip` 而不是失败，也不占完成度分母；`9502` 已答题；`-6` / `invalid bduss` / 文案命中「账户已过期」才是掉登录。
+- **skip 在界面上的说法（0.25.1）**：详情页任务行不画绿勾，改写「未开放」，百度网盘标题下带一行「需要超级会员」（上游 `BaiduPanTaskRows` 的原话）；`TaskStateMark` 的 `.skipped` 分支也去掉了。之前 skip 画成绿勾，跟「今日已完成 2/2」的分母打架：三行全绿却只算 2 项。分母口径没变（skip 不进分母）。
 - **HTTP 状态在这里要自己翻译**：`PlatformHTTP` 不因非 2xx 抛错，所以 `json()` 里按状态码分级——401 掉登录、403/412 风控（**不判重登**，风控时登录态其实好的）、429 限流、5xx 当接口改版、200 但不是 JSON 也当接口改版。这一条踩过的坑：把 403 判成过期，用户会在完全正常的登录态下被反复要求重登。
 - **今日完成度不用猜**：三条通道都有只读状态接口，`inspect` 先探登录态，再读 `today_signed` / `answer_status` / `signed_today` 得出今天哪几槽已签。和 vivo、再漫画那种「只能靠跑一次确认」不同，这里的完成度对得上服务端。
 - **失败边界**：三槽里只要有一槽 `finish` 就算这次成功，另一槽失败只写「待重试」并进摘要；三槽都失败才整体报失败；三槽都断网按 `.network` 归类，不会冒充登录过期。

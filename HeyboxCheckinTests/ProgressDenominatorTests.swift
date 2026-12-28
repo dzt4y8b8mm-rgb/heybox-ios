@@ -27,6 +27,19 @@ final class ProgressDenominatorTests: XCTestCase {
         XCTAssertEqual(r.countedSlots(slots), ["sign", "watch"])
     }
 
+    /// 0.25.1：百度网盘三行里有一行是 skip 时，界面上不能再把它画成绿勾——
+    /// 它不算完成、不进分母，页面显示 2/2（两绿 + 一行「未开放」）。
+    func testSkippedSlotIsNotDone() {
+        let r = record(["growth": "skip", "answer": "finish", "points": "finish"])
+        let slots: Set<String> = ["growth", "answer", "points"]
+
+        XCTAssertFalse(r.isDone("growth"), "跳过的槽不是完成，不能画绿勾")
+        XCTAssertEqual(r.doneCount(in: slots), 2, "分母和分子都不把 skip 算进去")
+        let p = r.progress(in: slots)
+        XCTAssertEqual(p.done, 2)
+        XCTAssertEqual(p.total, 2)
+    }
+
     func testDisabledSlotNotCounted() {
         let r = record(["sign": "finish", "watch": "finish", "share": "finish"])
         let p = r.progress(in: ["sign"])

@@ -188,6 +188,8 @@ struct WeekStrip: View {
 /// 单个任务的完成标记：完成是勾，没完成是圈。
 /// 任务行右侧的实时状态：正在签到转圈、已签打勾、失败橙叹号、没签空心圈。
 /// 首页一键执行时会逐项写 AppState.stepPhases，这里直接读，所以二级页和首页同步。
+/// `.skipped`（今天不适用 / 未开放）不算完成，这里**不**画勾——它不进分母，
+/// 画成绿勾会和「今日已完成 2/2」打架（0.25.1 修）。
 struct TaskStateMark: View {
 
     /// 这一项此刻的阶段（nil 表示今天没跑过）。
@@ -209,7 +211,7 @@ struct TaskStateMark: View {
                 Image(systemName: "exclamationmark.circle.fill")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.orange)
-            } else if done || phase == .done || phase == .skipped {
+            } else if done || phase == .done {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Color.green)

@@ -897,16 +897,32 @@ struct PlatformDetailView: View {
         let phase = state.stepPhase(account.id, slot: slot)
         let done = record?.tasks[slot] == PlatformTaskState.finish.rawValue
         let notApplicable = notApplicableSlots.contains(slot) && !done
+        // 今天判了「不适用」的槽（skipped）：按上游详情页的口径写「未开放」，不再画绿勾。
+        // 它本来就不进分母（2/2 里的 2），画成绿勾就成了「三项全绿却显示 2/2」。
+        let skipped = enabled && !done && record?.tasks[slot] == PlatformTaskState.skip.rawValue
 
         return HStack(spacing: 8) {
-            Text(platform.taskTitles[slot] ?? slot)
-                .font(.subheadline)
-                .foregroundStyle(enabled ? .primary : .secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(platform.taskTitles[slot] ?? slot)
+                    .font(.subheadline)
+                    .foregroundStyle(enabled ? .primary : .secondary)
+
+                if skipped, let note = skipNote(slot) {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
 
             Spacer()
 
             if notApplicable {
                 Text("不适用")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, editable ? 6 : 0)
+            } else if skipped {
+                Text("未开放")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.trailing, editable ? 6 : 0)
@@ -941,6 +957,11 @@ struct PlatformDetailView: View {
         .padding(.vertical, 11)
     }
 
+    /// 「未开放」那一行为什么没开。照上游 `BaiduPanTaskRows` 的口径：
+    /// 百度网盘的成长值签到 / 每日答题都是超级会员才有的任务。
+    private func skipNote(_ slot: String) -> String? {
+        platform == .baidupan ? "需要超级会员" : nil
+    }
 
     /// 米游社补登录：stoken 会过期，过期后社区打卡就废了，扫一次码换新的。
     private func mihoyoLoginCard(_ account: PlatformAccount) -> some View {
