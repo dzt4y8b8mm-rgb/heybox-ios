@@ -300,7 +300,7 @@ extension NeteaseDriver {
             && ((JsonText.int(level, "vipType") ?? 0) > 0 || (JsonText.int(level, "latestVipType") ?? 0) > 0)
 
         if await vipSignedToday(cookies: cookies, csrf: csrf) == true {
-            return VipResult(state: .finish, already: true)
+            return VipResult(already: true, state: .finish)
         }
 
         guard let sign = await weapiPost(vipSignPath, payload: authed, cookies: cookies) else {
@@ -329,7 +329,7 @@ extension NeteaseDriver {
             let before = JsonText.int(level, "growthPoint") ?? 0
             points = await claimVipPoints(cookies: cookies, payload: authed, before: before)
         }
-        return VipResult(amount: points, state: .finish, already: !accepted)
+        return VipResult(amount: points, already: !accepted, state: .finish)
     }
 
     /// 一键领成长值，返回这一趟实际到账多少。
