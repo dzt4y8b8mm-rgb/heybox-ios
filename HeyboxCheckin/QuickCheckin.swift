@@ -13,9 +13,12 @@ enum QuickCheckin {
     struct Failure: Sendable {
         var label: String
         var reason: String
-        /// 这次没跑（同账号已经在执行）——不是失败：
+        /// 这次没跑（同账号已经在执行、或处在风控暂停期）——不是失败：
         /// 不进「未完成」、不计分母、不触发锁屏实时活动，只在摘要里单独说一句。
         var isSkip: Bool = false
+        /// 失败分类（`FailureKind`），nil 表示不是失败或没分类。
+        /// 摘要层靠它把「断网导致的多个失败」合并成一条。
+        var kind: FailureKind? = nil
     }
 
     /// 单个账号最多等多久。超过就先算未完成，不让它拖死整条指令。
@@ -29,6 +32,11 @@ enum QuickCheckin {
 
         guard total > 0 else {
             return "没有启用的账号，先到「账号」页添加或启用"
+        }
+        // 断网预检：不通就整批不跑。否则 13 个平台各报一次「网络异常」，用户看到一排错误。
+        guard await NetworkGate.preflight() else {
+            LogStore.warn("quick", "预检判定断网，整批不执行")
+            return NetworkGate.offlineText
         }
         LogStore.info("quick", "===== 快捷指令开始 · \(total) 个账号 · fast=\(CheckinPace.fast) =====")
 
@@ -67,6 +75,10 @@ enum QuickCheckin {
 
         let total = heybox.count + platforms.count + skipped.count
         guard total > 0 else { return "没有选账号，先在动作里选要签到的账号" }
+        guard await NetworkGate.preflight() else {
+            LogStore.warn("quick", "预检判定断网，指定账号这一批不执行")
+            return NetworkGate.offlineText
+        }
         LogStore.info("quick", "===== 指定账号签到 · \(total) 个 · fast=\(CheckinPace.fast) =====")
 
         let failures = await execute(heybox: heybox, platforms: platforms) + skipped
@@ -94,10 +106,18 @@ enum QuickCheckin {
     /// 只有整轮跑完，才有资格收掉锁屏实时活动和今天的提醒。
     private static func report(_ failures: [Failure], total: Int, finalize: Bool) async -> String {
         let ordered = failures.sorted { $0.label < $1.label }
-        // 被 in-flight 挡下的账号不算未完成：它们没跑，也没失败。
-        let unfinished = ordered.filter { !$0.isSkip }
+        // 被 in-flight / 风控暂停挡下的账号不算未完成：它们没跑，也没失败。
+        var unfinished = ordered.filter { !$0.isSkip }
         let skippedOnes = ordered.filter { $0.isSkip }
-        LogStore.info("quick", "执行结束：\(total) 个账号，未完成 \(unfinished.count) 个，跳过 \(skippedOnes.count) 个")
+        // 断网：两个以上账号都是网络类失败时合并成一条，不再逐平台报错。
+        // 快捷指令里账号是并发跑的，没有「连续几个」的概念，所以这里用数量阈值。
+        var networkLine: String?
+        let networkOnes = unfinished.filter { $0.kind == .network }
+        if networkOnes.count >= 2 {
+            networkLine = "网络未连接：\(networkOnes.count) 个账号没跑成，连上 Wi-Fi 或移动网络后再试一次"
+            unfinished.removeAll { $0.kind == .network }
+        }
+        LogStore.info("quick", "执行结束：\(total) 个账号，未完成 \(unfinished.count) 个，断网 \(networkOnes.count) 个，跳过 \(skippedOnes.count) 个")
 
         if ordered.isEmpty {
             if finalize {
@@ -108,12 +128,16 @@ enum QuickCheckin {
         }
 
         var parts: [String] = []
+        if let networkLine {
+            parts.append(networkLine)
+        }
         if !unfinished.isEmpty {
             parts.append("未完成 \(unfinished.count) 个：\n" + unfinished.map { "· \($0.label)：\($0.reason)" }.joined(separator: "\n"))
         }
         if !skippedOnes.isEmpty {
             // 跳过只是「这次没轮到它跑」，不当作失败，所以不进上面那段。
-            parts.append("\(skippedOnes.count) 个正在执行，已跳过本次重复触发：\n" + skippedOnes.map { "· \($0.label)" }.joined(separator: "\n"))
+            // 跳过有两种原因：正在别处执行、风控/验证码暂停今日自动执行。
+            parts.append("\(skippedOnes.count) 个这次没跑：\n" + skippedOnes.map { "· \($0.label)：\($0.reason)" }.joined(separator: "\n"))
         }
 
         // 到点才在锁屏挂实时活动；白天跑完没完成只是记一笔，不打扰。
@@ -150,13 +174,17 @@ enum QuickCheckin {
         if outcome.skipped { return Failure(label: label, reason: outcome.message, isSkip: true) }
         RecordStore.merge(outcome: outcome, account: account.id)
         if let reason = heyboxReason(outcome) {
-            return Failure(label: label, reason: reason)
+            return Failure(label: label, reason: reason, kind: outcome.errorKind)
         }
         return nil
     }
 
     private static func runPlatform(_ account: PlatformAccount) async -> Failure? {
         let label = "\(account.platform.label)｜\(account.display)"
+        // 风控 / 人机验证暂停中：快捷指令也不发请求，免得越打越重。
+        if RiskGuard.isPaused(account.id) {
+            return Failure(label: label, reason: RiskGuard.pausedText(account.id), isSkip: true)
+        }
         // 只补没做完的槽：今天已完成的不再打请求，省时间也少一次风控机会。
         let wanted = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
         let finished = Set(
@@ -166,14 +194,15 @@ enum QuickCheckin {
         )
         let options = wanted.subtracting(finished)
         guard !options.isEmpty else { return nil }
+        // 快捷指令每个账号只有 20 秒预算，不重试（重试策略在编排层，这里显式关掉）。
         let result = await platformWithTimeout {
-            await PlatformCheckinService.run(account, options: options)
+            await PlatformCheckinService.run(account, options: options, retry: .disabled)
         }
         guard let result else { return nil }
         // 「已经在跑」不算失败，也不能写记录。
         if result.skipped { return Failure(label: label, reason: result.summary, isSkip: true) }
         if let reason = platformReason(result, account: account) {
-            return Failure(label: label, reason: reason)
+            return Failure(label: label, reason: reason, kind: result.errorKind)
         }
         return nil
     }

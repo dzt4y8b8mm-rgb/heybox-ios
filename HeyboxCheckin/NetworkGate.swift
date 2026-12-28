@@ -1,0 +1,82 @@
+import Foundation
+
+/// 断网的两层守卫。
+///
+/// 只做一层都不够：
+/// - **只做预检**：抓不到「跑到一半断了」，会照样刷一排平台错误；
+/// - **只做聚合**：一开始就没网时，会先把每个账号都打一遍失败才收敛。
+///
+/// 所以：执行前预检一次，不通就整批不跑；执行中再按失败聚合，判定全局断网就中止剩余。
+/// 两种情况下被跳过的账号都**不写失败记录、不进未完成分母、不触发锁屏实时活动**。
+enum NetworkGate {
+
+    /// 层 1：执行前预检。true 表示能连上外网。
+    static func preflight() async -> Bool {
+        await NetworkProbe.run()
+    }
+
+    private static let cacheLock = NSLock()
+    private static var cached: (at: Date, ok: Bool)?
+    /// 预检结果复用 5 秒：一次「一键执行」会连着问小黑盒与平台两处，
+    /// 不缓存就要打两次 HEAD、最坏多等 6 秒。
+    private static let cacheTTL: TimeInterval = 5
+
+    static func preflightCached(now: Date = Date()) async -> Bool {
+        cacheLock.lock()
+        if let cached, now.timeIntervalSince(cached.at) < cacheTTL {
+            cacheLock.unlock()
+            return cached.ok
+        }
+        cacheLock.unlock()
+
+        let ok = await preflight()
+        cacheLock.lock()
+        cached = (now, ok)
+        cacheLock.unlock()
+        return ok
+    }
+
+    /// 测试用：清掉缓存，保证每次断言的是这一轮预检的结果。
+    static func resetCache() {
+        cacheLock.lock()
+        cached = nil
+        cacheLock.unlock()
+    }
+
+    /// 层 2：串行执行的断网聚合。
+    ///
+    /// 判定条件两条同时成立：本轮**一个都没跑成**（`successes == 0`），
+    /// 且**连续** `threshold` 个账号都是网络类失败。中间只要有一次成功、
+    /// 或出现非网络类失败（说明请求确实发出去了），计数就清零。
+    struct Aggregator {
+
+        var threshold: Int
+        private(set) var successes = 0
+        private(set) var consecutiveNetworkFailures = 0
+
+        init(threshold: Int = 2) {
+            self.threshold = threshold
+        }
+
+        /// 记一次执行结果；返回 true 表示「已判定断网，调用方应中止剩余账号」。
+        mutating func record(success: Bool, kind: FailureKind?) -> Bool {
+            if success {
+                successes += 1
+                consecutiveNetworkFailures = 0
+            } else if kind == .network {
+                consecutiveNetworkFailures += 1
+            } else if kind != nil {
+                // 别的失败说明网是通的（比如登录过期、接口变了），断网计数清零。
+                consecutiveNetworkFailures = 0
+            }
+            return successes == 0 && consecutiveNetworkFailures >= threshold
+        }
+    }
+
+    /// 给用户看的那一句，App 内与快捷指令共用。
+    static let offlineText = "网络未连接，这次没有执行。连上 Wi-Fi 或移动网络后再试一次。"
+    /// 执行到一半判定断网时的提示（带剩余账号数）。
+    static func abortedText(remaining: Int) -> String {
+        "网络未连接：已中止剩余 \(remaining) 个账号，连上网络后再点一次执行"
+    }
+}

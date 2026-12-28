@@ -42,21 +42,45 @@ enum PlatformTaskPrefs {
 enum PlatformCheckinService {
 
     /// 跑所有启用的平台账号，返回一行一条的摘要（没有账号时返回空串）。
+    ///
+    /// 自动路径（「今天」页一键执行）在这里接三层：风控暂停拦截、网络失败重试、
+    /// 断网聚合中止。快捷指令不走这里（它有自己的时间预算，见 `QuickCheckin`）。
     static func runAll(
         onAccount: ((String) -> Void)? = nil,
         onAccountEnd: ((String) -> Void)? = nil,
         onStep: (@Sendable (String, String, TaskStatus) -> Void)? = nil,
         /// 某个账号因为「已经在跑」被跳过时回调（App 内用它弹窗；快捷指令忽略）。
-        onSkipped: ((String, String) -> Void)? = nil
+        onSkipped: ((String, String) -> Void)? = nil,
+        /// 命中风控或人机验证：需要用户手动处理一次（App 内弹窗）。
+        onNeedsManual: ((String, String) -> Void)? = nil,
+        /// 账号列表可注入，测试用（默认读启用的账号）。
+        accounts overrideAccounts: [PlatformAccount]? = nil,
+        /// 断网预检可注入，测试用。
+        preflight: @Sendable () async -> Bool = { await NetworkGate.preflightCached() }
     ) async -> String {
-        let accounts = PlatformAccountStore.enabled()
+        let accounts = overrideAccounts ?? PlatformAccountStore.enabled()
         guard !accounts.isEmpty else { return "" }
+        // 断网预检：不通就整批不跑，也不写任何失败记录。
+        guard await preflight() else {
+            LogStore.warn("平台", "预检判定断网，整批不执行")
+            return NetworkGate.offlineText
+        }
         // 一键执行算「自动」：B 站分享在风控暂停期内会被跳过（与上游一致）。
         RunOrigin.setManual(false)
 
         var lines: [String] = []
-        for account in accounts {
+        var gate = NetworkGate.Aggregator()
+        for (index, account) in accounts.enumerated() {
             guard let driver = PlatformRegistry.driver(for: account.platform) else { continue }
+
+            // 风控 / 人机验证暂停中：自动路径不发请求，免得越打越重。
+            if RiskGuard.isPaused(account.id) {
+                let text = RiskGuard.pausedText(account.id)
+                LogStore.info("平台", "跳过 \(account.platform.label)｜\(LogStore.maskId(account.accountId))：\(text)")
+                lines.append("\(account.platform.label)｜\(LogStore.maskId(account.accountId))：\(text)")
+                onAccountEnd?(account.id)
+                continue
+            }
             onAccount?(account.id)
 
             // 一键执行只补没做完的：今天已经记成完成（完成状态只增不减）的槽不再打请求。
@@ -88,10 +112,17 @@ enum PlatformCheckinService {
             // 先把要跑的槽标成「等待」，跑到哪一项再改哪一项
             for slot in options.sorted() { onStep?(account.id, slot, .pending) }
             var phases: [String: TaskStatus] = [:]
-            let result = await driver.runDaily(account, options: options) { slot, status in
-                phases[slot] = status
-                onStep?(account.id, slot, status)
-            }
+            let result = await RetryRunner.run(
+                policy: .standard,
+                failureKind: { $0.errorKind },
+                hasProgress: { $0.tasks.values.contains(.finish) },
+                attempt: {
+                    await driver.runDaily(account, options: options) { slot, status in
+                        phases[slot] = status
+                        onStep?(account.id, slot, status)
+                    }
+                }
+            )
             for slot in options.sorted() where !Self.isTerminal(phases[slot]) {
                 onStep?(account.id, slot, .done)
             }
@@ -103,18 +134,62 @@ enum PlatformCheckinService {
             if !result.skipped {
                 PlatformRecordStore.merge(result, account: account.id)
             }
+            Self.notePause(result: result, account: account, onNeedsManual: onNeedsManual)
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             LogStore.info("平台", "结束 \(account.platform.label)｜\(LogStore.maskId(account.accountId)) \(ms)ms success=\(result.success) tasks=\(Self.describe(result.tasks)) 摘要=\(result.summary.replacingOccurrences(of: "\n", with: " / "))")
-            lines.append("\(account.platform.label)｜\(LogStore.maskId(account.accountId))：\(result.summary)")
+            lines.append(Self.summaryLine(account: account, result: result))
             onAccountEnd?(account.id)
+
+            // 断网聚合：连着两个账号都是网络类失败且一个都没跑成，判定全局断网，中止剩余。
+            if gate.record(success: result.success, kind: result.errorKind) {
+                let rest = accounts[(index + 1)...]
+                for account in rest { onAccountEnd?(account.id) }
+                lines.append(NetworkGate.abortedText(remaining: rest.count))
+                LogStore.warn("平台", "判定全局断网，中止剩余 \(rest.count) 个账号")
+                break
+            }
         }
         return lines.joined(separator: "\n")
     }
 
+    /// 一行摘要：`平台｜掩码 ID：summary`，再补「网络未连接」与「待核对」两件事。
+    ///
+    /// 网络类的 guidance 必须出现在结果里（用户原话：别让我猜为什么没跑成）；
+    /// 待核对（`verify`）要说清是哪一项没核对上，否则用户以为全好了。
+    static func summaryLine(account: PlatformAccount, result: PlatformRunResult) -> String {
+        var text = "\(account.platform.label)｜\(LogStore.maskId(account.accountId))：\(result.summary)"
+        if result.errorKind == .network {
+            text += "（\(FailureKind.network.guidance)）"
+        }
+        if !result.verifyNotes.isEmpty {
+            text += "（待核对：\(result.verifyNotes.joined(separator: "、"))，下次执行再查）"
+        }
+        return text
+    }
+
+    /// 风控 / 人机验证：记当日暂停并叫用户手动处理；成功一次就清掉暂停。
+    static func notePause(
+        result: PlatformRunResult,
+        account: PlatformAccount,
+        onNeedsManual: ((String, String) -> Void)? = nil
+    ) {
+        if let kind = result.errorKind, kind.shouldPause || kind == .captcha {
+            RiskGuard.pause(account.id, reason: kind == .captcha ? .captcha : .riskBlocked)
+            LogStore.warn("平台", "\(account.platform.label)｜\(LogStore.maskId(account.accountId)) 记暂停：\(kind.rawValue)")
+            onNeedsManual?(account.id, kind.guidance)
+        } else if result.success {
+            RiskGuard.clear(account.id)
+        }
+    }
+
     /// 单独跑一个账号。
+    ///
+    /// 手动路径：允许多试一次（即使这个账号处在风控暂停期内），所以默认带重试；
+    /// 快捷指令调用时传 `.disabled`——那边每个账号只有 20 秒预算。
     static func run(
         _ account: PlatformAccount,
         options overrideOptions: Set<String>? = nil,
+        retry: RetryPolicy = .standard,
         onStep: (@Sendable (String, String, TaskStatus) -> Void)? = nil
     ) async -> PlatformRunResult {
         // 同账号已经有执行在跑：直接返回，不排队、不记账。
@@ -137,10 +212,17 @@ enum PlatformCheckinService {
         LogStore.info("平台", "开始 \(account.platform.label)｜\(LogStore.maskId(account.accountId)) 槽=\(options.sorted())")
         for slot in options.sorted() { onStep?(account.id, slot, .pending) }
         var phases: [String: TaskStatus] = [:]
-        let result = await driver.runDaily(account, options: options) { slot, status in
-            phases[slot] = status
-            onStep?(account.id, slot, status)
-        }
+        let result = await RetryRunner.run(
+            policy: retry,
+            failureKind: { $0.errorKind },
+            hasProgress: { $0.tasks.values.contains(.finish) },
+            attempt: {
+                await driver.runDaily(account, options: options) { slot, status in
+                    phases[slot] = status
+                    onStep?(account.id, slot, status)
+                }
+            }
+        )
         // 兜底：驱动里提前 return 的路径（比如半路发现登录过期）会让某个槽停在
         // 「等待 / 转圈」上，界面就一直转。跑完统一把没进终态的槽收掉。
         for slot in options.sorted() where !Self.isTerminal(phases[slot]) {
@@ -150,6 +232,7 @@ enum PlatformCheckinService {
             PlatformAccountStore.setCookies(account.id, cookies)
         }
         PlatformRecordStore.merge(result, account: account.id)
+        Self.notePause(result: result, account: account)
         let ms = Int(Date().timeIntervalSince(started) * 1000)
         LogStore.info("平台", "结束 \(account.platform.label)｜\(LogStore.maskId(account.accountId)) \(ms)ms success=\(result.success) tasks=\(Self.describe(result.tasks)) 摘要=\(result.summary.replacingOccurrences(of: "\n", with: " / "))")
         return result

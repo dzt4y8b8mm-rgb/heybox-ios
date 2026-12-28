@@ -430,6 +430,9 @@ struct TodayView: View {
         state.beginQueue(heyboxPending.map(\.id) + platformPending.map(\.id))
         skippedLabels = []
 
+        // 需要用户手动处理的账号（风控 / 人机验证）：执行完统一弹一次。
+        var manualLabels: [String] = []
+
         Task { @MainActor in
             let heyboxText = await CheckinService.runAll(
                 onAccountStart: { accountId in
@@ -469,6 +472,9 @@ struct TodayView: View {
                         appState.markFinished(accountId)
                         skippedLabels.append(display)
                     }
+                },
+                onNeedsManual: { _, guidance in
+                    Task { @MainActor in manualLabels.append(guidance) }
                 }
             )
             records = RecordStore.all()
@@ -491,8 +497,14 @@ struct TodayView: View {
             }
             state.endQueue()
             running = false
-            // 有账号因为「已经在跑」被跳过：弹窗说明，不让用户以为它悄悄跑完了。
-            if !skippedLabels.isEmpty {
+            // 弹窗优先级：断网整批没跑 > 需要手动处理（风控 / 验证码）> 因「已经在跑」被跳过 > 不弹。
+            // 断网是在两处 runAll 内部判的，这里只认返回的那句话。
+            let offline = heyboxText == NetworkGate.offlineText || platformText == NetworkGate.offlineText
+            if offline {
+                notice = .offline
+            } else if !manualLabels.isEmpty {
+                notice = .needsManual(manual: manualLabels, skipped: skippedLabels)
+            } else if !skippedLabels.isEmpty {
                 notice = .skipped(skippedLabels)
             }
         }
@@ -586,11 +598,19 @@ struct AccountRowCard: View {
 enum TodayNotice: Identifiable {
     case added(String)
     case skipped([String])
+    /// 风控 / 人机验证：这些账号今天不再自动重试，需要用户去官方 App 手动处理一次。
+    /// `skipped` 一起带进来，是因为 SwiftUI 一个视图只挂一个 alert，分开弹会互相抢。
+    case needsManual(manual: [String], skipped: [String])
+    /// 整批因为断网没有执行：不写失败记录、不进分母。
+    case offline
 
     var id: String {
         switch self {
         case .added(let name): return "added-\(name)"
         case .skipped(let labels): return "skipped-\(labels.joined(separator: ","))"
+        case .needsManual(let manual, let skipped):
+            return "manual-\(manual.joined(separator: ","))-\(skipped.count)"
+        case .offline: return "offline"
         }
     }
 
@@ -598,6 +618,8 @@ enum TodayNotice: Identifiable {
         switch self {
         case .added: return "添加成功"
         case .skipped: return "这些账号正在执行"
+        case .needsManual: return "这些账号需要你手动处理一次"
+        case .offline: return "网络未连接"
         }
     }
 
@@ -608,6 +630,16 @@ enum TodayNotice: Identifiable {
         case .skipped(let labels):
             return "已跳过本次重复触发：\n" + labels.joined(separator: "\n")
                 + "\n\n等它跑完再看结果，不用重复点。"
+        case .needsManual(let manual, let skipped):
+            var text = manual.joined(separator: "\n\n")
+            if !skipped.isEmpty {
+                text += "\n\n另外这些账号正在执行，已跳过本次重复触发：\n"
+                    + skipped.joined(separator: "\n")
+            }
+            return text
+        case .offline:
+            return "手机现在连不上外网，这次没有执行任何账号，也没有记成失败。"
+                + "\n\n连上 Wi-Fi 或移动网络后再点「一键执行」。"
         }
     }
 }

@@ -367,7 +367,9 @@ enum CheckinService {
         onAccountEnd: ((String) -> Void)? = nil,
         onStep: (@Sendable (String, CheckinStep) -> Void)? = nil,
         /// 某个账号因为「已经在跑」被跳过时回调（App 内用它弹窗；快捷指令忽略）。
-        onSkipped: ((String, String) -> Void)? = nil
+        onSkipped: ((String, String) -> Void)? = nil,
+        /// 执行前断网预检：不通就整批不跑，不把每个账号都记成失败（测试可注入）。
+        preflight: @Sendable () async -> Bool = { await NetworkGate.preflightCached() }
     ) async -> String {
         let all = AccountStore.all()
         guard !all.isEmpty else {
@@ -380,6 +382,12 @@ enum CheckinService {
         guard !accounts.isEmpty else {
             LogStore.warn("runAll", "全部账号已停用，跳过执行")
             return "所有账号都已停用，本次没有执行；到「账号」页左滑可以重新启用"
+        }
+
+        // 断网预检：不通就整批不跑。断网是全局问题，不该刷一排「网络异常」。
+        guard await preflight() else {
+            LogStore.warn("runAll", "预检判定断网，整批不执行")
+            return NetworkGate.offlineText
         }
 
         LogStore.info("runAll", "===== 开始一键执行 · \(accounts.count) 个启用账号，跳过 \(skipped) =====")
