@@ -87,10 +87,8 @@ struct TodayView: View {
                             .background(CardStyle.background)
                     }
 
-                    Text("每日定时请在「快捷指令 → 自动化」里加一条个人自动化，动作选「一键签到」；只执行启用的账号。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 2)                }
+                    scheduleShortcut
+                }
                 .padding(20)
             }
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
@@ -156,6 +154,31 @@ struct TodayView: View {
 
     // MARK: - 头部
 
+    /// 定时签到入口：只留一个图标 + 名字，细节（怎么加自动化、跨零点）在设置页里讲。
+    /// 首页不重复那段说明，把空间留给账号列表。
+    private var scheduleShortcut: some View {
+        Button {
+            state.tab = 3
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("定时签到")
+                    .font(.caption.weight(.medium))
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, Space.m)
+            .padding(.vertical, Space.s + 4)
+            .frame(maxWidth: .infinity)
+            .background(CardStyle.background)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("到设置里看怎么用快捷指令定时")
+    }
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("今天")
@@ -274,7 +297,7 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("米游社 · \(account.display) 要补 stoken")
                         .font(.subheadline.weight(.semibold))
-                    Text("社区打卡已经掉线，游戏签到也受影响。点右边直接扫码，扫完就继续。")
+                    Text("社区打卡已经掉线，游戏签到也受影响")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -566,21 +589,22 @@ struct AccountRowCard: View {
                 HStack(spacing: 5) {
                     Text(account.displayName)
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(account.enabled ? .primary : .secondary)
                     if !account.enabled {
-                        Text("已停用")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.gray.opacity(0.15))
-                            .clipShape(Capsule())
+                        // 停用状态用图标 + 灰度表达，不再占一颗胶囊写两个字。
+                        Image(systemName: "pause.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityLabel("已停用")
                     }
                 }
                 HStack(spacing: 4) {
-                    Text("小黑盒").font(.caption).foregroundStyle(.secondary)
-                    Text("·").font(.caption).foregroundStyle(.secondary)
-                    Text("\(done)/\(total)").font(.caption).foregroundStyle(.secondary)
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 10, weight: .medium))
+                    Text("\(done)/\(total)")
+                        .font(.caption.monospacedDigit())
                 }
+                .foregroundStyle(.secondary)
             }
 
             Spacer(minLength: 6)

@@ -321,22 +321,22 @@ struct PlatformAccountRow: View {
                 HStack(spacing: 5) {
                     Text(account.display)
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(account.enabled ? .primary : .secondary)
                     if !account.enabled {
-                        Text("已停用")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.gray.opacity(0.15))
-                            .clipShape(Capsule())
+                        // 停用状态用图标 + 灰度表达，跟首页同一处口径。
+                        Image(systemName: "pause.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityLabel("已停用")
                     }
                 }
                 HStack(spacing: 4) {
-                    Text(account.platform.label)
-                        .font(.caption)
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(account.platform.tint)
-                    Text("·").font(.caption).foregroundStyle(.secondary)
-                    Text("\(done)/\(total)").font(.caption).foregroundStyle(.secondary)
+                    Text("\(done)/\(total)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
             }
 
