@@ -307,6 +307,16 @@ enum PlatformCheckinService {
             // vivo 的签到接口同一天再调一次只回「已签到」，所以完成态只能靠探测拿。
             let probe = await VivoDriver.probe(account.cookies)
             return Inspection(probe)
+        case .qidian:
+            // 起点有只读的签到详情接口，探测通过后顺带读出今天签没签。
+            let outcome = await QidianDriver.probeOutcome(account.cookies)
+            guard outcome.status == .ok,
+                  let info = QidianDriver.loginInfo(account.cookies),
+                  let detail = try? await QidianDriver.checkinDetail(info) else {
+                return Inspection(outcome.status, refreshed: outcome.refreshed)
+            }
+            let done: Set<String> = (detail.todayStatus ?? 0) != 0 ? ["checkin"] : []
+            return Inspection(.ok, done: done, refreshed: outcome.refreshed)
         case .baidupan:
             // 三条通道都有只读状态接口：先探登录态，再读出今天哪几槽已签，今日页直接对得上服务端。
             let outcome = await BaiduPanDriver.probeOutcome(account.cookies)
@@ -380,6 +390,8 @@ enum PlatformCheckinService {
             return await ZaimanhuaDriver.probe(account.cookies)
         case .baidupan:
             return await BaiduPanDriver.probe(account.cookies)
+        case .qidian:
+            return await QidianDriver.probe(account.cookies)
         default:
             return .unknown
         }

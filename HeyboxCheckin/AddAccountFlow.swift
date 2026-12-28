@@ -7,6 +7,8 @@ enum PlatformLoginMethod: String, Identifiable, CaseIterable {
     case sms
     case qr
     case web
+    /// 没有网页签到入口的平台（起点读书）：只能把抓包里的凭据整段粘进来。
+    case paste
 
     var id: String { rawValue }
 
@@ -15,6 +17,7 @@ enum PlatformLoginMethod: String, Identifiable, CaseIterable {
         case .sms: return "手机号验证码"
         case .qr: return "扫码登录"
         case .web: return "网页登录"
+        case .paste: return "粘贴凭据"
         }
     }
 
@@ -23,6 +26,7 @@ enum PlatformLoginMethod: String, Identifiable, CaseIterable {
         case .sms: return "message.badge"
         case .qr: return "qrcode"
         case .web: return "safari"
+        case .paste: return "doc.on.clipboard"
         }
     }
 
@@ -31,6 +35,7 @@ enum PlatformLoginMethod: String, Identifiable, CaseIterable {
         case .sms: return "用手机号收验证码"
         case .qr: return "用官方 App 扫，不用输密码"
         case .web: return "在官方网页里登录，App 读回登录态"
+        case .paste: return "从抓包里复制一段，App 自己解析"
         }
     }
 }
@@ -62,6 +67,8 @@ extension PlatformKind {
         case .zaimanhua: return [.web]
         // 百度网盘和贴吧共用百度通行证，只有网页登录。
         case .baidupan: return [.web]
+        // 起点读书没有可用的网页签到入口，只能粘抓包凭据。
+        case .qidian: return [.paste]
         // 夸克照上游走官方扫码：扫完换 service_ticket，签到时本地现算签名。
         case .quark: return [.qr]
         default: return []
@@ -198,6 +205,9 @@ struct AddAccountLoginView: View {
 
     @State private var showQR = false
     @State private var showWebLogin = false
+    /// 起点读书的粘贴面板：粘进来的原文 + 正在解析。
+    @State private var pasteText = ""
+    @State private var pasteRunning = false
     /// 风控（人机验证）单独弹一次，按钮是「再试一次」。
 
     var body: some View {
@@ -212,6 +222,8 @@ struct AddAccountLoginView: View {
                     qrPanel
                 case .web:
                     webPanel
+                case .paste:
+                    pastePanel
                 }
 
                 if let message {
@@ -762,6 +774,97 @@ struct AddAccountLoginView: View {
         default:
             return ""
         }
+    }
+
+    // MARK: 粘贴凭据（起点读书）
+
+    /// 起点没有网页签到入口，签到只在 App 里，所以只能抓一次包。
+    /// 面板只做一件事：把抓包原文粘进来 → 解析四项 → 问一次服务端拿账号 id → 落库。
+    private var pastePanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("从起点 App 抓一次包，复制两段东西")
+                .font(.headline)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("1. 打开抓包工具（Stream / Charles / Surge 都行），让手机上所有请求都经过它。")
+                Text("2. 打开起点 App → 我的 → 福利中心，点一下「签到」再返回，让请求发生。")
+                Text("3. 找到域名是 `h5.if.qidian.com` 的那条请求，把它的 **Cookie** 整段和请求头里的 **SDKSign** 一起复制。")
+                Text("4. 粘到下面。整段 cURL、几行请求头、或一行 Cookie 都能识别，App 自己挑出需要的四项。")
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+            TextEditor(text: $pasteText)
+                .font(.system(.footnote, design: .monospaced))
+                .frame(minHeight: 160)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .background(Color(.secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            Button {
+                applyPaste()
+            } label: {
+                HStack(spacing: 8) {
+                    if pasteRunning { ProgressView().controlSize(.small) }
+                    Text(pasteRunning ? "正在解析…" : "解析并添加")
+                        .font(.headline)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(pasteRunning || pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            Text("抓不到也没关系：这一项可以跳过，其它平台照常能签。起点凭据（`ywkey`）会过期，过期后回到这里重新粘一次。")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func applyPaste() {
+        let cookies = QidianDriver.parseCredentials(pasteText)
+        guard QidianDriver.loginInfo(cookies) != nil else {
+            errorText = "没解析出可用的四项凭据（QDInfo / SDKSign / ywkey / ywguid）。检查一下是不是把 Cookie 整段和 SDKSign 都复制全了——只复制 Cookie 是不够的。"
+            return
+        }
+        pasteRunning = true
+        Task {
+            let profile = await QidianDriver.profile(cookies)
+            await MainActor.run {
+                pasteRunning = false
+                guard let profile else {
+                    errorText = "凭据解析出来了，但服务端没认出这个账号（可能已经过期，或者抓的是另一个号的包）。在起点 App 里重新抓一次再试。"
+                    return
+                }
+                writeQidianAccount(cookies: cookies, accountId: profile.accountId, name: profile.name)
+            }
+        }
+    }
+
+    /// 起点账号落库：四项凭据整体存钥匙串，账号 id 用服务端给的 UserId（稳定，换 ywkey 也不变）。
+    private func writeQidianAccount(cookies: [String: String], accountId: String, name: String?) {
+        let clean = cookies.filter { !$0.value.isEmpty }
+        let account = PlatformAccount(
+            platform: .qidian,
+            accountId: accountId,
+            displayName: name.flatMap { $0.isEmpty ? nil : $0 } ?? "起点读书账号",
+            cookies: clean,
+            addedAt: Date(),
+            enabled: true
+        )
+        guard let saved = PlatformAccountStore.upsert(account) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        guard PlatformAccountStore.setCookies(saved.id, clean) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        LogStore.info("qidian", "粘贴凭据写入账号 \(LogStore.maskId(accountId))")
+        onFinished(saved.display)
     }
 
     // MARK: 手机号验证码
