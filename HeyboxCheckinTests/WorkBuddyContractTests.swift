@@ -187,7 +187,8 @@ final class WorkBuddyContractTests: XCTestCase {
 
     func testAllPlatformsHaveDriverOrExplicitGap() {
         // 新增平台必须一次把驱动、槽位、登录方式都接上，漏一个就会静默跳过。
-        for kind in PlatformKind.allCases where kind.available {
+        // 小黑盒走原来的专用通道（HeyboxClient + StoredAccount），不在这套通用 driver 里。
+        for kind in PlatformKind.allCases where kind.available && kind != .heybox {
             XCTAssertNotNil(PlatformRegistry.driver(for: kind), "\(kind.label) 缺少驱动")
             XCTAssertFalse(kind.taskSlots.isEmpty, "\(kind.label) 缺少槽位")
             XCTAssertFalse(kind.loginMethods.isEmpty, "\(kind.label) 缺少登录方式")
