@@ -170,8 +170,8 @@ struct TodayView: View {
                     .font(.system(size: 10, weight: .semibold))
             }
             .foregroundStyle(.secondary)
-            .padding(.horizontal, Space.m)
-            .padding(.vertical, Space.s + 4)
+            .padding(.horizontal, Space.md)
+            .padding(.vertical, Space.xs)
             .frame(maxWidth: .infinity)
             .background(CardStyle.background)
             .contentShape(Rectangle())
