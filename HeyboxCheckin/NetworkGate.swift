@@ -19,10 +19,13 @@ enum NetworkGate {
 
     // MARK: - 离线周期
 
-    /// 「这一段离线」的编号。**只在「在线 → 离线」这一次转变时 +1**，持续离线不变，恢复在线归 0。
+    /// 「这一段离线」的编号。**只在「在线 → 离线」这一次转变时 +1**，持续离线不变，恢复在线也不归零。
     ///
     /// 存在的唯一目的：让启动、单账号执行、一键执行三个入口共用一个弹窗配额——
     /// 同一段离线只弹第一次，用户不会因为点了几次执行就被弹几次。
+    ///
+    /// 必须是**只增不减**的：如果恢复在线就把编号清回 0，下一次离线会又拿到 1，
+    /// 而「已经提示过第 1 段」的记录还在，第二段离线就永远不弹了（这个坑在 0.24.10 的 CI 里被测试抓到）。
     private static let episodeLock = NSLock()
     private static var lastProbeOnline: Bool?
     private static var currentEpisode = 0
@@ -31,12 +34,11 @@ enum NetworkGate {
     static func recordProbe(_ ok: Bool) {
         episodeLock.lock()
         defer { episodeLock.unlock() }
-        let wasOnline = lastProbeOnline
+        let wasOffline = lastProbeOnline == false
         lastProbeOnline = ok
-        if ok {
-            currentEpisode = 0
-        } else if wasOnline != false {
-            // 上一次是在线（或还没探过）：这是一段新离线的开始。
+        // 上一次是在线（或还没探过）而现在没网：这是一段新离线的开始。
+        // 恢复在线只把「上次状态」改回在线，编号继续往上走，绝不回退。
+        if !ok, !wasOffline {
             currentEpisode += 1
         }
     }

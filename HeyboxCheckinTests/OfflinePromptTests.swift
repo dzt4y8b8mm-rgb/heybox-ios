@@ -62,7 +62,7 @@ final class OfflinePromptTests: XCTestCase {
         XCTAssertEqual(NetworkGate.episode, 1, "持续离线不变周期，否则点几次就弹几次")
 
         NetworkGate.recordProbe(true)
-        XCTAssertEqual(NetworkGate.episode, 0, "恢复在线归零")
+        XCTAssertEqual(NetworkGate.episode, 1, "恢复在线不把编号清回 0（清回 0 会让第二段离线永远不弹）")
 
         NetworkGate.recordProbe(false)
         XCTAssertEqual(NetworkGate.episode, 2, "再断一次是新周期，允许再提示一次")
