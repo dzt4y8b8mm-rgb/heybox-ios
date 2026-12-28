@@ -33,6 +33,7 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 | `MiHoYoDriver.swift` | 米游社扫码 / stoken 换 ltoken / 社区打卡 / 四游戏签到 / 角色绑定检测 / DS 签名 |
 | `WebLoginSheet.swift` | 通用网页登录：WKWebView + 每秒读 cookie，凑齐凭据自动回写；另带「粘贴 Cookie」兜底 |
 | `PlatformKit.swift` | 平台抽象、账号存储、HTTP 层（超时 / 日志 / 脱敏） |
+| `SlotEligibility.swift` | 槽资格检测的三态模型（有资格 / 不适用+原因 / 未知）、一次检测的报告与卡片行、`PlatformKind.hasEligibilityCheck` |
 | `Pacing.swift` | 等待节奏：快捷指令走快档，App 内走原速 |
 | `QuickCheckin.swift` | 快捷指令入口：并发 + 单账号 20 秒兜底 |
 | `UpdateChecker.swift` | 查 GitHub Releases，比对版本号，取出 `.ipa` 直链 |
@@ -224,6 +225,26 @@ WorkBuddy 是这批的第三个平台，登录方式和其它所有平台都不�
 - **余额**：先读 `get-user-resource-summary` 的 `TotalCredits`，失败退回 `/v2/billing/meter/get-user-resource` 的 `Accounts[].CapacityRemain*` 求和（有周期额度时按 `min(剩余, 周期剩余)` 累加）。
 - **只做一槽**：上游还有个「成长中心」（`WorkBuddyGrowthClient.kt`，六个动态槽），按排期**不进这一版**；国际版 `workbuddy.ai` 账号不支持，加了当场明说。
 - **注意**：上游自述尚未用真实账号验证，本 App **未真机验证**；首跑以日志里的 `code` / `msg` 为准，跑不通按日志改协议。
+
+### 13.58 槽资格检测（0.26.0）：会员 / 绑定先只读判一遍
+
+有的槽不是人人都能做：没开大会员领不了 B 站大会员权益，没开超级会员做不了百度网盘成长值 / 每日答题，没绑角色的游戏签不了，企业 WorkBuddy 账号没有个人签到。以前要么等执行一次才知道（执行时记 `skip`、不进分母），要么只在详情页的「角色绑定」卡片里看得到，今天页没跑过还是按全槽算（米游社默认 5 槽显示 `0/5`）。0.26.0 起统一成「先只读检测资格，再决定分母和要不要跑」。
+
+- **三态**（`SlotEligibility`）：`eligible` 有资格（照常进分母、照常跑）／`notEligible(reason:)` 不适用（不进分母、自动跳过、开关置灰关闭）／`unknown` 还没检测或这次没查到（**不判不适用**，照旧进分母、照旧跑）。一次检测的结果是 `EligibilityReport`（`slots` 槽 → 三态、`rows` 资格卡片行、`needsStoken`、`notEligibleSlots`）。
+- **谁有资格检测**：`PlatformKind.hasEligibilityCheck` 与 `PlatformCheckinService.eligibility` 的 switch 一一对应，共 7 个：米游社 / 库街区 / 贴吧 / 森空岛（绑定类）+ B 站 / 百度网盘 / WorkBuddy（会员 / 活动类）。其余平台无门槛，不检测。
+- **逐平台判据**
+  - 米游社：`MiHoYoDriver.roleBindings` 逐游戏查角色，`bound == false` → `.notEligible("未绑定角色")`。**查失败（缺 ltoken / 登录过期）打 `BindingReport.failed = true` → `.unknown`**，不能当「没绑」（0.26.0 之前这里会误判成不适用）。
+  - 库街区：`KuroDriver.roleBindings` 的 `game.slot`（wuthering / pgr）→ 与米游社同口径；整个接口抛错就返回空报告（全 unknown）。
+  - 森空岛：`SklandDriver.roleBindings` 的 `game.rawValue`（arknights / endfield）。
+  - 贴吧：`TiebaDriver.bindings` 的关注贴吧 → 落到 **`sign` 槽**（以前卡片行的 id 写死 `"forums"`，和槽位对不上，`notApplicableSlots` 里永远剔不掉；这次统一成槽 id）。
+  - B 站：`BilibiliDriver.nav` 的 `isLogin && !isVip` → `vip` 槽 `.notEligible("需要大会员")`；读不到 nav 或未登录 → 空报告（unknown）。
+  - 百度网盘：`growthStatus`（成长值 `signinlist`）和 `dailyQuestion` 两个只读接口的业务码判据——`10001` / 文案 `not vip` / `421003` / `signin not allow`（`BaiduPanDriver.notVip`）→ `growth` / `answer` 槽 `.notEligible("需要超级会员")`；`-6` 登录过期、没见过的码、断网 → 留 unknown。`points` 槽无门槛，不写结论。
+  - WorkBuddy：`fetchStatusQuietly` → `.enterprise` → `.notEligible("企业账号不支持个人签到")`、`.noActivity` → `.notEligible("当前没有签到活动")`、`.active` → `eligible`；`nil`（断网 / 登录过期）→ 空报告。
+- **缓存**：`DailyCache.platformEligibility(id)` 按天整份存 `EligibilityReport`（key `daily-pf-elig-<day>-<id>`，跨天自动作废），`AppState.platformEligibility` 冷启动加载。**空报告（一个槽都没查到）不覆盖当天已有结论**——一次断网不该把「不适用」冲回分母（`EligibilityReport.hasVerdicts`）。
+- **哪里减**：`TodayView.platformProgress`、`PlatformRecordView.todayStat`、`PlatformWeekStrip`（只今天那格）、`MissedReminder.check`、`QuickCheckin.runPlatform`、`PlatformCheckinService.runAll` 的 `wanted` 都减去 `notEligibleSlots`；进今天页刷新（`refreshPlatforms`）和进详情页（`checkEligibility`）都把结果写回 `AppState` + `DailyCache`。**`PlatformCheckinService.run`（手动执行）不剔**——可能刚开会员 / 刚绑角色，以服务端这次结果为准。
+- **界面**：详情页任务行，不适用槽写「不适用」+ 原因小字（`eligibility.slots[slot]?.reason`，没检测到时按平台兜底「需要超级会员」/「需要大会员」）；`editable` 时开关 **`Toggle("", isOn: .constant(false)).disabled(true).tint(Color(.systemGray3))`**，直接关闭置灰不可操作，**不改写 `PlatformTaskPrefs` 里存的开关值**（资格恢复就照原样回来）。所有平台共用 `taskRow` 这一处，不会改了左没改右。资格卡片挂在 `hasEligibilityCheck` 的平台上，标题按平台（角色绑定 / 关注贴吧 / 任务资格），「重新检测」顺便对判成 `eligible` 的槽 `clearSkip`（刚开会员当天恢复）。
+- **和 0.25.1 的衔接**：0.25.1 的「未开放」文案统一回「不适用」（上游 `BaiduPanTaskRows` 的 skipped 就是 不适用 口径）；0.25.1 改掉的 `TaskStateMark` 不画绿勾保持不变。记录里已经写了 `skip` 的槽（执行过才知道的那种）仍进 `notApplicableSlots`，进页面不做检测也照样标不适用。
+- **测试**：`EligibilityTests` 锁三态语义、`notEligibleSlots` 不含 unknown、`hasVerdicts`、`EligibilityReport` Codable 往返、7 个平台的 `hasEligibilityCheck`、百度网盘 `notVip` 业务码。
 
 ### 13.6 失败分类（FailureKind）：一种失败一种下一步
 
