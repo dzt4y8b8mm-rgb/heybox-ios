@@ -176,7 +176,8 @@ struct WorkBuddyDriver: PlatformDriver {
         guard let access = cookies[keyAccess]?.trimmingCharacters(in: .whitespaces), !access.isEmpty else { return nil }
         guard let uid = uidOf(cookies) else { return nil }
         let payload = jwtPayload(access)
-        let name = cookies[keyNickname]?.trimmingCharacters(in: .whitespaces).flatMap { $0.isEmpty ? nil : $0 }
+        let cookieName = cookies[keyNickname]?.trimmingCharacters(in: .whitespaces)
+        let name = (cookieName?.isEmpty == false ? cookieName : nil)
             ?? ["nickname", "name", "preferred_username"].compactMap { stringValue(payload?[$0]) }.first { !$0.isEmpty }
         return (uid, name)
     }
