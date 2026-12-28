@@ -633,7 +633,7 @@ struct WorkBuddyDriver: PlatformDriver {
             onStep?("checkin", .failed)
             return PlatformRunResult.failure("暂不支持 WorkBuddy 国际版账号", kind: .unknown)
         }
-        LogStore.info("workbuddy", "开始执行：\(AccountMask.platform(account.accountId))")
+        LogStore.info("workbuddy", "开始执行：\(LogStore.maskId(account.accountId))")
 
         var refreshed: [String: String]?
         var didRefresh = false
@@ -719,7 +719,7 @@ struct WorkBuddyDriver: PlatformDriver {
             if checkedIn {
                 signed = true
                 tasks["checkin"] = .finish
-                onStep?("checkin", .finish)
+                onStep?("checkin", .done)
             } else {
                 let claim: Self.Claim
                 do {
@@ -742,7 +742,7 @@ struct WorkBuddyDriver: PlatformDriver {
                             if let again, again > 0 { streak = again }
                         }
                     }
-                    onStep?("checkin", .finish)
+                    onStep?("checkin", .done)
                 case .already:
                     signed = true
                     tasks["checkin"] = .finish
@@ -750,7 +750,7 @@ struct WorkBuddyDriver: PlatformDriver {
                         if let againDays, againDays > 0 { streak = againDays }
                         if let againCredit, againCredit > 0 { todayCredit = againCredit }
                     }
-                    onStep?("checkin", .finish)
+                    onStep?("checkin", .done)
                 case .enterprise:
                     enterprise = true
                     tasks["checkin"] = .skip
@@ -761,15 +761,18 @@ struct WorkBuddyDriver: PlatformDriver {
                         signed = true
                         tasks["checkin"] = .finish
                         if let days, days > 0 { streak = days }
-                        onStep?("checkin", .finish)
+                        onStep?("checkin", .done)
                     } else {
-                        onStep?("checkin", .failed)
-                        var result = PlatformRunResult.failure(
-                            "WorkBuddy 签到处理中，稍后自动确认",
-                            kind: .verify
+                        // 请求确实发出去了，只是服务端还没入账：按项目约定不写 errorKind，
+                        // 用 verifyNotes 带出来，槽停在「已执行」，下次执行再复查一次。
+                        onStep?("checkin", .done)
+                        var result = PlatformRunResult(
+                            success: true,
+                            summary: "签到已提交，稍后自动确认",
+                            tasks: ["checkin": .executed]
                         )
                         result.refreshedCookies = refreshed
-                        result.verifyNotes = [message.isEmpty ? "签到处理中" : message]
+                        result.verifyNotes = [message.isEmpty ? "签到处理中，服务端还没确认" : message]
                         return result
                     }
                 case .uncertain(let message):
@@ -777,12 +780,13 @@ struct WorkBuddyDriver: PlatformDriver {
                         signed = true
                         tasks["checkin"] = .finish
                         if let days, days > 0 { streak = days }
-                        onStep?("checkin", .finish)
+                        onStep?("checkin", .done)
                     } else {
-                        onStep?("checkin", .failed)
-                        var result = PlatformRunResult.failure(
-                            message.isEmpty ? "WorkBuddy 签到未确认" : message,
-                            kind: .verify
+                        onStep?("checkin", .done)
+                        var result = PlatformRunResult(
+                            success: true,
+                            summary: message.isEmpty ? "签到已提交，稍后自动确认" : message,
+                            tasks: ["checkin": .executed]
                         )
                         result.refreshedCookies = refreshed
                         result.verifyNotes = [message.isEmpty ? "签到未确认" : message]
@@ -792,7 +796,7 @@ struct WorkBuddyDriver: PlatformDriver {
                     onStep?("checkin", .failed)
                     var result = PlatformRunResult.failure(
                         message.isEmpty ? "WorkBuddy 服务繁忙，稍后自动重试" : message,
-                        kind: .serverChanged
+                        kind: .rateLimited
                     )
                     result.refreshedCookies = refreshed
                     return result

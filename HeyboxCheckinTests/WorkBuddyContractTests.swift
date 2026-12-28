@@ -46,7 +46,7 @@ final class WorkBuddyContractTests: XCTestCase {
         ])
         XCTAssertEqual(profile?.uid, "u1")
         XCTAssertEqual(profile?.name, "凭据里的名字")
-        XCTAssertEqual(WorkBuddyDriver.profile([WorkBuddyDriver.keyAccess: token])?.name, "JWT 名字")
+        XCTAssertEqual(WorkBuddyDriver.profile([WorkBuddyDriver.keyAccess: token])?.name ?? nil, "JWT 名字")
         XCTAssertNil(WorkBuddyDriver.profile([:]))
     }
 

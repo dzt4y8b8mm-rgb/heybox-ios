@@ -173,7 +173,7 @@ struct QidianDriver: PlatformDriver {
             self.sdkSign = sdk
         }
 
-        func sign(_ url: String) -> (qdInfo: String, sdkSign: String)? {
+        mutating func sign(_ url: String) -> (qdInfo: String, sdkSign: String)? {
             let timestamp = String(Int64(Date().timeIntervalSince1970 * 1000))
             qdInfo[QidianDriver.qdInfoTimestamp] = timestamp
             sdkSign[QidianDriver.sdkSignTimestamp] = timestamp
@@ -282,7 +282,7 @@ struct QidianDriver: PlatformDriver {
     }
 
     private static func signedRequest(_ info: LoginInfo, url: String, post: Bool) async throws -> [String: Any] {
-        guard let context = SignContext(info), let (qdInfo, sdkSign) = context.sign(url) else {
+        guard var context = SignContext(info), let (qdInfo, sdkSign) = context.sign(url) else {
             throw PlatformError.message("起点签名失败：凭据里的 QDInfo / SDKSign 解不开")
         }
         let headers = headers(info, context: context, qdInfo: qdInfo, sdkSign: sdkSign)
@@ -518,7 +518,7 @@ struct QidianDriver: PlatformDriver {
             onStep?("checkin", .failed)
             return PlatformRunResult.failure("起点读书凭据不完整，请重新粘贴四项凭据", kind: .sessionExpired)
         }
-        LogStore.info("qidian", "开始执行：\(AccountMask.platform(account.accountId))")
+        LogStore.info("qidian", "开始执行：\(LogStore.maskId(account.accountId))")
 
         onStep?("checkin", .running)
         let before: Self.Detail
@@ -608,7 +608,7 @@ struct QidianDriver: PlatformDriver {
         if let week { rewards["week"] = Int64(week) }
         if let fragments { rewards["fragments"] = fragments }
 
-        onStep?("checkin", .finish)
+        onStep?("checkin", .done)
         return PlatformRunResult(
             success: true,
             summary: bits.joined(separator: " · "),

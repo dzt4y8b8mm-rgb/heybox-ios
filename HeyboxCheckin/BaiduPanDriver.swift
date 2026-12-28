@@ -448,7 +448,7 @@ struct BaiduPanDriver: PlatformDriver {
         guard let bduss = cookies[Self.keyBDUSS], !bduss.isEmpty else {
             return Self.sessionExpired()
         }
-        LogStore.info("baidupan", "开始执行：\(AccountMask.platform(account.accountId))")
+        LogStore.info("baidupan", "开始执行：\(LogStore.maskId(account.accountId))")
 
         var tasks: [String: PlatformTaskState] = [:]
         var rewards: [String: Int64] = [:]
@@ -472,7 +472,7 @@ struct BaiduPanDriver: PlatformDriver {
                 days = Self.int64(status.data?["signed_cnt"]).flatMap { $0 > 0 ? $0 : nil }
                 if Self.flag(status.data?["today_signed"]) {
                     tasks["growth"] = .finish
-                    onStep?("growth", .finish)
+                    onStep?("growth", .done)
                 } else {
                     let sign = try await Self.growthSign(cookies)
                     if sign.loginExpired {
@@ -484,10 +484,10 @@ struct BaiduPanDriver: PlatformDriver {
                         days = (days ?? 0) + 1
                         tasks["growth"] = .finish
                         didSign = true
-                        onStep?("growth", .finish)
+                        onStep?("growth", .done)
                     } else if sign.already {
                         tasks["growth"] = .finish
-                        onStep?("growth", .finish)
+                        onStep?("growth", .done)
                     } else if sign.notAllowed {
                         // 普通账号没有超级会员成长值任务：不是失败，也不是待重试
                         tasks["growth"] = .skip
@@ -531,7 +531,7 @@ struct BaiduPanDriver: PlatformDriver {
                     ?? (data["answer"] as? String)
                 if answered {
                     tasks["answer"] = .finish
-                    onStep?("answer", .finish)
+                    onStep?("answer", .done)
                 } else if askId > 0, let answer, !answer.isEmpty {
                     let result = try await Self.answerQuestion(cookies, askId: askId, answer: answer)
                     if result.code == -6 {
@@ -541,13 +541,13 @@ struct BaiduPanDriver: PlatformDriver {
                     if result.ok {
                         answerPoints = result.score
                         tasks["answer"] = .finish
-                        onStep?("answer", .finish)
+                        onStep?("answer", .done)
                     } else if result.code == Self.answerRepeatCode
                                 || Self.answeredWords.contains(where: {
                                     result.message.range(of: $0, options: .caseInsensitive) != nil
                                 }) {
                         tasks["answer"] = .finish
-                        onStep?("answer", .finish)
+                        onStep?("answer", .done)
                     } else {
                         tasks["answer"] = .executed
                         lastError = result.message.isEmpty ? "每日答题失败" : result.message
@@ -584,7 +584,7 @@ struct BaiduPanDriver: PlatformDriver {
                 pointsBalance = Self.int64(status.data?["points_balance"]).flatMap { $0 > 0 ? $0 : nil }
                 if Self.flag(status.data?["signed_today"]) {
                     tasks["points"] = .finish
-                    onStep?("points", .finish)
+                    onStep?("points", .done)
                 } else {
                     let sign = try await Self.pcSign(cookies)
                     if sign.loginExpired {
@@ -594,7 +594,7 @@ struct BaiduPanDriver: PlatformDriver {
                     if sign.ok {
                         tasks["points"] = .finish
                         didSign = true
-                        onStep?("points", .finish)
+                        onStep?("points", .done)
                         // 签到前读到的余额是旧值，回读一次才反映本次奖励
                         if let fresh = try? await Self.pcStatus(cookies),
                            let balance = Self.int64(fresh.data?["points_balance"]), balance > 0 {
@@ -602,7 +602,7 @@ struct BaiduPanDriver: PlatformDriver {
                         }
                     } else if sign.already {
                         tasks["points"] = .finish
-                        onStep?("points", .finish)
+                        onStep?("points", .done)
                     } else {
                         tasks["points"] = .executed
                         lastError = sign.message.isEmpty ? "积分签到失败" : sign.message
