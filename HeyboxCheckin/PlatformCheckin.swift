@@ -186,12 +186,20 @@ enum PlatformCheckinService {
     ///
     /// 手动路径：允许多试一次（即使这个账号处在风控暂停期内），所以默认带重试；
     /// 快捷指令调用时传 `.disabled`——那边每个账号只有 20 秒预算。
+    ///
+    /// `preflight` 可注入：单账号执行也先确认有网。命中就在**占 in-flight、写记录之前**返回，
+    /// 不写失败记录、不进分母、不挂实时活动。
     static func run(
         _ account: PlatformAccount,
         options overrideOptions: Set<String>? = nil,
         retry: RetryPolicy = .standard,
+        preflight: @Sendable () async -> Bool = { await NetworkGate.preflightCached() },
         onStep: (@Sendable (String, String, TaskStatus) -> Void)? = nil
     ) async -> PlatformRunResult {
+        guard await preflight() else {
+            LogStore.info("平台", "\(account.platform.label)｜\(LogStore.maskId(account.accountId)) 网络未连接，这次没有执行")
+            return .notConnected()
+        }
         // 同账号已经有执行在跑：直接返回，不排队、不记账。
         let key = InflightKey.platform(account.id)
         guard Inflight.claim(key) else {

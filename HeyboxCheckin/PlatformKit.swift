@@ -379,6 +379,11 @@ struct PlatformRunResult {
     /// 对应槽仍是未完成、照进分母；这里只负责让摘要与记录页说清是哪一项没核对上。
     /// 不放进 `errorKind`：它不是失败，报失败会让槽状态和完成度两头都错。
     var verifyNotes: [String] = []
+    /// 断网预检没过：这次根本没发请求。
+    ///
+    /// **不是失败**——调用方看到它不能写当天记录、不能进完成度分母、不能挂锁屏实时活动、
+    /// 不能记风控暂停；界面上按「网络未连接」弹一句就完事。
+    var offline: Bool = false
 
     /// 带分类的失败。第一批起新代码都走这个。
     static func failure(_ message: String, kind: FailureKind) -> PlatformRunResult {
@@ -397,6 +402,16 @@ struct PlatformRunResult {
             success: true,
             summary: "这个账号正在执行，已跳过本次重复触发",
             skipped: true
+        )
+    }
+
+    /// 预检没过：这次没跑，也不算失败。`summary` 用给用户看的那一句。
+    static func notConnected() -> PlatformRunResult {
+        PlatformRunResult(
+            success: false,
+            summary: NetworkGate.offlineText,
+            errorKind: nil,
+            offline: true
         )
     }
 }

@@ -169,7 +169,7 @@ final class StoreConcurrencyTests: XCTestCase {
         PlatformRecordStore.backend = recordBackend
         XCTAssertTrue(Inflight.claim(account.id))
 
-        let result = await PlatformCheckinService.run(account)
+        let result = await PlatformCheckinService.run(account, preflight: { true })
 
         XCTAssertTrue(result.skipped, "已经被占用时应该返回 skipped")
         XCTAssertEqual(recordBackend.writeCount, 0, "被跳过的那次不能写当天记录")

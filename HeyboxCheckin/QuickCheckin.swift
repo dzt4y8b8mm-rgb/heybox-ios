@@ -166,12 +166,16 @@ enum QuickCheckin {
 
     private static func runHeybox(_ account: StoredAccount) async -> Failure? {
         let label = "小黑盒｜\(account.displayName)"
+        // 批量入口已经整批预检过（见 runAllEnabled / run(ids:)），单账号这里不再探一次，
+        // 否则每个账号多一次 HEAD、白吃 20 秒预算。
         let outcome = await heyboxWithTimeout {
-            await CheckinService.run(accountId: account.id)
+            await CheckinService.run(accountId: account.id, preflight: { true })
         }
         guard let outcome else { return nil }
         // 「已经在跑」不算失败，也不能写记录；摘要里会单独说明。
         if outcome.skipped { return Failure(label: label, reason: outcome.message, isSkip: true) }
+        // 断网预检没过同样不算失败：不写记录、不进分母、不挂实时活动。
+        if outcome.offline { return Failure(label: label, reason: outcome.message, isSkip: true, kind: .network) }
         RecordStore.merge(outcome: outcome, account: account.id)
         if let reason = heyboxReason(outcome) {
             return Failure(label: label, reason: reason, kind: outcome.errorKind)
@@ -196,10 +200,11 @@ enum QuickCheckin {
         guard !options.isEmpty else { return nil }
         // 快捷指令每个账号只有 20 秒预算，不重试（重试策略在编排层，这里显式关掉）。
         let result = await platformWithTimeout {
-            await PlatformCheckinService.run(account, options: options, retry: .disabled)
+            await PlatformCheckinService.run(account, options: options, retry: .disabled, preflight: { true })
         }
         guard let result else { return nil }
-        // 「已经在跑」不算失败，也不能写记录。
+        // 「已经在跑」不算失败，也不能写记录；断网预检没过同样不算失败（整批预检已经挡在前面）。
+        if result.offline { return Failure(label: label, reason: result.summary, isSkip: true, kind: .network) }
         if result.skipped { return Failure(label: label, reason: result.summary, isSkip: true) }
         if let reason = platformReason(result, account: account) {
             return Failure(label: label, reason: reason, kind: result.errorKind)
@@ -243,6 +248,8 @@ enum QuickCheckin {
     private static func heyboxReason(_ outcome: CheckinOutcome) -> String? {
         // 被 Inflight 挡下的那次什么都没跑，不能判成「任务未完成」。
         if outcome.skipped { return nil }
+        // 断网预检没过：整批预检已经挡过，这里再兜一次，绝不写成失败。
+        if outcome.offline { return nil }
         guard outcome.ok else {
             return outcome.message.isEmpty ? "执行失败" : outcome.message
         }

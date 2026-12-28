@@ -31,6 +31,14 @@ struct CheckinOutcome {
     /// 失败分类，见 `FailureKind`。nil 表示不是失败。与 `PlatformRunResult.errorKind` 同一套口径，
     /// 小黑盒不能因为不走 `PlatformRunResult` 就漏在分类之外。
     var errorKind: FailureKind? = nil
+    /// 断网预检没过：这次根本没发请求。**不是失败**——不写记录、不进分母、不挂实时活动。
+    var offline: Bool = false
+
+    static func notConnected() -> CheckinOutcome {
+        var outcome = CheckinOutcome(ok: false, message: NetworkGate.offlineText)
+        outcome.offline = true
+        return outcome
+    }
 
     static func failure(_ text: String, kind: FailureKind) -> CheckinOutcome {
         var outcome = CheckinOutcome(ok: false, message: text)
@@ -61,10 +69,21 @@ enum CheckinService {
     }
 
     /// 不传 accountId 时用列表里第一个账号（只有调试入口会这么做）。
-    static func run(accountId: String? = nil, onStep: (@Sendable (CheckinStep) -> Void)? = nil) async -> CheckinOutcome {
+    ///
+    /// `preflight` 可注入：单账号执行也要先确认有网，否则断网会走成普通失败、
+    /// 还会把当天记录写坏。命中预检失败时返回 `offline`，不占 in-flight、不记账。
+    static func run(
+        accountId: String? = nil,
+        preflight: @Sendable () async -> Bool = { await NetworkGate.preflightCached() },
+        onStep: (@Sendable (CheckinStep) -> Void)? = nil
+    ) async -> CheckinOutcome {
         let picked = accountId.flatMap { AccountStore.find($0)?.config } ?? AccountStore.all().first?.config
         guard let config = picked else {
             return .failure("还没有添加账号，请先在「账号」页登录一次")
+        }
+        guard await preflight() else {
+            LogStore.info("checkin", "网络未连接，这次没有执行")
+            return .notConnected()
         }
         let client = HeyboxClient(config: config)
         let account = config.session.heyboxId

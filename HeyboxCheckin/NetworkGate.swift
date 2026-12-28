@@ -12,7 +12,47 @@ enum NetworkGate {
 
     /// 层 1：执行前预检。true 表示能连上外网。
     static func preflight() async -> Bool {
-        await NetworkProbe.run()
+        let ok = await NetworkProbe.run()
+        recordProbe(ok)
+        return ok
+    }
+
+    // MARK: - 离线周期
+
+    /// 「这一段离线」的编号。**只在「在线 → 离线」这一次转变时 +1**，持续离线不变，恢复在线归 0。
+    ///
+    /// 存在的唯一目的：让启动、单账号执行、一键执行三个入口共用一个弹窗配额——
+    /// 同一段离线只弹第一次，用户不会因为点了几次执行就被弹几次。
+    private static let episodeLock = NSLock()
+    private static var lastProbeOnline: Bool?
+    private static var currentEpisode = 0
+
+    /// 每次探测结果都过这里。周期只在这一处维护，调用方不用自己记。
+    static func recordProbe(_ ok: Bool) {
+        episodeLock.lock()
+        defer { episodeLock.unlock() }
+        let wasOnline = lastProbeOnline
+        lastProbeOnline = ok
+        if ok {
+            currentEpisode = 0
+        } else if wasOnline != false {
+            // 上一次是在线（或还没探过）：这是一段新离线的开始。
+            currentEpisode += 1
+        }
+    }
+
+    static var episode: Int {
+        episodeLock.lock()
+        defer { episodeLock.unlock() }
+        return currentEpisode
+    }
+
+    /// 测试用：把周期与上次探测结果清干净。
+    static func resetEpisode() {
+        episodeLock.lock()
+        lastProbeOnline = nil
+        currentEpisode = 0
+        episodeLock.unlock()
     }
 
     private static let cacheLock = NSLock()
@@ -79,4 +119,7 @@ enum NetworkGate {
     static func abortedText(remaining: Int) -> String {
         "网络未连接：已中止剩余 \(remaining) 个账号，连上网络后再点一次执行"
     }
+
+    /// 打开 App 时那一句：不是「没执行」，是「现在什么都做不了」。
+    static let offlineLaunchText = "现在连不上外网。签到、更新、登录都用不了，连上 Wi-Fi 或移动网络后会自动恢复。"
 }
