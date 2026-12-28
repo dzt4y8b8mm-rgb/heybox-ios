@@ -130,7 +130,7 @@ final class QidianContractTests: XCTestCase {
 
     func testSignRewritesTimestampAndHashURL() throws {
         let info = try XCTUnwrap(QidianDriver.loginInfo(credentials()))
-        let context = try XCTUnwrap(QidianDriver.SignContext(info))
+        var context = try XCTUnwrap(QidianDriver.SignContext(info))
         let (qd, sdk) = try XCTUnwrap(context.sign("https://h5.if.qidian.com/argus/api/v2/checkin/detail"))
         let qdPlain = try XCTUnwrap(QidianDriver.decrypt(qd, key: QidianDriver.qdInfoPass, iv: QidianDriver.qdInfoIV))
         let sdkPlain = try XCTUnwrap(QidianDriver.decrypt(sdk, key: QidianDriver.sdkSignPass, iv: QidianDriver.sdkSignIV))
