@@ -235,12 +235,12 @@ struct VivoDriver: PlatformDriver {
 
         let summary: String
         if already {
-            summary = "vivo社区 今日已签到"
+            summary = "今日已签到"
         } else {
             var bits: [String] = []
             if let points, points > 0 { bits.append("积分 +\(points)") }
             if let dayCount { bits.append("连签 \(dayCount) 天") }
-            summary = "vivo社区 签到成功" + (bits.isEmpty ? "" : " · " + bits.joined(separator: " · "))
+            summary = "社区签到" + (bits.isEmpty ? "" : " · " + bits.joined(separator: " · "))
         }
 
         onStep?("checkin", .done)

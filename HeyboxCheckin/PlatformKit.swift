@@ -146,7 +146,9 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .quark:
             return ["sign": "每日签到"]
         case .vivo:
-            return ["checkin": "每日签到"]
+            // vivo 社区 App 里有三个独立签到（社区签到抽奖 / V币商城 / 成长等级），
+            // 这一槽只对应官网社区那个「签到抽奖」，标题写清范围，避免用户以为全签了。
+            return ["checkin": "社区签到"]
         case .zaimanhua:
             return ["checkin": "每日签到"]
         default:
