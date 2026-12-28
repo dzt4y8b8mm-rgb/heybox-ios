@@ -366,8 +366,8 @@ struct PlatformAccountRow: View {
                 Text(time).font(.caption).foregroundStyle(.secondary)
             }
         }
-        .padding(.vertical, 14)
-        .padding(.horizontal, 14)
+        .padding(.vertical, Space.md)
+        .padding(.horizontal, Space.md)
         .background(CardStyle.background)
     }
 }
@@ -577,7 +577,7 @@ struct PlatformDetailView: View {
                     .foregroundStyle(.orange)
             }
         }
-        .padding(16)
+        .padding(Space.md)
         .background(CardStyle.background)
     }
 
@@ -1049,7 +1049,7 @@ struct PlatformDetailView: View {
             .buttonStyle(.borderedProminent)
             .disabled(reloginChecking)
         }
-        .padding(14)
+        .padding(Space.md)
         .background(Color.orange.opacity(0.10))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)

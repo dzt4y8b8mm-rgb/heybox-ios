@@ -633,8 +633,8 @@ struct AccountRowCard: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.vertical, 14)
-        .padding(.horizontal, 14)
+        .padding(.vertical, Space.md)
+        .padding(.horizontal, Space.md)
         .background(CardStyle.background)
     }
 }
