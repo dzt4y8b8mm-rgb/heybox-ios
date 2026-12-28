@@ -125,12 +125,15 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 
 角色绑定检测和签到共用 `api/v1/game/player/binding`：方舟读 `bindingList`，终末地读 `characters[].roles`。两个游戏都会列在「角色绑定」卡片里，没绑的那个直接标「不适用」并从当天分母里剔掉——不会出现「终末地 0/1 一直签不完」。
 
-### 10. 网易云音乐：网页登录 + 两笔签到
+### 10. 网易云音乐：网页登录 + 三笔签到（含黑胶乐签）
 
 - **登录**：网页登录取 `MUSIC_U`（服务端会轮换它，每次响应都把新的回写）。上游的扫码通道最近常被风控拦（8821），本 App 只留网页登录这一条稳的路。
 - **成长值**：`GET api/point/dailyTask?type=1`（安卓端 `type=0` 已停用）。必须看到 `point` 才算签上——服务端关掉入口时也给 `code=200`，只拿 `msg` 说「功能暂不支持」，不能当成功；`-2` 是今日已签，`301` 是登录过期。
 - **云贝**：`POST api/pointmall/user/sign`，`data.yunbeiNum` 是当天云贝。
-- **黑胶乐签没做**：那套 `weapi/vip-center-bff/*` 接口要 weapi 加密（两层 AES-128-CBC + RSA 模幂），本版只做上面两笔。
+- **黑胶乐签（0.26.0 补）**：槽 `vip`「黑胶乐签」，**默认关**（照上游 `vipSign` 默认 false），详情页开关打开才跑。请求全走 weapi：`NeteaseWeApi.swift` 照上游 `WeApi.kt` 1:1 搬——`secret` 16 位随机串、固定 key `0CoJUm6Qyw8W8jud` 先 AES-128-CBC 一遍、再用 `secret` 第二遍得 `params`；`secret` 倒序后 RSA 纯模幂（`SecKeyCreateEncryptedData(.rsaEncryptionRaw)`，公钥 SPKI 剥掉 `03 81 8D 00` 头）得 `encSecKey`。
+  - 四步流程（`NeteaseDriver.signVipDaily`）：① `vipnewcenter/app/level/growhpoint/basic` 读会员状态（`data.userLevel`，**不在 data 下面**；`latestVipStatus == 1 && (vipType > 0 || latestVipType > 0)` 才算会员；没有 `userLevel` 也照签）；② `vipnewcenter/app/minidesk/music/sign/pc` 查今天签没签（`data.signInfoList` 里 `today` 标了看它、没标按「N日」文字认，认不出返回 nil 不能当已签）；③ `vip-center-bff/task/sign` 签到（`data == true` 才算签上），签完 `vipnewcenter/app/level/user/checkin/history/detail` 拉当日详情（带毫秒 `signDayTime`、`type:"1"`）；④ 再去 `…/sign/pc` 回查确认。会员且非满级才 `vipnewcenter/app/level/task/reward/getall` 一键领成长值（领前领后各查一次 `growthPoint` 相减，可能比乐签本身多，因为会一起领掉别的已完成任务）。
+  - 失败语义照上游：查会员状态失败 / 签到接口非 200 → 失败；`data != true` 且回查没签上 → 没签成；签了但回查没确认 → `executed`（不算成功）；缺 `__csrf` → 失败。摘要：`黑胶 +N` / `黑胶签到失败` / `黑胶今日已签` / `黑胶乐签已签`。
+  - 单测 `NeteaseVipTests`：两层 AES 与 RSA 的参考向量（Python cryptography 按同一口径独立算）、请求体拼接与转义、卡片 `today` / `dayText` 两种读法、槽位默认关。
 
 ### 11. 天翼云盘：官方扫码 + 每日签到
 

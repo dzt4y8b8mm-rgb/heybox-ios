@@ -49,7 +49,7 @@
 | 杉果 | 同上 | `283b0eb`（2026-12-13）按 Web 客户端方式刷新令牌（一次性轮换） | **已移植** 0.24.1：轮换出的新 `refresh_token` 立刻写回 |
 | 杉果 | 同上 | `338ce5e`（2026-12-13）网络失败 ≠ 掉登录 | **已对齐**：`RefreshResult{ok, rejected, unreachable}` |
 | 什么值得买 | `core/platform/smzdm/` | `e6a4220`（2026-12-23）新增平台 + release audit 修复 | **已移植**；同提交 audit 已逐条核对（结论见下一行 `e6a4220`） |
-| 网易云音乐 | `core/platform/netease/` | `68c0c0f`（12-18）、`39529e0`（12-19）、`93d07ea`（12-22） | **待办**：黑胶乐签（`vipSign`）未移植，需 weapi 两层加密；README 已知限制里有写 |
+| 网易云音乐 | `core/platform/netease/` | `68c0c0f`（12-18）、`39529e0`（12-19）、`93d07ea`（12-22） | **已移植** 0.26.0：黑胶乐签（`vipSign`，`NeteaseWeApi.swift` + `NeteaseDriver.signVipDaily`，槽 `vip` 默认关，照上游 `WeApi.kt` 1:1 搬） |
 | 天翼云盘 | `core/platform/cloud189/` | `5eba7b1`（2026-12-21）新增平台 | **已移植**；0.24.1 补了探测写回 |
 | 夸克网盘 | `core/platform/quark/` | `e89d890`（2026-12-24）扫码登录 + 本地现算 `kps/sign/vcode` | **已移植** 0.23.0（`QuarkCrypto.swift` + `QuarkDriver.swift`） |
 | vivo 社区 | `core/platform/vivo/` | `d817c86`（2026-12-26）新增平台 | **已移植** 0.24.0 |
@@ -74,7 +74,6 @@
 
 | # | 事项 | 依据 | 影响 | 建议时机 |
 | --- | --- | --- | --- | --- |
-| 1 | 网易云「黑胶乐签」（`vipSign`） | `68c0c0f` / `39529e0` / `93d07ea` | 少一项任务，用户已在已知限制里被说明 | 用户提出再做（要 weapi 两层 AES + RSA，工作量大） |
 | 2 | 上游平台契约测试移植成 iOS 单测 | `f9caed7` | 无测试兜底，改 A 坏 B 靠人眼 | 已有再漫画 16 条、百度网盘 22 条；其余平台待补 |
 | 4 | 单账号整轮预算（卡住就掐） | `401b086` | 一个账号磨很久会占住整轮 | 需要自己设计（iOS 无等价机制），先记着 |
 | 5 | WorkBuddy 成长中心（六个动态槽） | `WorkBuddyGrowthClient.kt`（853 行） | 少一部分任务，签到本身不受影响 | 用户提出再做（排期已定：不进首批） |
@@ -83,6 +82,7 @@
 
 | 日期 | 改动 |
 | --- | --- |
+| 2026-12-28 | 0.26.0 补网易云「黑胶乐签」（`vipSign`）：`WeApi.kt` → `NeteaseWeApi.swift`（两层 AES-128-CBC + RSA 纯模幂）、`signVipDaily` 四步 + 一键领成长值；待办 #1 结清。 |
 | 2026-12-28 | 上游 `5d90c2136b` 接入三个新平台；本仓库 0.25.0 全量移植：百度网盘（`BaiduPanDriver`）、起点读书（`QidianDriver`）、WorkBuddy（`WorkBuddyDriver`，只做签到）。基线推进到 `5d90c2136b`。 |
 | 2026-12-27 | 上游 2.11.0（`118caf2`）：移植再漫画（`0b54f6d` + `1045d7f`），基线推进到 `118caf2`。 |
 | 2026-12-27 | 逐条核对 `e6a4220` 的 release audit（脱敏键表 / 空值 Cookie / 多域凭据主域优先）；`WebLoginSheet` 多域读取改为主域优先，脱敏规则改为「精确键表 + 片段匹配」 |

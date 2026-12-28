@@ -11,6 +11,7 @@
 - **修掉一个老 bug**：贴吧的卡片行 id 以前写死 `"forums"`，和任务槽 `sign` 对不上，没关注贴吧时「不适用」一直剔不掉分母——这次统一成 `sign` 槽。
 - **米游社缺 ltoken 不再误判未绑定**：`BindingReport` 增加 `failed` 标记，查失败的槽算「未知」而不是「没绑角色」。
 - **文档**：README 平台表 / 功能列表 / 已知限制、`docs/IMPLEMENTATION.md` 13.58 同步；新增 `EligibilityTests` 锁三态语义、Codable 往返、平台覆盖、百度网盘业务码。
+- **网易云补上黑胶乐签（`vip` 槽，默认关）**：之前 README 写着「黑胶乐签没移植」，这版照上游 `NeteaseClient.signVipDaily` + `WeApi.kt` 1:1 补上。weapi 加密（两层 AES-128-CBC + RSA 纯模幂）、四步流程（会员状态 → 查今天 → 签到 + 拉当日详情 → 回查）、会员签完再一键领成长值（领前领后 `growthPoint` 相减）；非会员也能签乐签。槽默认关（和上游 `vipSign` 默认 false 一致），详情页打开开关才跑。协议上游自述未用真号验证，首跑以日志 `code` 为准。
 
 ## 0.25.1
 

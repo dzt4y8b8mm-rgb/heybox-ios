@@ -123,7 +123,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .sonkwo: return ["clock_in"]
         case .smzdm: return ["checkin"]
         case .skland: return ["arknights", "endfield"]
-        case .netease: return ["sign", "yunbei"]
+        case .netease: return ["sign", "yunbei", "vip"]
         case .cloud189: return ["sign"]
         case .quark: return ["sign"]
         case .vivo: return ["checkin"]
@@ -159,7 +159,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         case .skland:
             return ["arknights": "明日方舟", "endfield": "终末地"]
         case .netease:
-            return ["sign": "成长值签到", "yunbei": "云贝签到"]
+            return ["sign": "成长值签到", "yunbei": "云贝签到", "vip": "黑胶乐签"]
         case .cloud189:
             return ["sign": "每日签到"]
         case .quark:
@@ -192,6 +192,8 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .bilibili: return ["share"]
         case .mihoyo: return ["bh3"]
+        // 黑胶乐签照上游 vipSign 默认关：没开它的人不会被多打一组 weapi 请求。
+        case .netease: return ["vip"]
         default: return []
         }
     }
