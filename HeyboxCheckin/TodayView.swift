@@ -403,6 +403,23 @@ struct TodayView: View {
     }
 
     private func runAll() {
+        // 断网就别往下跑了：按钮不进执行态、不刷一排平台错误。
+        // 同一段离线只弹一次；已经弹过就把话留在页面里，不刷屏。
+        Task { @MainActor in
+            guard await NetworkGate.preflightCached() else {
+                if OfflinePrompt.claim() {
+                    notice = .offline
+                } else {
+                    message = NetworkGate.offlineText
+                }
+                return
+            }
+            performRunAll()
+        }
+    }
+
+    /// 真的开始跑：预检通过后才进来（`runAll` 负责挡断网）。
+    private func performRunAll() {
         running = true
         message = nil
 
@@ -498,10 +515,14 @@ struct TodayView: View {
             state.endQueue()
             running = false
             // 弹窗优先级：断网整批没跑 > 需要手动处理（风控 / 验证码）> 因「已经在跑」被跳过 > 不弹。
-            // 断网是在两处 runAll 内部判的，这里只认返回的那句话。
-            let offline = heyboxText == NetworkGate.offlineText || platformText == NetworkGate.offlineText
+            // 中途断网由两处 runAll 内部判定，返回的句子都以「网络未连接」开头（整批没跑 / 已中止剩余 N 个）。
+            let offline = [heyboxText, platformText].contains { $0.hasPrefix("网络未连接") }
             if offline {
-                notice = .offline
+                if OfflinePrompt.claim() {
+                    notice = .offline
+                } else {
+                    message = parts.joined(separator: "\n")
+                }
             } else if !manualLabels.isEmpty {
                 notice = .needsManual(manual: manualLabels, skipped: skippedLabels)
             } else if !skippedLabels.isEmpty {

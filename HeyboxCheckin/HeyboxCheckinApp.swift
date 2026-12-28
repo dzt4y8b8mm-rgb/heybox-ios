@@ -160,6 +160,8 @@ struct RootView: View {
         if !PermissionOnboardingView.hasSeen { return .permissions }
         return .done
     }()
+    /// 打开 App 就没网：根级弹一次，任何 tab 都盖得住。
+    @State private var offlineAlert = false
 
     var body: some View {
         ZStack {
@@ -180,6 +182,7 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.25), value: stage)
         .preferredColorScheme(AppearanceMode(rawValue: appearanceRaw)?.colorScheme)
+        .offlineAlert($offlineAlert, text: NetworkGate.offlineLaunchText)
     }
 
     private var mainTabs: some View {
@@ -223,6 +226,8 @@ struct RootView: View {
                 await ReminderScheduler.reschedule(completedToday: ReminderScheduler.completedTodayLocally())
                 await MissedReminder.autoCheckIfDue()
             }
+            // 回前台也探一次：只有「在线 → 离线」的转变才会弹（配额在 OfflinePrompt 里）。
+            checkNetwork(promptOnOffline: true)
         }
     }
 
@@ -239,5 +244,19 @@ struct RootView: View {
         _ = LogStore.prune()
         // 重排未来一个月的提醒：今天签完了就不排今天那条。
         Task { await ReminderScheduler.reschedule(completedToday: ReminderScheduler.completedTodayLocally()) }
+        // 进主界面就探一次网络：没网直接弹一句，别让用户点进执行才发现。
+        // 免责声明与权限引导期间不探，避免两个弹窗叠在一起抢。
+        checkNetwork(promptOnOffline: true)
+    }
+
+    /// 探一次网络。没网且这段离线还没提示过（`OfflinePrompt.claim`）就弹根级弹窗。
+    ///
+    /// 后台入口（快捷指令）只探测、不 claim，所以不会把这里的提示配额用掉。
+    private func checkNetwork(promptOnOffline: Bool) {
+        Task { @MainActor in
+            let ok = await NetworkGate.preflight()
+            guard !ok, promptOnOffline, OfflinePrompt.claim() else { return }
+            offlineAlert = true
+        }
     }
 }

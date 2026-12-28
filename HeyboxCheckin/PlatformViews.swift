@@ -398,6 +398,8 @@ struct PlatformDetailView: View {
     @State private var reloginChecking = false
     /// 单次执行失败走弹窗；成功的摘要仍然写在页面里。
     @State private var errorText: String?
+    /// 断网弹窗：不是错误，单独一个通道（标题「网络未连接」）。
+    @State private var offlineAlert = false
     @State private var showQR = false
     /// 扫码补 stoken 的结果：扫完用弹窗告诉用户补到了什么，别只留一行小字。
     @State private var noticeTitle = ""
@@ -508,6 +510,7 @@ struct PlatformDetailView: View {
             Text(noticeBody ?? "")
         }
         .errorAlert($errorText)
+        .offlineAlert($offlineAlert)
         .refreshable {
             let work = Task { await pullRefresh() }
             await work.value
@@ -650,16 +653,29 @@ struct PlatformDetailView: View {
 
     // MARK: - 单账号执行（只有从今天页进来才有按钮）
 
+    @MainActor
     private func runOnce() async {
         guard let account else { return }
         running = true
         message = nil
+        offlineAlert = false
         let appState = state
         // PlatformCheckinService.run 内部会 claim in-flight、写当天记录、写回续期凭据。
         let result = await PlatformCheckinService.run(account) { accountId, slot, status in
             Task { @MainActor in
                 appState.setStep(accountId, slot: slot, status: status)
             }
+        }
+        if result.offline {
+            // 断网：不是失败，不写记录（service 层已保证），也不刷服务端。
+            // 同一段离线只弹一次，之后留在页面里说一句。
+            if OfflinePrompt.claim() {
+                offlineAlert = true
+            } else {
+                message = result.summary
+            }
+            running = false
+            return
         }
         reload()
         if result.skipped {

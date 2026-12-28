@@ -28,6 +28,8 @@ struct AccountDetailView: View {
     @State private var reloginChecking = false
     /// 执行失败走弹窗；成功的摘要仍留在页面里。
     @State private var errorText: String?
+    /// 断网弹窗：不是错误，单独一个通道，标题写「网络未连接」。
+    @State private var offlineAlert = false
 
     private var snapshot: TaskSnapshot? { state.snapshots[accountId] }
 
@@ -115,6 +117,7 @@ struct AccountDetailView: View {
         }
         .onChange(of: state.recordVersion) { _ in records = RecordStore.all() }
         .errorAlert($errorText)
+        .offlineAlert($offlineAlert)
         .refreshable {
             guard let account else { return }
             let work = Task {
@@ -155,13 +158,25 @@ struct AccountDetailView: View {
         guard let account else { return }
         running = true
         message = nil
+        offlineAlert = false
         state.prepareSteps(account.id, slots: TaskKind.allCases.map(\.rawValue))
         let appState = state
-        Task {
+        Task { @MainActor in
             let outcome = await CheckinService.run(accountId: account.id) { step in
                 Task { @MainActor in
                     appState.setStep(account.id, slot: step.kind.rawValue, status: step.status)
                 }
+            }
+            if outcome.offline {
+                // 断网：不是失败，不写记录，也不去刷服务端（刷了只会再失败一次）。
+                // 同一段离线只弹一次，之后留在页面里说一句，不刷屏。
+                if OfflinePrompt.claim() {
+                    offlineAlert = true
+                } else {
+                    message = outcome.message
+                }
+                running = false
+                return
             }
             RecordStore.merge(outcome: outcome, account: account.id)
             records = RecordStore.all()

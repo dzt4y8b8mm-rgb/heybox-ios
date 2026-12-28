@@ -271,10 +271,38 @@ private struct ErrorAlertModifier: ViewModifier {
     }
 }
 
+/// 断网提示：标题就是「网络未连接」。
+///
+/// 和 `errorAlert` 分开，是因为断网**不是错误**：写「出错了」会让用户以为账号或接口坏了，
+/// 还会被当成一次失败去查记录。同一段离线只弹一次（`OfflinePrompt`），
+/// 第二次以后的反馈由页面里的摘要承担，不刷屏。
+private struct OfflineAlertModifier: ViewModifier {
+    @Binding var isPresented: Bool
+    var title: String
+    var text: String
+
+    func body(content: Content) -> some View {
+        content.alert(title, isPresented: $isPresented) {
+            Button("知道了", role: .cancel) { }
+        } message: {
+            Text(text)
+        }
+    }
+}
+
 extension View {
     /// 把 String? 绑成弹窗：赋非空值就弹，点「知道了」清空。
     func errorAlert(_ text: Binding<String?>) -> some View {
         modifier(ErrorAlertModifier(text: text))
+    }
+
+    /// 断网弹窗：只说明问题，点「知道了」留在当前页，已填内容与进行中的操作都不清空。
+    func offlineAlert(
+        _ isPresented: Binding<Bool>,
+        text: String = NetworkGate.offlineText,
+        title: String = "网络未连接"
+    ) -> some View {
+        modifier(OfflineAlertModifier(isPresented: isPresented, title: title, text: text))
     }
 }
 
