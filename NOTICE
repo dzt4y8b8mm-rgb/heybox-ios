@@ -97,6 +97,39 @@ Copyright (c) 2026 盒签 iOS contributors
    本项目仅核对字段名称、未复制其任何代码或文档正文。
 
 --------------------------------------------------------------------------
+补充（0.25.0）：百度网盘的三个签到通道照上游 huututu939/heybox-checkin
+   （MIT）的 core/platform/baidupan/BaiduPanClient.kt 移植：
+   `membership/level` 的 signinlist / signin、`act/v2/membergrowv2` 的
+   getdailyquestion / answerquestion、`coins/pc` 的 signinlist / signin 六条路径，
+   WEB_QUERY 查询串、UA_MOBILE / UA_PC 两个客户端身份、Referer、
+   业务码 421001 / 421003 / 9502 的口径、`/api/user/getinfo` 读昵称，
+   以及 `BaiduPanContractTest.kt` 的 20 条契约用例（改写为 Swift 测试）。
+   上游注释指认其协议参考自 Sitoi/dailycheckin（MIT）与 xvkong233/qlscript，
+   本项目只沿用上游已整理的路径与参数名，未再读取这两个仓库的代码。
+
+--------------------------------------------------------------------------
+补充（0.25.0）：起点读书的签到协议照上游 huututu939/heybox-checkin（MIT）的
+   core/platform/qidian/QidianClient.kt 与 QidianCredentials.kt 移植：
+   `h5.if.qidian.com/argus/api` 的 checkin/detail、checkin、user/getlogininfo 三条路径，
+   QDInfo（3DES-CBC）与 SDKSign（3DES-CBC + MD5(Hash(URL))）两套签名的重新生成、
+   `normParams` 查询串归一化（key 小写 / value URL 编码 / 排序）、
+   QDInfo 第 1·5·7·8·9 段拼 UA 的口径、RiskConf 风控字段判定，
+   以及 `QidianContractTest.kt` 的用例（改写为 Swift 测试）。
+   上游注释指认其协议参考自社区脚本与作者自抓包，本项目只沿用上游已整理的
+   常量（两把 3DES key / IV、SIGNATURES_HASH）与路径，未再读取其它来源。
+
+--------------------------------------------------------------------------
+补充（0.25.0）：WorkBuddy 的登录与签到照上游 huututu939/heybox-checkin（MIT）的
+   core/platform/workbuddy/WorkBuddyClient.kt 移植（**只做计费中心签到**，
+   成长中心 `WorkBuddyGrowthClient.kt` 未移植）：
+   `v2/plugin/auth/{state,token,account}` 三步插件授权、
+   `v2/plugin/auth/token/refresh` 续期头组、
+   `v2/billing/meter/{checkin-activity-status,checkin-status,daily-checkin}` 与
+   `get-user-resource-summary` / `get-user-resource` 两条余额路径、
+   「今日已签到(?!失败)」文案锚定、企业号与活动缺失判定、
+   SHA256 派生设备头的做法，以及 `WorkBuddyContractTest.kt` 的用例（改写为 Swift 测试）。
+
+--------------------------------------------------------------------------
 本项目新增、非移植的部分：
   - 全部 iOS / Swift 实现：SwiftUI 界面、AppIntents 快捷指令动作、
     ActivityKit 实时活动、WidgetKit 锁屏与灵动岛界面
@@ -108,6 +141,12 @@ Copyright (c) 2026 盒签 iOS contributors
   - 权限状态页
   - 夸克网盘驱动（CAS 扫码、UOP 通道、本地现算 kps/sign/vcode、growth/info 与 growth/sign、票据续期、容量读取）
   - vivo 社区驱动（vivo 通行证网页登录、auth/auth 账号解析、signIn/querySignInfo 签到、积分与连签天数）
+  - 百度网盘驱动（百度通行证网页登录、BDUSS 哈希当账号 id、成长值 / 答题 / 积分三槽编排、
+    HTTP 状态到失败分类的映射、只读状态接口驱动的今日完成度）
+  - 起点读书驱动（抓包粘贴面板：一段文本收 cURL / 请求头 / Cookie 三形态，
+    CommonCrypto 3DES 重签、余额按排期不展示）
+  - WorkBuddy 驱动与授权页（申请 state → WebView 授权 → 轮询令牌 → 换账号信息，
+    `nonPersistent` 会话、只放行官方域、五档回执的待核对处理）
 
 以上新增部分的版权归盒签 iOS contributors，同样以 MIT 许可发布。
 

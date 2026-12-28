@@ -179,6 +179,51 @@ vivo 社区是上游 2.10.0 新接的平台。它的签到接口是全网少见�
 - **今日完成态**：签到接口同一天再调只回 `errno 1`，所以完成态只能靠探测；任务列表里 `status` 哪一档算「已签」上游也没实测，本 App 不猜，`inspect` 只判登录态——打开 App 后跑一次才显示「已完成」，和 vivo 一样。
 - **注意**：上游明确写了「按公开实现整理协议，尚未用真实账号验证」。本 App 同样**未真机验证**，首次执行以运行日志里的 `errno` / `errmsg` 为准。
 
+### 13.55 百度网盘：三条通道、一个 BDUSS
+
+百度网盘是上游 2026-12-28（`5d90c2136b`）随起点读书、WorkBuddy 一起接入的三个平台之一。它和贴吧共用同一套百度通行证，所以登录部分几乎不用写，难点全在「三个签到其实是三件事」。
+
+- **登录**：`wappass.baidu.com/passport/?login&u=https%3A%2F%2Fpan.baidu.com%2F`，凭据只有 `BDUSS`；cookie 域查 `pan.baidu.com` / `wappass.baidu.com` / `baidu.com`。登录页必须带 `u` 参数跳回网盘，停在通行证首页也能登，但跳不回网盘就确认不了这次登录对网盘到底生效没有。
+- **账号 id**：`BDUSS` 哈希前 16 位，和贴吧同一口径（凭据本身是密码，不落进账号列表）。所以同一个百度号会分别在贴吧和网盘各有一个条目——平台不同，签到记录也分开算。
+- **三个通道**（都挂在 `pan.baidu.com`，都是普通 GET，无签名、无设备指纹）：
+  - 成长值：`/rest/2.0/membership/level?method=signinlist|signin`，超大杯会员每天 14 点；`today_signed` 判今天签没签，`signed_cnt` 是连签天数。
+  - 每日答题：`/act/v2/membergrowv2/getdailyquestion|answerquestion`。**答案直接在题面里**（`data.answer`），所以是取题 → 原样提交 `ask_id` + `answer`，不用推理；`answer_status == 1` 表示已答。
+  - 积分签到：`/coins/pc/signinlist|signin`，必须用 PC 客户端 UA（`baidunetdisk/8.8.8 … Electron/22.3.27`）和 `operation/activitys/goldcoin` 作为 Referer，否则服务端不认这次签到。余额取 `points_balance`。
+- **业务码口径**：`421001` 今天已签（不是失败）、`421003` / `signin not allow` 是「这个账号没有这项任务」——普通账号没有成长值通道，判 `skip` 而不是失败，也不占完成度分母；`9502` 已答题；`-6` / `invalid bduss` / 文案命中「账户已过期」才是掉登录。
+- **HTTP 状态在这里要自己翻译**：`PlatformHTTP` 不因非 2xx 抛错，所以 `json()` 里按状态码分级——401 掉登录、403/412 风控（**不判重登**，风控时登录态其实好的）、429 限流、5xx 当接口改版、200 但不是 JSON 也当接口改版。这一条踩过的坑：把 403 判成过期，用户会在完全正常的登录态下被反复要求重登。
+- **今日完成度不用猜**：三条通道都有只读状态接口，`inspect` 先探登录态，再读 `today_signed` / `answer_status` / `signed_today` 得出今天哪几槽已签。和 vivo、再漫画那种「只能靠跑一次确认」不同，这里的完成度对得上服务端。
+- **失败边界**：三槽里只要有一槽 `finish` 就算这次成功，另一槽失败只写「待重试」并进摘要；三槽都失败才整体报失败；三槽都断网按 `.network` 归类，不会冒充登录过期。
+- **昵称**：`/api/user/getinfo?need_selfinfo=1` 的 `records[0].nick_name`，读不到不影响签到，账号名就先叫「百度网盘账号」。
+- **注意**：上游写明「2026-12-28 实现时尚未用真实账号验证」，本 App 同样**未真机验证**。任务中心的「签到日历 / 补签」需要百度 sofire 设备指纹（native 现算），本 App 不做。
+
+### 13.56 起点读书：没有网页可登，只能粘抓包
+
+起点是上游 2026-12-28 同批接入的第二个平台。它和别的平台最大的不同是：**H5 端没有能让用户点进去的签到处**，签到接口只认一套由客户端生成的签名头，所以只能让用户从自己手机的抓包里复制四样东西进来。
+
+- **为什么必须粘**：接口要 `SDKSign`（头部）+ `Cookie: ywkey=…; ywguid=…; QDInfo=…`。`QDInfo` 是 3DES-CBC 加密串，`SDKSign` 里第 7 段是 `MD5(归一化后的 query)`。这两样可以用抓包里那次的参数重新算，但「哪台设备、哪个版本」这些字段只能来自真实客户端——自己编一套服务端不认。
+- **粘贴解析**：一段文本三种形态都能收：整条 cURL（带 `-H` / `-b`）、整段请求头（`Key: Value` 逐行）、或单行 Cookie 串。解析出 `QDInfo` / `SDKSign` / `ywkey` / `ywguid` 四项后，先调 `getlogininfo` 验一次真伪，过了才写账号。
+- **签名怎么重算**：3DES-CBC，`QDInfo` 用 key `0821CAAD409B84020821CAAD` / IV `00000000`，`SDKSign` 用 key `8YV#U2Butm,VutR2B_W[*}6t` / IV `01234567`（CommonCrypto，`kCCAlgorithm3DES` + PKCS7）。只需要替换 `QDInfo` 第 12 段与 `SDKSign` 第 1 段的时间戳、`SDKSign` 第 7 段为 `MD5(归一化 query)`，再分别 Base64（`SDKSign` 每 60 字符插一个空格）。query 归一化：只取 query、key 转小写、value URL 编码、按 key 排序。
+- **UA 也是拼出来的**：`QDInfo` 第 1 / 5 / 7 / 8 / 9 段拼成客户端 UA（默认 `7.9.486` / `13` / `2106118C` / `1656` / `1002140`），不写死一个假 UA——服务端会比对。
+- **接口**：`https://h5.if.qidian.com/argus/api`，先 `/v2/checkin/detail` 读 `TodayCheckInStatus` 与本周 `CheckInInfoOfCurrentWeek[].CheckInStatus`，未签再 `POST /v2/checkin/checkin`，签完回读详情。回执里 `RiskConf.BanId` / `CaptchaType` / `Gt` 有值判风控；文案含「频繁 / 稍后」判限流。
+- **余额不显示**：详情里有 `Balance` / `ChapterFragmentBalance`，但按排期本版不展示余额（`balanceUnit` 是「点币」，driver 恒返回 `nil`），摘要只写点币与连签天数。
+- **`ywkey` 会过期**：过期就在账号详情页重新粘一次。粘贴页写明了「抓不到也没关系」，不逼用户抓包。
+- **注意**：上游同样自述尚未用真实账号验证，本 App **未真机验证**，首跑以日志里的 `Result` / `Message` 为准。
+
+### 13.57 WorkBuddy：OAuth 插件授权 + 计费中心签到
+
+WorkBuddy 是这批的第三个平台，登录方式和其它所有平台都不一样：它不是「在网页里登完读 Cookie」，而是**插件授权**。
+
+- **三步登录**：`POST /v2/plugin/auth/state?platform=workbuddy` 申请一个一次性 `state`（服务端记着这次授权）→ 把返回的 `authUrl` 交给 WebView 让用户点「授权」→ App 每 2 秒轮询 `GET /v2/plugin/auth/token?state=`，未授权时服务端回空继续等，授权后拿到 `accessToken` / `refreshToken` / `domain` / `expiresIn` → 再用 `GET /v2/plugin/login/account?state=`（Bearer + `X-Domain`）拿 `uid` / `nickname` / `enterpriseId`。账号接口失败时退回 JWT payload 的 `sub` / `nickname` / `iss`，`iss` 含 `workbuddy.cn` 推 `www.workbuddy.cn`、含 `codebuddy.cn` 推 `www.codebuddy.cn`。
+- **为什么不能先打开固定登录页**：`state` 是本次授权的一次性票据，没有它授权结果对不上号。所以页面是「先申请再打开」，申请失败就明说，不让用户对着空白页等。
+- **凭据**：`accessToken` / `refreshToken` / `uid` / `enterpriseId` / `domain` / `nickname` 六项进钥匙串，账号 id 用 `uid`。`ywkey` 这类 URL 参数一个也没有——它不发 Cookie。
+- **续期**：令牌临期 5 分钟内自动续，`POST https://copilot.tencent.com/v2/plugin/auth/token/refresh`，头带 `X-Refresh-Token`、`X-Auth-Refresh-Source: plugin`、`X-Domain`、`X-Request-ID`、`Authorization`、`X-User-Id`、`X-Enterprise-Id` / `X-Tenant-Id`。401/403、`code 12153`、`error=invalid_grant` 三选一判掉登录；续到的新令牌立刻写回账号。
+- **签到**：`POST {billing}/v2/billing/meter/checkin-activity-status`（404/405 回退 `/checkin-status`）读 `active` / `today_checked_in` / `streak_days` / `today_credit`，未签再 `POST {billing}/v2/billing/meter/daily-checkin`。`billing` 基址按 `domain` 选：`workbuddy.cn` → `https://www.workbuddy.cn`，否则 `https://www.codebuddy.cn`。
+- **回执分档**：`Claimed`（正常）、`Already`（文案锚定开头匹配「今日已签到(?!失败) / 已经签到 / 已领取 / already」）、`InFlight`（`code 10001` +「请求处理中」→ 等 3 秒回读状态）、`Uncertain`（回读状态；仍未确认就记「稍后自动确认」并按 `verify` 报待核对，不当成功）、`RetryLater`（`code 10001` +「稍后重试」→ `serverChanged`）、`Enterprise`（企业号或无活动 → `skip`）。
+- **设备头**：`X-Machine-ID` / `X-Session-ID` 不是取真机标识，而是 `SHA256("wb2a:machine|session:<uid>")` 取十六进制前 36 位——同一账号每次都是同一台「虚拟设备」，换号不串。
+- **余额**：先读 `get-user-resource-summary` 的 `TotalCredits`，失败退回 `/v2/billing/meter/get-user-resource` 的 `Accounts[].CapacityRemain*` 求和（有周期额度时按 `min(剩余, 周期剩余)` 累加）。
+- **只做一槽**：上游还有个「成长中心」（`WorkBuddyGrowthClient.kt`，六个动态槽），按排期**不进这一版**；国际版 `workbuddy.ai` 账号不支持，加了当场明说。
+- **注意**：上游自述尚未用真实账号验证，本 App **未真机验证**；首跑以日志里的 `code` / `msg` 为准，跑不通按日志改协议。
+
 ### 13.6 失败分类（FailureKind）：一种失败一种下一步
 
 在这一批之前，失败只有「一句文案 + 一个 `sessionExpired` 布尔」，于是同一件事在不同平台写法各异，最典型的是**断网被写成「登录已过期」**（0.24.1、0.24.2 各修过一次，还有几处没修）。现在所有失败都必须落到下面 9 类之一。
