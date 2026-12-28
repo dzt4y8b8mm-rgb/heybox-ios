@@ -175,6 +175,78 @@ vivo 社区是上游 2.10.0 新接的平台。它的签到接口是全网少见�
 - **今日完成态**：签到接口同一天再调只回 `errno 1`，所以完成态只能靠探测；任务列表里 `status` 哪一档算「已签」上游也没实测，本 App 不猜，`inspect` 只判登录态——打开 App 后跑一次才显示「已完成」，和 vivo 一样。
 - **注意**：上游明确写了「按公开实现整理协议，尚未用真实账号验证」。本 App 同样**未真机验证**，首次执行以运行日志里的 `errno` / `errmsg` 为准。
 
+### 13.6 失败分类（FailureKind）：一种失败一种下一步
+
+在这一批之前，失败只有「一句文案 + 一个 `sessionExpired` 布尔」，于是同一件事在不同平台写法各异，最典型的是**断网被写成「登录已过期」**（0.24.1、0.24.2 各修过一次，还有几处没修）。现在所有失败都必须落到下面 8 类之一。
+
+| 分类 | 什么意思 | 用户该做什么 | 自动重试 | 给重登 |
+| --- | --- | --- | --- | --- |
+| `network` | 断网、DNS、超时、连接被重置 | 检查网络后点「立即重试」 | ✅ | ❌ |
+| `rateLimited` | 429 / 平台说「请求太频繁」 | 别连续点，等一会儿 | ✅ | ❌ |
+| `riskBlocked` | 403/412 风控挑战、账号异常、被限制 | 先停一天，反复出现就做自检 | ❌ | ❌ |
+| `sessionExpired` | 凭据失效 | 点「重新登录」 | ❌ | ✅ |
+| `captcha` | 命中人机验证 | 去官方 App 手动过一次 | ❌ | ❌ |
+| `notApplicable` | 平台说今天没这项任务 / 活动已结束 | 不用管 | ❌ | ❌ |
+| `serverChanged` | 5xx、返回无法解析、字段变了（**临时也收「发出去了但没核对到账」**） | 等自动重试，持续就贴日志 | ❌ | ❌ |
+| `unknown` | 判断不了 | 重试一次，反复失败做自检 | ❌ | ❌ |
+
+三条硬规则：
+
+1. **`sessionExpired` 不是字段，是推导值**：`PlatformRunResult.sessionExpired` 现在等于 `errorKind == .sessionExpired`，没有第二处能把它置 true。「断网不提示重登」因此是类型层保证，不靠界面各自判。
+2. **URL 层异常一律 `network`**：每个 driver 都有 `static func failureKind(_ error:)`，先判 `URLError` 再判平台自己的错误码，纯函数、可单测。`HeyboxCheckinTests/PlatformFailureMappingTests.swift` 里对 14 个平台逐个喂断网异常，要求结果必须是 `network` 且不给重登。
+3. **`notApplicable` 与 `skipped` 不是一回事**：`notApplicable` 是平台说「今天没这项任务」（如库街区 `1505` 活动已结束），`skipped` 是同账号正在别处跑、这次根本没发请求。两者都不算失败，但原因不同，不许混用。
+
+逐平台映射（改协议前先看这张表，别只改文案）：
+
+| 平台 | 触发条件 | 分类 |
+| --- | --- | --- |
+| 小黑盒 | `sessionExpired` / `deviceTokenInvalid` / HTTP 401 | `sessionExpired` |
+| | HTTP 403 | `riskBlocked` |
+| | HTTP 429 | `rateLimited` |
+| | HTTP 5xx、其它 4xx | `serverChanged` |
+| | 接口 `status == show_captcha`、文案含「验证码」 | `captcha` |
+| | 文案含「频繁 / 次数」 | `rateLimited` |
+| | 网络异常 | `network` |
+| | 解析失败 / 签名失败 | `serverChanged` / `unknown` |
+| 哔哩哔哩 | 登录态 `isLogin == false`、缺 `bili_jct` | `sessionExpired` |
+| | 分享 HTTP 403/412、`code -403/-412`、「账号异常」 | `riskBlocked` |
+| | nav 请求失败 | `network`（URL 层）/ `unknown` |
+| 百度贴吧 | 缺 `BDUSS`、`sessionExpired` | `sessionExpired` |
+| | 校验登录态 / 读关注列表失败 | 按底层异常：`network` 或 `unknown` |
+| 库街区 | `code 220/230` | `sessionExpired` |
+| | `code 1505`（活动结束）、`1511`（已签） | `notApplicable` |
+| | 文案含「验证码 / 人机验证 / 安全验证」 | `captcha` |
+| | 文案含「频繁」/「风控」 | `rateLimited` / `riskBlocked` |
+| 米游社 | `retcode ∈ authExpired` | `sessionExpired` |
+| | 其它 retcode | `unknown` / `serverChanged` |
+| 森空岛 | HTTP 401、`code 401`、「未登录」 | `sessionExpired` |
+| | 返回无法解析 | `serverChanged` |
+| | 没绑角色 / 没选游戏 | `notApplicable` |
+| 微博 | `sessionExpired` | `sessionExpired` |
+| | 读超话 / 校验登录态失败 | 按底层异常 |
+| 杉果 | `sessionExpired` | `sessionExpired` |
+| | `already`（今日已签） | `notApplicable` |
+| | 刷新凭据失败 | `serverChanged` |
+| 什么值得买 | 登录过期、HTTP 401/403、`isSession` 文案 | `sessionExpired`（403 判过期与上游 `SmzdmClient.kt:219` 一致） |
+| | HTTP 429 | `rateLimited` |
+| | 返回无法解析、其它 `error_code` | `serverChanged` |
+| 网易云音乐 | `code 301 / -462`、文案含「登录」 | `sessionExpired` |
+| | 其它 `code` | `serverChanged` |
+| 天翼云盘 | `check ip error` / `ipMismatch` | `network`（换网络可解，**不是过期**） |
+| | `rejected`（`InvalidSessionKey` 等） | `sessionExpired` |
+| | `unreachable` | `network` |
+| 夸克网盘 | `expired`、缺凭据 | `sessionExpired` |
+| | 换票失败 | `sessionExpired` |
+| | 其它 | `unknown` |
+| vivo 社区 | HTTP 401/403、`code 40000/40004`、失效文案 | `sessionExpired`（403 判过期与上游 `VivoClient.kt:135` 一致） |
+| | HTTP 429 | `rateLimited` |
+| | 返回无法解析 | `serverChanged` |
+| 再漫画 | `errno 99`、`session` 标志、失效文案 | `sessionExpired` |
+| | 断网 / 5xx | `network` / `serverChanged`（不判过期） |
+| | `errno 1` / 已签文案 | `notApplicable` |
+
+**第二批还没做**：自动重试（仅 `network` / `rateLimited`，带上限退避）、`riskBlocked` 后暂停、`captcha` 的手动引导、`VERIFY` 独立成一类。第一批只把分类与「谁给重登」钉死。
+
 ### 14. 一键执行为什么不会超时
 
 iOS 给快捷指令（AppIntent）的执行时间有上限，上游 Android 版跑在常驻服务里可以慢慢等，一个账号几十秒，串行跑必然被系统掐断——表现就是报 `timeout`。
