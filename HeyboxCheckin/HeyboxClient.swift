@@ -320,6 +320,12 @@ extension HeyboxError {
     ///
     /// 这里**只看错误本身**（状态码 / 接口 status / 文案关键字），不看调用方拼好的 summary，
     /// 避免「靠中文猜原因」那套又回来。
+    /// 与各平台 driver 统一的入口签名，方便逐平台测试时同一张表遍历。
+    static func failureKind(_ error: Error) -> FailureKind {
+        if let e = error as? HeyboxError { return e.failureKind }
+        return FailureKind.from(error)
+    }
+
     var failureKind: FailureKind {
         switch self {
         case .sessionExpired, .deviceTokenInvalid:

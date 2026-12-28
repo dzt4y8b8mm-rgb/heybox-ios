@@ -251,15 +251,19 @@ struct BilibiliDriver: PlatformDriver {
         var cookies = await Self.ensureBrowserCookies(account.cookies)
         cookies = await Self.ensureTicket(cookies)
 
-        guard let nav = try? await Self.nav(cookies: cookies) else {
-            return .failure("网络异常，连不上 B 站")
+        let nav: Nav
+        do {
+            nav = try await Self.nav(cookies: cookies)
+        } catch {
+            // 这里原来用 `try?` 把错误吞了，等于所有失败都写死成「网络异常」。现在按真实错误分类。
+            return .failure("连不上 B 站", kind: Self.failureKind(error))
         }
         guard nav.isLogin else {
-            return .failure("登录已过期，请重新扫码登录", expired: true)
+            return .failure("登录已过期，请重新扫码登录", kind: .sessionExpired)
         }
         let csrf = cookies["bili_jct"] ?? ""
         guard !csrf.isEmpty else {
-            return .failure("缺少 bili_jct，请重新扫码登录", expired: true)
+            return .failure("缺少 bili_jct，请重新扫码登录", kind: .sessionExpired)
         }
 
         var tasks: [String: PlatformTaskState] = [:]
@@ -590,4 +594,23 @@ struct BilibiliDriver: PlatformDriver {
 /// 跑一个抛错的异步闭包，失败返回 nil。
 func runCatchingString(_ work: () async throws -> String) async -> String? {
     (try? await work())
+}
+
+// MARK: - 失败分类
+
+extension BilibiliDriver {
+    /// 异常 → 失败分类（纯逻辑，单测覆盖）。
+    ///
+    /// 硬规则：网络层异常一律 `.network`，绝不 `.sessionExpired`——B 站扫码登录很频繁，
+    /// 断网被判过期会让用户白白重扫一次。
+    static func failureKind(_ error: Error) -> FailureKind {
+        // PlatformHTTP 不抛 HTTP 状态错误（状态码由调用方判），能到这里的只有 URL 层异常
+        // 与 PlatformError。URL 层一律网络，其余不猜。
+        FailureKind.from(error)
+    }
+
+    /// 分享结果的分类：风控（403/412/账号异常）与「已经分享过」必须分开。
+    static func shareFailureKind(blocked: Bool) -> FailureKind {
+        blocked ? .riskBlocked : .unknown
+    }
 }

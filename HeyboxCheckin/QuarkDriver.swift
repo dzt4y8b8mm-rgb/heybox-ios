@@ -391,7 +391,7 @@ struct QuarkDriver: PlatformDriver {
         onStep: (@Sendable (String, TaskStatus) -> Void)?
     ) async -> PlatformRunResult {
         guard var creds = Self.credentials(from: account.cookies) else {
-            return PlatformRunResult.failure("登录已过期，请重新登录", expired: true)
+            return PlatformRunResult.failure("登录已过期，请重新登录", kind: .sessionExpired)
         }
         onStep?("sign", .running)
 
@@ -402,18 +402,18 @@ struct QuarkDriver: PlatformDriver {
         } catch QuarkError.expired {
             guard let renewed = await Self.renew(creds) else {
                 onStep?("sign", .failed)
-                return PlatformRunResult.failure("登录已过期，请重新登录", expired: true)
+                return PlatformRunResult.failure("登录已过期，请重新登录", kind: .sessionExpired)
             }
             creds = renewed
             do {
                 info = try await Self.fetchInfo(creds)
             } catch {
                 onStep?("sign", .failed)
-                return PlatformRunResult.failure("签到失败：\(error.localizedDescription)")
+                return PlatformRunResult.failure("签到失败：\(error.localizedDescription)", kind: Self.failureKind(error))
             }
         } catch {
             onStep?("sign", .failed)
-            return PlatformRunResult.failure("签到失败：\(error.localizedDescription)")
+            return PlatformRunResult.failure("签到失败：\(error.localizedDescription)", kind: Self.failureKind(error))
         }
 
         if info.signedToday {
@@ -436,10 +436,10 @@ struct QuarkDriver: PlatformDriver {
             signed = try await Self.sign(creds)
         } catch QuarkError.expired {
             onStep?("sign", .failed)
-            return PlatformRunResult.failure("登录已过期，请重新登录", expired: true)
+            return PlatformRunResult.failure("登录已过期，请重新登录", kind: .sessionExpired)
         } catch {
             onStep?("sign", .failed)
-            return PlatformRunResult.failure("签到失败：\(error.localizedDescription)")
+            return PlatformRunResult.failure("签到失败：\(error.localizedDescription)", kind: Self.failureKind(error))
         }
 
         // 签到后再查一次：总容量这时才涨
@@ -468,5 +468,20 @@ struct QuarkDriver: PlatformDriver {
                                  balance: capacityMb > 0 ? capacityMb : nil,
                                  error: nil,
                                  refreshedCookies: Self.cookieBag(creds))
+    }
+}
+
+// MARK: - 失败分类
+
+extension QuarkDriver {
+    /// 异常 → 失败分类（纯逻辑，单测覆盖）。断网只能落到 `.network`，绝不判过期。
+    static func failureKind(_ error: Error) -> FailureKind {
+        if let e = error as? QuarkError {
+            switch e {
+            case .expired: return .sessionExpired
+            case .message: return .unknown
+            }
+        }
+        return FailureKind.from(error)
     }
 }

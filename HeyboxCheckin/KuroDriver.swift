@@ -173,7 +173,7 @@ struct KuroDriver: PlatformDriver {
         let cookies = account.cookies
         let token = cookies["token"] ?? ""
         guard !token.isEmpty else {
-            return .failure("缺少库街区登录令牌，请重新登录", expired: true)
+            return .failure("缺少库街区登录令牌，请重新登录", kind: .sessionExpired)
         }
         let userId = cookies["user_id"] ?? ""
         let devCode = cookies["devcode"] ?? ""
@@ -181,7 +181,7 @@ struct KuroDriver: PlatformDriver {
 
         let picked = Self.games.filter { options.contains($0.slot) }
         guard !picked.isEmpty else {
-            return .failure("没有选择要签到的游戏")
+            return .failure("没有选择要签到的游戏", kind: .notApplicable)
         }
 
         var tasks: [String: PlatformTaskState] = [:]
@@ -221,7 +221,7 @@ struct KuroDriver: PlatformDriver {
                     notes.append("\(game.label) 无角色")
                 }
             } catch KuroError.sessionExpired {
-                return .failure("登录已过期，请重新登录库街区", expired: true)
+                return .failure("登录已过期，请重新登录库街区", kind: .sessionExpired)
             } catch let error as KuroError {
                 tasks[game.slot] = .executed
                 onStep?(game.slot, .failed)
@@ -238,8 +238,8 @@ struct KuroDriver: PlatformDriver {
         if goodsTotal > 0 { rewards["goods"] = goodsTotal }
         guard anySuccess else {
             return networkError
-                ? .failure("签到失败：网络异常，连不上库街区")
-                : .failure(notes.isEmpty ? "签到失败" : notes.joined(separator: " · "))
+                ? .failure("签到失败：网络异常，连不上库街区", kind: .network)
+                : .failure(notes.isEmpty ? "签到失败" : notes.joined(separator: " · "), kind: .unknown)
         }
         return PlatformRunResult(
             success: true,
@@ -556,5 +556,25 @@ struct KuroDriver: PlatformDriver {
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
         let value = calendar.component(.month, from: Date())
         return String(format: "%02d", value)
+    }
+}
+
+// MARK: - 失败分类
+
+extension KuroDriver {
+    /// 异常 → 失败分类（纯逻辑，单测覆盖）。断网只能落到 `.network`，绝不判过期。
+    static func failureKind(_ error: Error) -> FailureKind {
+        if let e = error as? KuroError {
+            switch e {
+            case .sessionExpired: return .sessionExpired
+            case .message(let text):
+                if text.contains("验证") { return .captcha }
+                if text.contains("频繁") || text.contains("限流") { return .rateLimited }
+                if text.contains("风控") { return .riskBlocked }
+                if text.contains("活动已结束") { return .notApplicable }
+                return .unknown
+            }
+        }
+        return FailureKind.from(error)
     }
 }

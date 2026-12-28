@@ -102,7 +102,7 @@ struct NeteaseDriver: PlatformDriver {
     ) async -> PlatformRunResult {
         var jar = account.cookies
         guard jar["MUSIC_U"]?.isEmpty == false else {
-            return PlatformRunResult.failure("网易云登录已过期，请重新登录", expired: true)
+            return PlatformRunResult.failure("网易云登录已过期，请重新登录", kind: .sessionExpired)
         }
         var refreshed: [String: String]?
 
@@ -136,7 +136,7 @@ struct NeteaseDriver: PlatformDriver {
                 } else if code == 301 {
                     tasks["sign"] = .executed
                     if !response.cookies.isEmpty { refreshed = jar }
-                    return PlatformRunResult.failure("网易云登录已过期，请重新登录", expired: true)
+                    return PlatformRunResult.failure("网易云登录已过期，请重新登录", kind: .sessionExpired)
                 } else if code == 200 {
                     // 服务端关掉入口时也给 200，只拿 msg 说「暂不支持」：必须看到 point 才算签上
                     let note = JsonText.string(json, "msg") ?? "没有返回成长值"
@@ -204,5 +204,15 @@ struct NeteaseDriver: PlatformDriver {
                                  balance: nil,
                                  error: anySuccess ? nil : summary,
                                  refreshedCookies: refreshed)
+    }
+}
+
+// MARK: - 失败分类
+
+extension NeteaseDriver {
+    /// 异常 → 失败分类（纯逻辑，单测覆盖）。签到链路的过期是 code 301 / -462 判出来的，
+    /// 这里只兜底层异常：URL 层算网络，其余不猜。
+    static func failureKind(_ error: Error) -> FailureKind {
+        FailureKind.from(error)
     }
 }

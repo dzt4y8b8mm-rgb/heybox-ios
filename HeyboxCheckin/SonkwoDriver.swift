@@ -63,10 +63,10 @@ struct SonkwoDriver: PlatformDriver {
                                      error: "杉果登录已过期，请重新登录", errorKind: .sessionExpired)
         }
 
-        func failure(_ message: String) -> PlatformRunResult {
+        func failure(_ message: String, kind: FailureKind = .unknown) -> PlatformRunResult {
             PlatformRunResult(success: false, summary: "", tasks: ["clock_in": .waiting],
                               rewards: [:], labels: [:], balance: nil,
-                              error: message, errorKind: .unknown,
+                              error: message, errorKind: kind,
                               refreshedCookies: refreshed)
         }
         func expired() -> PlatformRunResult {
@@ -90,7 +90,7 @@ struct SonkwoDriver: PlatformDriver {
                 break
             case .unreachable(let message):
                 onStep?("clock_in", .failed)
-                return failure("刷新登录凭据失败：\(message)")
+                return failure("刷新登录凭据失败：\(message)", kind: .serverChanged)
             }
         }
 
@@ -110,18 +110,18 @@ struct SonkwoDriver: PlatformDriver {
                     return expired()
                 } catch {
                     onStep?("clock_in", .failed)
-                    return failure("检查签到状态失败：\(error.localizedDescription)")
+                    return failure("检查签到状态失败：\(error.localizedDescription)", kind: Self.failureKind(error))
                 }
             case .rejected:
                 onStep?("clock_in", .failed)
                 return expired()
             case .unreachable(let message):
                 onStep?("clock_in", .failed)
-                return failure("刷新登录凭据失败：\(message)")
+                return failure("刷新登录凭据失败：\(message)", kind: .serverChanged)
             }
         } catch {
             onStep?("clock_in", .failed)
-            return failure("检查签到状态失败：\(error.localizedDescription)")
+            return failure("检查签到状态失败：\(error.localizedDescription)", kind: Self.failureKind(error))
         }
 
         if Self.signedToday(info) {
@@ -157,18 +157,18 @@ struct SonkwoDriver: PlatformDriver {
                                              error: nil, refreshedCookies: refreshed)
                 } catch {
                     onStep?("clock_in", .failed)
-                    return failure("签到失败：\(error.localizedDescription)")
+                    return failure("签到失败：\(error.localizedDescription)", kind: Self.failureKind(error))
                 }
             case .rejected:
                 onStep?("clock_in", .failed)
                 return expired()
             case .unreachable(let message):
                 onStep?("clock_in", .failed)
-                return failure("刷新登录凭据失败：\(message)")
+                return failure("刷新登录凭据失败：\(message)", kind: .serverChanged)
             }
         } catch {
             onStep?("clock_in", .failed)
-            return failure("签到失败：\(error.localizedDescription)")
+            return failure("签到失败：\(error.localizedDescription)", kind: Self.failureKind(error))
         }
 
         onStep?("clock_in", .done)
@@ -386,5 +386,21 @@ struct SonkwoDriver: PlatformDriver {
             next.removeValue(forKey: "access_token_expires_in")
         }
         return .ok(next)
+    }
+}
+
+// MARK: - 失败分类
+
+extension SonkwoDriver {
+    /// 异常 → 失败分类（纯逻辑，单测覆盖）。断网只能落到 `.network`，绝不判过期。
+    static func failureKind(_ error: Error) -> FailureKind {
+        if let e = error as? SonkwoError {
+            switch e {
+            case .sessionExpired: return .sessionExpired
+            case .already: return .notApplicable
+            case .message: return .unknown
+            }
+        }
+        return FailureKind.from(error)
     }
 }

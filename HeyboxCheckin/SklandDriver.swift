@@ -241,7 +241,7 @@ struct SklandDriver: PlatformDriver {
             return first
         case .unreachable(let reason):
             // 只是这一趟没换到（网络 / 服务端），别标成登录过期逼用户重扫
-            return PlatformRunResult.failure("刷新森空岛凭据失败：\(reason)")
+            return PlatformRunResult.failure("刷新森空岛凭据失败：\(reason)", kind: .serverChanged)
         }
         LogStore.info("skland", "cred 过期，用 OAuth token 换到新凭据")
         var cookies = account.cookies
@@ -268,20 +268,20 @@ struct SklandDriver: PlatformDriver {
         let cred = cookies["cred"] ?? ""
         let token = cookies["token"] ?? ""
         guard !cred.isEmpty, !token.isEmpty else {
-            return PlatformRunResult.failure(Self.expiredNote(cookies), expired: true)
+            return PlatformRunResult.failure(Self.expiredNote(cookies), kind: .sessionExpired)
         }
         let games = Game.allCases.filter { options.contains($0.rawValue) }
         guard !games.isEmpty else {
-            return PlatformRunResult.failure("没有选择要签到的游戏")
+            return PlatformRunResult.failure("没有选择要签到的游戏", kind: .notApplicable)
         }
 
         var allRoles: [Role]
         do {
             allRoles = try await fetchBindings(cred: cred, token: token)
         } catch SklandError.sessionExpired {
-            return PlatformRunResult.failure(Self.expiredNote(cookies), expired: true)
+            return PlatformRunResult.failure(Self.expiredNote(cookies), kind: .sessionExpired)
         } catch {
-            return PlatformRunResult.failure("读取森空岛角色失败：\(error.localizedDescription)")
+            return PlatformRunResult.failure("读取森空岛角色失败：\(error.localizedDescription)", kind: Self.failureKind(error))
         }
 
         var total = 0
@@ -316,7 +316,7 @@ struct SklandDriver: PlatformDriver {
                         break
                     }
                 } catch SklandError.sessionExpired {
-                    return PlatformRunResult.failure("森空岛登录已过期，请重新扫码", expired: true)
+                    return PlatformRunResult.failure("森空岛登录已过期，请重新扫码", kind: .sessionExpired)
                 } catch {
                     LogStore.warn("skland", "\(game.label) 签到失败：\(error.localizedDescription)")
                 }
@@ -341,10 +341,10 @@ struct SklandDriver: PlatformDriver {
         }
 
         guard total > 0 else {
-            return PlatformRunResult.failure("没有找到绑定角色，先在森空岛绑定游戏账号")
+            return PlatformRunResult.failure("没有找到绑定角色，先在森空岛绑定游戏账号", kind: .notApplicable)
         }
         guard anySuccess else {
-            return PlatformRunResult.failure("签到失败：" + parts.joined(separator: " · "))
+            return PlatformRunResult.failure("签到失败：" + parts.joined(separator: " · "), kind: .unknown)
         }
         return PlatformRunResult(success: true,
                                  summary: String(parts.joined(separator: " · ").prefix(200)),
@@ -633,5 +633,20 @@ struct SklandDriver: PlatformDriver {
 
     static func md5(_ text: String) -> String {
         Insecure.MD5.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+// MARK: - 失败分类
+
+extension SklandDriver {
+    /// 异常 → 失败分类（纯逻辑，单测覆盖）。断网只能落到 `.network`，绝不判过期。
+    static func failureKind(_ error: Error) -> FailureKind {
+        if let e = error as? SklandError {
+            switch e {
+            case .sessionExpired: return .sessionExpired
+            case .message: return .unknown
+            }
+        }
+        return FailureKind.from(error)
     }
 }

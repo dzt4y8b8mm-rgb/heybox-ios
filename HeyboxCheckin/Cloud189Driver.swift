@@ -192,7 +192,7 @@ struct Cloud189Driver: PlatformDriver {
     ) async -> PlatformRunResult {
         let cookies = account.cookies
         guard cookies[Self.keyAccess]?.isEmpty == false || cookies[Self.keyRefresh]?.isEmpty == false else {
-            return PlatformRunResult.failure("天翼云盘登录已过期，请重新扫码", expired: true)
+            return PlatformRunResult.failure("天翼云盘登录已过期，请重新扫码", kind: .sessionExpired)
         }
         onStep?("sign", .running)
         LogStore.info("cloud189", "开始执行签到")
@@ -203,11 +203,11 @@ struct Cloud189Driver: PlatformDriver {
             session = value
         case .rejected(let refreshed):
             onStep?("sign", .failed)
-            return PlatformRunResult.failure("天翼云盘登录已过期，请重新扫码", expired: true)
+            return PlatformRunResult.failure("天翼云盘登录已过期，请重新扫码", kind: .sessionExpired)
                 .withRefreshed(refreshed)
         case .unreachable(let message, let refreshed):
             onStep?("sign", .failed)
-            return PlatformRunResult.failure("天翼云盘：\(message)").withRefreshed(refreshed)
+            return PlatformRunResult.failure("天翼云盘：\(message)", kind: .network).withRefreshed(refreshed)
         }
         let refreshed = session.cookies == cookies ? nil : session.cookies
 
@@ -231,7 +231,7 @@ struct Cloud189Driver: PlatformDriver {
                     onStep?("sign", .failed)
                     let detail = ipTried.isEmpty ? "" : "（\(ipTried.last!)）"
                     return PlatformRunResult
-                        .failure("签到失败：天翼把登录会话绑在了换发时的出口 IP 上，这次签到的 IP 变了\(detail)，重试 3 次都没对上。切一下网络（关掉再开 Wi-Fi 或蜂窝）再签一次就行。")
+                        .failure("签到失败：天翼把登录会话绑在了换发时的出口 IP 上，这次签到的 IP 变了\(detail)，重试 3 次都没对上。切一下网络（关掉再开 Wi-Fi 或蜂窝）再签一次就行。", kind: .network)
                         .withRefreshed(latest)
                 }
                 try? await Task.sleep(nanoseconds: 800_000_000)
@@ -242,7 +242,7 @@ struct Cloud189Driver: PlatformDriver {
                 case .rejected(let next):
                     if let next { latest = next }
                     onStep?("sign", .failed)
-                    return PlatformRunResult.failure("天翼云盘登录已过期，请重新扫码", expired: true)
+                    return PlatformRunResult.failure("天翼云盘登录已过期，请重新扫码", kind: .sessionExpired)
                         .withRefreshed(latest)
                 case .unreachable(let message, _):
                     // 换不到新会话就先拿原来那张再试一次，别把签到直接判死
@@ -250,11 +250,11 @@ struct Cloud189Driver: PlatformDriver {
                 }
             } catch CloudError.rejected(let text) {
                 onStep?("sign", .failed)
-                return PlatformRunResult.failure("天翼云盘登录已过期（\(text)），请重新扫码", expired: true)
+                return PlatformRunResult.failure("天翼云盘登录已过期（\(text)），请重新扫码", kind: .sessionExpired)
                     .withRefreshed(latest)
             } catch {
                 onStep?("sign", .failed)
-                return PlatformRunResult.failure("签到失败：\(error.localizedDescription)").withRefreshed(latest)
+                return PlatformRunResult.failure("签到失败：\(error.localizedDescription)", kind: Self.failureKind(error)).withRefreshed(latest)
             }
         }
         let capacitySessionKey = active.sessionKey
@@ -505,5 +505,21 @@ extension PlatformRunResult {
         var copy = self
         copy.refreshedCookies = cookies
         return copy
+    }
+}
+
+// MARK: - 失败分类
+
+extension Cloud189Driver {
+    /// 异常 → 失败分类（纯逻辑，单测覆盖）。
+    /// 天翼的「换 IP 就报 check ip error」是环境问题，归网络，不是登录过期。
+    static func failureKind(_ error: Error) -> FailureKind {
+        if let e = error as? CloudError {
+            switch e {
+            case .ipMismatch, .unreachable: return .network
+            case .rejected: return .sessionExpired
+            }
+        }
+        return FailureKind.from(error)
     }
 }

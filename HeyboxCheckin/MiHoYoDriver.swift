@@ -424,7 +424,7 @@ struct MiHoYoDriver: PlatformDriver {
                     }
                 } catch MiHoYoError.sessionExpired {
                     onStep?(game.rawValue, .failed)
-                    return .failure("登录已过期，请重新登录", expired: true)
+                    return .failure("登录已过期，请重新登录", kind: .sessionExpired)
                 } catch {
                     tasks[game.rawValue] = .executed
                     onStep?(game.rawValue, .failed)
@@ -465,7 +465,7 @@ struct MiHoYoDriver: PlatformDriver {
 
         if !anySuccess {
             let message = notes.isEmpty ? "签到失败" : notes.joined(separator: "；")
-            return .failure(message)
+            return .failure(message, kind: .unknown)
         }
 
         var summary = notes.joined(separator: " · ")
@@ -762,5 +762,20 @@ enum MiHoYoStokenNeed {
         }
         LogStore.warn("mihoyo", "补登录扫到别的账号，撤掉 \(strays.count) 条临时记录")
         return (false, "扫的是另一个米游社账号，和这个号不一样，这次没改动。要新增账号请回账号页点「+」。")
+    }
+}
+
+// MARK: - 失败分类
+
+extension MiHoYoDriver {
+    /// 异常 → 失败分类（纯逻辑，单测覆盖）。断网只能落到 `.network`，绝不判过期。
+    static func failureKind(_ error: Error) -> FailureKind {
+        if let e = error as? MiHoYoError {
+            switch e {
+            case .sessionExpired: return .sessionExpired
+            case .message: return .unknown
+            }
+        }
+        return FailureKind.from(error)
     }
 }

@@ -91,7 +91,7 @@ struct SmzdmDriver: PlatformDriver {
         onStep: (@Sendable (String, TaskStatus) -> Void)?
     ) async -> PlatformRunResult {
         guard account.cookies["sess"]?.isEmpty == false else {
-            return PlatformRunResult.failure("什么值得买登录已过期，请重新登录", expired: true)
+            return PlatformRunResult.failure("什么值得买登录已过期，请重新登录", kind: .sessionExpired)
         }
         onStep?("checkin", .running)
         // 签名里的 time 要跟服务器对上，先问一次服务器时间（取不到就退回本机）。
@@ -108,10 +108,10 @@ struct SmzdmDriver: PlatformDriver {
                 baseCookies = profile.cookies
             case .invalid:
                 onStep?("checkin", .failed)
-                return PlatformRunResult.failure("什么值得买登录已过期，请重新登录", expired: true)
+                return PlatformRunResult.failure("什么值得买登录已过期，请重新登录", kind: .sessionExpired)
             case .unavailable(let message):
                 onStep?("checkin", .failed)
-                return PlatformRunResult.failure("读取账号失败：\(message.isEmpty ? "请稍后重试" : message)")
+                return PlatformRunResult.failure("读取账号失败：\(message.isEmpty ? "请稍后重试" : message)", kind: .serverChanged)
             }
         }
 
@@ -128,22 +128,22 @@ struct SmzdmDriver: PlatformDriver {
             )
         } catch {
             onStep?("checkin", .failed)
-            return PlatformRunResult.failure("签到失败：\(error.localizedDescription)")
+            return PlatformRunResult.failure("签到失败：\(error.localizedDescription)", kind: Self.failureKind(error))
         }
         LogStore.info("smzdm", "/checkin → HTTP \(response.status)")
 
         if response.status == 401 || response.status == 403
             || Self.isSession(JsonText.string(response.json ?? [:], "error_msg")) {
             onStep?("checkin", .failed)
-            return PlatformRunResult.failure("什么值得买登录已过期，请重新登录", expired: true)
+            return PlatformRunResult.failure("什么值得买登录已过期，请重新登录", kind: .sessionExpired)
         }
         if response.status == 429 {
             onStep?("checkin", .failed)
-            return PlatformRunResult.failure("请求太频繁，稍后自动重试")
+            return PlatformRunResult.failure("请求太频繁，稍后自动重试", kind: .rateLimited)
         }
         guard let json = response.json else {
             onStep?("checkin", .failed)
-            return PlatformRunResult.failure("什么值得买返回了无法解析的内容")
+            return PlatformRunResult.failure("什么值得买返回了无法解析的内容", kind: .serverChanged)
         }
 
         let code = JsonText.string(json, "error_code") ?? ""
@@ -152,9 +152,9 @@ struct SmzdmDriver: PlatformDriver {
         if code != "0", !already {
             onStep?("checkin", .failed)
             if Self.isSession(message) {
-                return PlatformRunResult.failure("什么值得买登录已过期，请重新登录", expired: true)
+                return PlatformRunResult.failure("什么值得买登录已过期，请重新登录", kind: .sessionExpired)
             }
-            return PlatformRunResult.failure(message.isEmpty ? "签到失败（code \(code)）" : message)
+            return PlatformRunResult.failure(message.isEmpty ? "签到失败（code \(code)）" : message, kind: .serverChanged)
         }
 
         let data = json["data"] as? [String: Any] ?? [:]
@@ -473,5 +473,14 @@ enum JsonText {
         if let number = raw as? NSNumber { return number.int64Value }
         if let text = raw as? String { return Int64(text) }
         return nil
+    }
+}
+
+// MARK: - 失败分类
+
+extension SmzdmDriver {
+    /// 异常 → 失败分类（纯逻辑，单测覆盖）。只有 URL 层异常会被归成网络，其余不猜。
+    static func failureKind(_ error: Error) -> FailureKind {
+        FailureKind.from(error)
     }
 }

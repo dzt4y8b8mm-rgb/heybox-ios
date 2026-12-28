@@ -178,7 +178,7 @@ struct TiebaDriver: PlatformDriver {
     ) async -> PlatformRunResult {
         let cookies = account.cookies
         guard !(cookies["BDUSS"] ?? "").isEmpty else {
-            return .failure("缺少贴吧登录凭据，请重新登录", expired: true)
+            return .failure("缺少贴吧登录凭据，请重新登录", kind: .sessionExpired)
         }
 
         onStep?("sign", .running)
@@ -187,10 +187,10 @@ struct TiebaDriver: PlatformDriver {
             tbs = try await Self.session(cookies)
         } catch TiebaError.sessionExpired {
             onStep?("sign", .failed)
-            return .failure("登录已过期，请重新登录百度贴吧", expired: true)
+            return .failure("登录已过期，请重新登录百度贴吧", kind: .sessionExpired)
         } catch {
             onStep?("sign", .failed)
-            return .failure("校验登录态失败：\(error.localizedDescription)")
+            return .failure("校验登录态失败：\(error.localizedDescription)", kind: Self.failureKind(error))
         }
 
         let all: [Forum]
@@ -198,11 +198,11 @@ struct TiebaDriver: PlatformDriver {
             all = try await Self.forums(cookies)
         } catch {
             onStep?("sign", .failed)
-            return .failure("读取关注列表失败：\(error.localizedDescription)")
+            return .failure("读取关注列表失败：\(error.localizedDescription)", kind: Self.failureKind(error))
         }
         guard !all.isEmpty else {
             onStep?("sign", .failed)
-            return .failure("没有读到关注的贴吧")
+            return .failure("没有读到关注的贴吧", kind: .unknown)
         }
 
         let targets = Array(all.prefix(Self.defaultMaxForums))
@@ -225,7 +225,7 @@ struct TiebaDriver: PlatformDriver {
                 }
             } catch TiebaError.sessionExpired {
                 onStep?("sign", .failed)
-                return .failure("登录已过期，请重新登录百度贴吧", expired: true)
+                return .failure("登录已过期，请重新登录百度贴吧", kind: .sessionExpired)
             } catch {
                 failed.append(forum.name)
             }
@@ -317,5 +317,15 @@ struct TiebaDriver: PlatformDriver {
         case let number as NSNumber: return number.stringValue
         default: return ""
         }
+    }
+}
+
+// MARK: - 失败分类
+
+extension TiebaDriver {
+    /// 异常 → 失败分类（纯逻辑，单测覆盖）。断网只能落到 `.network`，绝不判过期。
+    static func failureKind(_ error: Error) -> FailureKind {
+        if error is TiebaError { return .unknown }
+        return FailureKind.from(error)
     }
 }

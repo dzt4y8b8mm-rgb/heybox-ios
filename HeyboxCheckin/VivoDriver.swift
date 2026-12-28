@@ -153,7 +153,7 @@ struct VivoDriver: PlatformDriver {
         onStep: (@Sendable (String, TaskStatus) -> Void)?
     ) async -> PlatformRunResult {
         guard Self.hasCredential(account.cookies) else {
-            return PlatformRunResult.failure("登录已过期，请重新登录", expired: true)
+            return PlatformRunResult.failure("登录已过期，请重新登录", kind: .sessionExpired)
         }
         onStep?("checkin", .running)
         let base = account.cookies.filter { !$0.value.isEmpty }
@@ -168,33 +168,33 @@ struct VivoDriver: PlatformDriver {
             )
         } catch {
             onStep?("checkin", .failed)
-            return PlatformRunResult.failure("签到失败：\(error.localizedDescription)")
+            return PlatformRunResult.failure("签到失败：\(error.localizedDescription)", kind: Self.failureKind(error))
         }
 
         if response.status == 401 || response.status == 403 {
             onStep?("checkin", .failed)
-            return PlatformRunResult.failure("登录已过期，请重新登录", expired: true)
+            return PlatformRunResult.failure("登录已过期，请重新登录", kind: .sessionExpired)
         }
         if response.status == 429 {
             onStep?("checkin", .failed)
-            return PlatformRunResult.failure("请求太频繁，稍后再试")
+            return PlatformRunResult.failure("请求太频繁，稍后再试", kind: .rateLimited)
         }
         guard let json = response.json else {
             onStep?("checkin", .failed)
-            return PlatformRunResult.failure("vivo社区返回了无法解析的内容（HTTP \(response.status)）")
+            return PlatformRunResult.failure("vivo社区返回了无法解析的内容（HTTP \(response.status)）", kind: .serverChanged)
         }
 
         let code = Int(JsonText.int(json, "code") ?? -1)
         let message = (JsonText.string(json, "msg") ?? "").trimmingCharacters(in: .whitespaces)
         if Self.sessionCodes.contains(code) || Self.isSessionMessage(message) {
             onStep?("checkin", .failed)
-            return PlatformRunResult.failure("登录已过期，请重新登录", expired: true)
+            return PlatformRunResult.failure("登录已过期，请重新登录", kind: .sessionExpired)
         }
         let alreadyByMessage = Self.alreadyWords.contains { message.contains($0) }
         if !Self.okCodes.contains(code) && !alreadyByMessage {
             onStep?("checkin", .failed)
             let text = message.isEmpty ? "签到失败（code \(code)）" : message
-            return PlatformRunResult.failure("签到失败：\(text)")
+            return PlatformRunResult.failure("签到失败：\(text)", kind: .unknown)
         }
 
         // 真实响应：签到成功时 nowSignInFlag=1、prizes.point.points 是当天积分、signInIndex 是本轮第几天；
@@ -242,5 +242,23 @@ struct VivoDriver: PlatformDriver {
             error: nil,
             refreshedCookies: Self.merged(base, response.cookies)
         )
+    }
+}
+
+// MARK: - 失败分类
+
+extension VivoDriver {
+    /// 异常 → 失败分类（纯逻辑，单测覆盖）。
+    ///
+    /// 注意 vivo 的签到接口把 `401 / 403` 都当未登录（上游 `VivoClient.kt:135` 同样处理），
+    /// 这条留在 runDaily 里，属于「与上游一致」的既定口径；这里只兜底层异常。
+    static func failureKind(_ error: Error) -> FailureKind {
+        if let e = error as? VivoError {
+            switch e {
+            case .expired: return .sessionExpired
+            case .message: return .unknown
+            }
+        }
+        return FailureKind.from(error)
     }
 }

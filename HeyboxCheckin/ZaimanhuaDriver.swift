@@ -419,7 +419,7 @@ struct ZaimanhuaDriver: PlatformDriver {
         onStep: (@Sendable (String, TaskStatus) -> Void)?
     ) async -> PlatformRunResult {
         guard let info = Self.loginInfo(account.cookies) else {
-            return PlatformRunResult.failure("登录已过期，请重新登录", expired: true)
+            return PlatformRunResult.failure("登录已过期，请重新登录", kind: .sessionExpired)
         }
         onStep?("checkin", .running)
 
@@ -428,18 +428,18 @@ struct ZaimanhuaDriver: PlatformDriver {
             signEnv = try await Self.signIn(token: info.token)
         } catch {
             onStep?("checkin", .failed)
-            return PlatformRunResult.failure("签到失败：\(error.localizedDescription)")
+            return PlatformRunResult.failure("签到失败：\(error.localizedDescription)", kind: Self.failureKind(error))
         }
         if signEnv.session || signEnv.errno == Self.errnoSession {
             onStep?("checkin", .failed)
-            return PlatformRunResult.failure("登录已过期，请重新登录", expired: true)
+            return PlatformRunResult.failure("登录已过期，请重新登录", kind: .sessionExpired)
         }
         let sign = Self.signOutcome(signEnv)
         if sign.errno != 0 && sign.errno != 1 && !sign.already {
             onStep?("checkin", .failed)
             let code = sign.errno.map { String($0) } ?? "?"
             let text = sign.message.isEmpty ? "签到失败（errno \(code)）" : sign.message
-            return PlatformRunResult.failure(text)
+            return PlatformRunResult.failure(text, kind: .serverChanged)
         }
 
         // 签到了之后才去领签到积分。任务列表读不到不影响「签到成功」这个结论。
@@ -458,7 +458,7 @@ struct ZaimanhuaDriver: PlatformDriver {
                 let claim = try await Self.claimReward(token: info.token, taskId: Self.checkinTaskId)
                 if claim.session || claim.errno == Self.errnoSession {
                     onStep?("checkin", .failed)
-                    return PlatformRunResult.failure("登录已过期，请重新登录", expired: true)
+                    return PlatformRunResult.failure("登录已过期，请重新登录", kind: .sessionExpired)
                 }
                 if claim.ok || Self.claimedWords.contains(where: { claim.message.contains($0) }) {
                     claimed = task.credits
@@ -567,5 +567,20 @@ struct ZaimanhuaDriver: PlatformDriver {
 private extension Dictionary where Key == String, Value == Any {
     func rawString(_ key: String) -> String? {
         ZaimanhuaDriver.rawText(self[key])
+    }
+}
+
+// MARK: - 失败分类
+
+extension ZaimanhuaDriver {
+    /// 异常 → 失败分类（纯逻辑，单测覆盖）。
+    /// 再漫画的过期只认 `errno 99` 与失效文案；断网 / 5xx 一律不判过期。
+    static func failureKind(_ error: Error) -> FailureKind {
+        if let e = error as? ZaimanhuaError {
+            switch e {
+            case .message: return .unknown
+            }
+        }
+        return FailureKind.from(error)
     }
 }

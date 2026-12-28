@@ -328,7 +328,7 @@ struct WeiboDriver: PlatformDriver {
     ) async -> PlatformRunResult {
         let cookies = account.cookies
         guard !(cookies["SUB"] ?? "").isEmpty else {
-            return .failure("缺少微博登录凭据，请重新登录", expired: true)
+            return .failure("缺少微博登录凭据，请重新登录", kind: .sessionExpired)
         }
 
         onStep?("topics", .running)
@@ -337,10 +337,10 @@ struct WeiboDriver: PlatformDriver {
             list = try await Self.topics(cookies)
         } catch WeiboError.sessionExpired {
             onStep?("topics", .failed)
-            return .failure("登录已过期，请重新登录微博", expired: true)
+            return .failure("登录已过期，请重新登录微博", kind: .sessionExpired)
         } catch {
             onStep?("topics", .failed)
-            return .failure("读取超话列表失败：\(error.localizedDescription)")
+            return .failure("读取超话列表失败：\(error.localizedDescription)", kind: Self.failureKind(error))
         }
 
         if list.isEmpty {
@@ -349,10 +349,10 @@ struct WeiboDriver: PlatformDriver {
                 try await Self.verifyLogin(cookies)
             } catch WeiboError.sessionExpired {
                 onStep?("topics", .failed)
-                return .failure("登录已过期，请重新登录微博", expired: true)
+                return .failure("登录已过期，请重新登录微博", kind: .sessionExpired)
             } catch {
                 onStep?("topics", .failed)
-                return .failure("校验登录态失败：\(error.localizedDescription)")
+                return .failure("校验登录态失败：\(error.localizedDescription)", kind: Self.failureKind(error))
             }
             onStep?("topics", .done)
             return PlatformRunResult(
@@ -387,13 +387,13 @@ struct WeiboDriver: PlatformDriver {
 
         if expired {
             onStep?("topics", .failed)
-            return .failure("登录已过期，请重新登录微博", expired: true)
+            return .failure("登录已过期，请重新登录微博", kind: .sessionExpired)
         }
 
         let done = signed + already
         guard done > 0 else {
             onStep?("topics", .failed)
-            return .failure(failed.isEmpty ? "超话签到失败" : "超话签到失败：\(failed.prefix(3).joined(separator: "、"))")
+            return .failure(failed.isEmpty ? "超话签到失败" : "超话签到失败：\(failed.prefix(3).joined(separator: "、"))", kind: .unknown)
         }
 
         var notes: [String] = []
@@ -412,5 +412,20 @@ struct WeiboDriver: PlatformDriver {
             tasks: ["topics": .finish],
             rewards: ["topics": Int64(list.count), "signed": Int64(done)]
         )
+    }
+}
+
+// MARK: - 失败分类
+
+extension WeiboDriver {
+    /// 异常 → 失败分类（纯逻辑，单测覆盖）。断网只能落到 `.network`，绝不判过期。
+    static func failureKind(_ error: Error) -> FailureKind {
+        if let e = error as? WeiboError {
+            switch e {
+            case .sessionExpired: return .sessionExpired
+            case .message: return .unknown
+            }
+        }
+        return FailureKind.from(error)
     }
 }
