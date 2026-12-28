@@ -375,6 +375,10 @@ struct PlatformRunResult {
     /// 这次根本没跑：同一个账号已经有一份执行在跑，被 `Inflight` 挡下了。
     /// 调用方看到它**不能记失败、不能 merge 记录**。
     var skipped: Bool = false
+    /// 「请求成功、但没核对到账」的项（B 站观看/分享未结算、再漫画签到积分待重领）。
+    /// 对应槽仍是未完成、照进分母；这里只负责让摘要与记录页说清是哪一项没核对上。
+    /// 不放进 `errorKind`：它不是失败，报失败会让槽状态和完成度两头都错。
+    var verifyNotes: [String] = []
 
     /// 带分类的失败。第一批起新代码都走这个。
     static func failure(_ message: String, kind: FailureKind) -> PlatformRunResult {

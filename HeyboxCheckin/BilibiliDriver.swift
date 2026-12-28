@@ -250,6 +250,8 @@ struct BilibiliDriver: PlatformDriver {
     ) async -> PlatformRunResult {
         var cookies = await Self.ensureBrowserCookies(account.cookies)
         cookies = await Self.ensureTicket(cookies)
+        /// 请求成功但没核对到账的项（`verify` 类）：观看/分享未结算。
+        var verifyNotes: [String] = []
 
         let nav: Nav
         do {
@@ -398,8 +400,15 @@ struct BilibiliDriver: PlatformDriver {
                 if watchOK && shareOK { break }
             }
             notes.removeAll { $0 == "观看未结算" || $0.hasPrefix("分享失败") }
-            if options.contains("watch"), tasks["watch"] != .finish { notes.append("观看未结算") }
-            if options.contains("share"), tasks["share"] != .finish { notes.append("分享未结算") }
+            // 未结算 = 请求发出去了但平台还没给回执，归 `verify`（待核对），不是失败。
+            if options.contains("watch"), tasks["watch"] != .finish {
+                notes.append("观看未结算")
+                verifyNotes.append("观看")
+            }
+            if options.contains("share"), tasks["share"] != .finish {
+                notes.append("分享未结算")
+                verifyNotes.append("分享")
+            }
         }
 
         // 核对经验：服务端异步结算，立刻读常是 0，等两次再读
@@ -422,7 +431,8 @@ struct BilibiliDriver: PlatformDriver {
             tasks: tasks,
             rewards: ["exp": exp],
             balance: nav.money > 0 ? nav.money : nil,
-            refreshedCookies: cookies == account.cookies ? nil : cookies
+            refreshedCookies: cookies == account.cookies ? nil : cookies,
+            verifyNotes: verifyNotes
         )
     }
 

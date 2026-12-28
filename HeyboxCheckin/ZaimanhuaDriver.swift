@@ -486,7 +486,9 @@ struct ZaimanhuaDriver: PlatformDriver {
             labels: [:],
             balance: nil,
             error: nil,
-            refreshedCookies: nil
+            refreshedCookies: nil,
+            // 积分没领到只是「待核对」，签到本身是成功的，归 `verify` 类，不报失败。
+            verifyNotes: claimIncomplete ? ["签到积分"] : []
         )
     }
 

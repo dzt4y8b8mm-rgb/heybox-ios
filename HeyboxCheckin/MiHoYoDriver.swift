@@ -346,10 +346,12 @@ struct MiHoYoDriver: PlatformDriver {
         if !hasLToken {
             let outcome = await communitySignIn(normalized)
             switch outcome {
-            case .needCredentials:
+            case .needCredentials, .sessionExpired:
                 return .expired
             case .failed(let message):
-                return message.contains("失效") ? .expired : .failed(message)
+                // 只有服务端明确判失效才算过期（上面那个分支）。
+                // 其它失败（含断网、人机验证、接口异常）都不动登录态。
+                return .failed(message)
             case .success:
                 // 凭据有效，只是没 ltoken（游戏签到签不了），登录态本身算正常。
                 return .ok
@@ -456,6 +458,10 @@ struct MiHoYoDriver: PlatformDriver {
                 notes.append("社区打卡 需要扫码补 stoken")
                 // 记下来，首页才能马上把「去扫码」的入口亮出来。
                 MiHoYoStokenNeed.mark(account.id)
+            case .sessionExpired:
+                tasks["bbs"] = .waiting
+                onStep?("bbs", .failed)
+                notes.append("社区打卡 凭据已失效，请重新登录")
             case .failed(let message):
                 tasks["bbs"] = .executed
                 onStep?("bbs", .failed)
@@ -529,6 +535,12 @@ struct MiHoYoDriver: PlatformDriver {
     enum BbsOutcome {
         case success(already: Bool, points: Int64)
         case needCredentials
+        /// 服务端明确判凭据失效（retcode -100 / 10001）。
+        ///
+        /// 以前这里返回 `.failed("社区凭据失效，请重新扫码")`，探测那边靠
+        /// `message.contains("失效")` 反推过期——网络错误的描述里也可能带「失效」两字，
+        /// 所以断网会被判成登录过期。现在给一个独立情形，不再靠文案猜。
+        case sessionExpired
         case failed(String)
     }
 
@@ -567,7 +579,7 @@ struct MiHoYoDriver: PlatformDriver {
         case bbsCaptcha:
             return .failed("需要人机验证，去米游社 App 手动打卡一次")
         case -100, 10001:
-            return .failed("社区凭据失效，请重新扫码")
+            return .sessionExpired
         default:
             let message = response.string("message")
             return .failed(message.isEmpty ? "社区打卡失败（\(response.int("retcode"))）" : message)

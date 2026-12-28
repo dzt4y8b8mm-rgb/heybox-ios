@@ -86,7 +86,12 @@ struct NeteaseDriver: PlatformDriver {
             }
             let code = JsonText.int(json, "code") ?? -1
             let message = JsonText.string(json, "message") ?? JsonText.string(json, "msg") ?? ""
-            if code == 301 || code == -462 || message.contains("登录") { return .expired }
+            // 301 / -462 是明确的登录失效码；文案只认这几种固定说法。
+            // 原来这里是 `message.contains("登录")`，太宽——「登录频繁」这类也会被判过期。
+            let sessionMarkers = ["登录已失效", "登录失效", "请重新登录", "未登录", "登录过期"]
+            if code == 301 || code == -462 || sessionMarkers.contains(where: { message.contains($0) }) {
+                return .expired
+            }
             return .unknown
         } catch {
             return .failed(error.localizedDescription)

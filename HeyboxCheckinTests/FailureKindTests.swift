@@ -67,11 +67,37 @@ final class FailureKindTests: XCTestCase {
         XCTAssertTrue(expired.errorKind?.needsRelogin == true)
 
         // 断网、服务异常、限流、风控、验证码：一律不许出现重登入口。
-        for kind in [FailureKind.network, .serverChanged, .rateLimited, .riskBlocked, .captcha, .unknown] {
+        for kind in [FailureKind.network, .serverChanged, .rateLimited, .riskBlocked, .captcha, .verify, .unknown] {
             let result = PlatformRunResult.failure("随便一句文案", kind: kind)
             XCTAssertFalse(result.sessionExpired, "\(kind.rawValue) 被当成了登录过期")
             XCTAssertFalse(result.errorKind?.needsRelogin ?? true, "\(kind.rawValue) 不该给重登入口")
         }
+    }
+
+    // MARK: - 3.5 verify（待核对）独立成一类
+
+    func testVerifyIsItsOwnKind() {
+        XCTAssertEqual(FailureKind.verify.rawValue, "verify")
+        XCTAssertEqual(FailureKind.verify.label, "待核对")
+        XCTAssertTrue(FailureKind.verify.needsVerify, "verify 要能被上层认出来")
+        XCTAssertFalse(FailureKind.verify.canAutoRetry, "verify 是下次执行复查，不是当场重试")
+        XCTAssertFalse(FailureKind.verify.needsRelogin, "没核对到账不等于登录失效")
+        XCTAssertFalse(FailureKind.verify.shouldPause, "待核对不需要暂停账号")
+        XCTAssertTrue(FailureKind.verify.isFailure, "没核对到账算未完成，要进分母")
+        // 只有 verify 一个类带 needsVerify，别的类不许顺手也标上。
+        let verifying = FailureKind.allCases.filter { $0.needsVerify }
+        XCTAssertEqual(verifying, [.verify])
+    }
+
+    func testVerifyNotesDoNotTurnIntoFailure() {
+        // 「签到成功、积分没核对到账」：success 仍为 true，errorKind 必须为 nil，
+        // 只在 verifyNotes 里说一句，否则槽状态和完成度会一起错。
+        var result = PlatformRunResult(success: true, summary: "再漫画 签到成功 · 积分领取待重试")
+        result.verifyNotes = ["签到积分"]
+        XCTAssertTrue(result.success)
+        XCTAssertNil(result.errorKind)
+        XCTAssertEqual(result.verifyNotes, ["签到积分"])
+        XCTAssertTrue(PlatformRunResult(success: true, summary: "x").verifyNotes.isEmpty, "默认不该带待核对项")
     }
 
     func testLegacyExpiredFlagStillMapsToSessionExpired() {
