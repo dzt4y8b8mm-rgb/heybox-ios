@@ -407,10 +407,12 @@ struct TodayView: View {
         // 同一段离线只弹一次；已经弹过就把话留在页面里，不刷屏。
         Task { @MainActor in
             guard await NetworkGate.preflightCached() else {
-                if OfflinePrompt.claim() {
+                // 用户主动点的一键执行：命中没网就弹窗，不占「整段离线只弹一次」的配额。
+                // 以前这里会退化成页面最下面一行小字，用户点了执行只看到一行字，等于没反馈。
+                if OfflinePrompt.needsAlertForUserAction() {
                     notice = .offline
                 } else {
-                    message = NetworkGate.offlineText
+                    message = NetworkGate.offlineRunAllText
                 }
                 return
             }
@@ -518,11 +520,9 @@ struct TodayView: View {
             // 中途断网由两处 runAll 内部判定，返回的句子都以「网络未连接」开头（整批没跑 / 已中止剩余 N 个）。
             let offline = [heyboxText, platformText].contains { $0.hasPrefix("网络未连接") }
             if offline {
-                if OfflinePrompt.claim() {
-                    notice = .offline
-                } else {
-                    message = parts.joined(separator: "\n")
-                }
+                // 跑到一半断网属于「执行结果」：已经跑了一部分，摘要（含「已中止剩余 N 个」）
+                // 留在页面里，不弹窗。弹窗只留给「这次压根没开始」。
+                message = parts.joined(separator: "\n")
             } else if !manualLabels.isEmpty {
                 notice = .needsManual(manual: manualLabels, skipped: skippedLabels)
             } else if !skippedLabels.isEmpty {
@@ -659,8 +659,7 @@ enum TodayNotice: Identifiable {
             }
             return text
         case .offline:
-            return "手机现在连不上外网，这次没有执行任何账号，也没有记成失败。"
-                + "\n\n连上 Wi-Fi 或移动网络后再点「一键执行」。"
+            return NetworkGate.offlineRunAllText
         }
     }
 }

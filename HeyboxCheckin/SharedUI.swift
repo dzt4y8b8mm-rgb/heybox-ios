@@ -290,7 +290,37 @@ private struct OfflineAlertModifier: ViewModifier {
     }
 }
 
+/// 一个视图只挂一个「说明类」弹窗。
+///
+/// 断网、重登成功、跑完汇总这些都不是错误，但以前各挂一个 `.alert`：断网一个、结果一个，
+/// 两边同时要弹时谁先谁后不确定，真机上就出现过「只看到一个，另一个不再冒出来」。
+/// 现在同一份数据承载，同一时刻最多一个，关掉就清空。
+struct ViewNotice: Equatable {
+    var title: String
+    var message: String
+}
+
+private struct NoticeAlertModifier: ViewModifier {
+    @Binding var notice: ViewNotice?
+
+    func body(content: Content) -> some View {
+        content.alert(notice?.title ?? "", isPresented: Binding(
+            get: { notice != nil },
+            set: { if !$0 { notice = nil } }
+        )) {
+            Button("知道了", role: .cancel) { notice = nil }
+        } message: {
+            Text(notice?.message ?? "")
+        }
+    }
+}
+
 extension View {
+    /// 说明类弹窗：标题 + 正文 + 「知道了」，关掉留在当前页。
+    func noticeAlert(_ notice: Binding<ViewNotice?>) -> some View {
+        modifier(NoticeAlertModifier(notice: notice))
+    }
+
     /// 把 String? 绑成弹窗：赋非空值就弹，点「知道了」清空。
     func errorAlert(_ text: Binding<String?>) -> some View {
         modifier(ErrorAlertModifier(text: text))

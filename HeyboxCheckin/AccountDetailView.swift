@@ -24,12 +24,12 @@ struct AccountDetailView: View {
     @State private var running = false
     /// 重新登录（过期账号）
     @State private var showRelogin = false
-    @State private var reloginNote: String?
     @State private var reloginChecking = false
     /// 执行失败走弹窗；成功的摘要仍留在页面里。
     @State private var errorText: String?
     /// 断网弹窗：不是错误，单独一个通道，标题写「网络未连接」。
-    @State private var offlineAlert = false
+    /// 说明类弹窗：断网、重登成功共用这一份，同一时刻最多一个。
+    @State private var notice: ViewNotice?
 
     private var snapshot: TaskSnapshot? { state.snapshots[accountId] }
 
@@ -117,7 +117,7 @@ struct AccountDetailView: View {
         }
         .onChange(of: state.recordVersion) { _ in records = RecordStore.all() }
         .errorAlert($errorText)
-        .offlineAlert($offlineAlert)
+        .noticeAlert($notice)
         .refreshable {
             guard let account else { return }
             let work = Task {
@@ -133,21 +133,14 @@ struct AccountDetailView: View {
                     method: .sms,
                     onFinished: { name in
                         showRelogin = false
-                        reloginNote = "\(name) 的登录凭据已更新。"
+                        notice = ViewNotice(title: "已重新登录",
+                                            message: "\(name) 的登录凭据已更新。")
                         load()
                         Task { await refreshAfterRelogin() }
                     },
                     reloginId: accountId
                 )
             }
-        }
-        .alert("已重新登录", isPresented: Binding(
-            get: { reloginNote != nil },
-            set: { if !$0 { reloginNote = nil } }
-        )) {
-            Button("好") { reloginNote = nil }
-        } message: {
-            Text(reloginNote ?? "")
         }
         .toolbar(.hidden, for: .tabBar)
     }
@@ -158,7 +151,7 @@ struct AccountDetailView: View {
         guard let account else { return }
         running = true
         message = nil
-        offlineAlert = false
+        notice = nil
         state.prepareSteps(account.id, slots: TaskKind.allCases.map(\.rawValue))
         let appState = state
         Task { @MainActor in
@@ -169,9 +162,9 @@ struct AccountDetailView: View {
             }
             if outcome.offline {
                 // 断网：不是失败，不写记录，也不去刷服务端（刷了只会再失败一次）。
-                // 同一段离线只弹一次，之后留在页面里说一句，不刷屏。
-                if OfflinePrompt.claim() {
-                    offlineAlert = true
+                // 用户主动点的执行，命中就弹窗（不占自动入口的配额），别只留一行小字。
+                if OfflinePrompt.needsAlertForUserAction() {
+                    notice = ViewNotice(title: "网络未连接", message: NetworkGate.offlineSingleText)
                 } else {
                     message = outcome.message
                 }

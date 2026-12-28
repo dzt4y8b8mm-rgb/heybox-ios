@@ -158,11 +158,48 @@ final class OfflinePromptTests: XCTestCase {
         XCTAssertEqual(outcome.message, NetworkGate.offlineText)
     }
 
+    // MARK: - 配额只管自动入口
+
+    /// 真机 0.24.10 的 bug：启动那一下把配额用掉，用户点执行只看到页面最下面一行小字。
+    /// 这条断言住「主动入口永远要弹」，谁把它改回 quota 就会红。
+    func testUserInitiatedAlertIgnoresQuota() {
+        OfflinePrompt.reset()
+        NetworkGate.resetEpisode()
+        NetworkGate.recordProbe(false)
+
+        XCTAssertTrue(OfflinePrompt.claim(), "自动入口（启动）先弹一次")
+        XCTAssertFalse(OfflinePrompt.claim(), "自动入口同一段离线不重复弹")
+        XCTAssertTrue(OfflinePrompt.needsAlertForUserAction(), "主动入口不占配额，点一次就要弹一次")
+    }
+
+    /// 自动入口的口径没变：同一段离线一次，断一次恢复再断会重新弹。
+    func testAutomaticPromptOncePerEpisode() {
+        OfflinePrompt.reset()
+        NetworkGate.resetEpisode()
+
+        NetworkGate.recordProbe(false)
+        XCTAssertTrue(OfflinePrompt.claim(), "第一段离线要弹")
+        XCTAssertFalse(OfflinePrompt.claim(), "同一段离线不重复弹")
+
+        NetworkGate.recordProbe(true)
+        NetworkGate.recordProbe(false)
+        XCTAssertTrue(OfflinePrompt.claim(), "恢复后再断是新周期，要再弹一次")
+    }
+
     // MARK: - 文案
 
     func testLaunchAndRunTextsAreDistinct() {
         XCTAssertTrue(NetworkGate.offlineLaunchText.contains("连不上外网"), "启动时说的是「现在什么都做不了」")
         XCTAssertTrue(NetworkGate.offlineLaunchText.contains("Wi-Fi"))
         XCTAssertNotEqual(NetworkGate.offlineLaunchText, NetworkGate.offlineText, "两句文案分工不同，不能混用")
+    }
+
+    /// 三条主动入口的文案各说各的场景，且都点明「没记成失败 / 进度没动」，让用户敢再点一次。
+    func testUserActionTextsSayNothingWasRecorded() {
+        XCTAssertTrue(NetworkGate.offlineRunAllText.contains("没有开始执行"))
+        XCTAssertTrue(NetworkGate.offlineRunAllText.contains("进度都没动"))
+        XCTAssertTrue(NetworkGate.offlineSingleText.contains("没执行"))
+        XCTAssertTrue(NetworkGate.offlineSingleText.contains("没记成失败"))
+        XCTAssertNotEqual(NetworkGate.offlineRunAllText, NetworkGate.offlineSingleText)
     }
 }
