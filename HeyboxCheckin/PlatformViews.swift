@@ -405,12 +405,11 @@ struct PlatformDetailView: View {
     /// 扫码补 stoken 的结果：扫完用弹窗告诉用户补到了什么，别只留一行小字。
     @State private var noticeTitle = ""
     @State private var noticeBody: String?
-    /// 角色绑定检测结果（库街区、米游社共用一套卡片）。
-    @State private var bindings: [BindingRow] = []
+    /// 今天的资格检测结果（会员 / 绑定）：不适用槽的行上写「不适用」，不进分母。
+    @State private var eligibility = EligibilityReport()
     /// 是否至少检测过一次：区分「还没查」和「查了但确实没绑」。
-    @State private var bindingsChecked = false
-    @State private var bindingsNeedStoken = false
-    @State private var checkingBindings = false
+    @State private var eligibilityChecked = false
+    @State private var checkingEligibility = false
 
     private var platform: PlatformKind { account?.platform ?? .bilibili }
 
@@ -427,9 +426,8 @@ struct PlatformDetailView: View {
                     if account.platform == .mihoyo {
                         mihoyoLoginCard(account)
                     }
-                    if account.platform == .kuro || account.platform == .mihoyo
-                        || account.platform == .tieba || account.platform == .skland {
-                        bindingsCard
+                    if account.platform.hasEligibilityCheck {
+                        eligibilityCard
                     }
 
                     if let message {
@@ -521,40 +519,40 @@ struct PlatformDetailView: View {
         .toolbar(.hidden, for: .tabBar)
     }
 
-    /// 角色绑定：签到只对绑定了角色的游戏生效，先把这件事摆到明面上。
-    /// 还没检测过时把「重新检测」放进空态里当唯一入口，标题栏不再挂同一个按钮。
-    private var bindingsCard: some View {
+    /// 资格卡片：今天是不是会员 / 绑没绑角色 / 有没有签到活动，先把能不能做摆到明面上。
+    /// 判了「不适用」的槽不进分母、自动跳过；还没检测过时把「检测一下」放进空态里当唯一入口。
+    private var eligibilityCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(platform == .tieba ? "关注贴吧" : "角色绑定")
+                Text(eligibilityCardTitle)
                     .font(.subheadline.weight(.semibold))
                 Spacer(minLength: 0)
-                if !bindings.isEmpty {
+                if !eligibility.rows.isEmpty {
                     Button {
-                        Task { await checkBindings() }
+                        Task { await checkEligibility() }
                     } label: {
-                        if checkingBindings {
+                        if checkingEligibility {
                             ProgressView().controlSize(.mini)
                         } else {
                             Text("重新检测").font(.footnote.weight(.medium))
                         }
                     }
-                    .disabled(checkingBindings)
+                    .disabled(checkingEligibility)
                 }
             }
 
-            if bindings.isEmpty {
-                Text(bindingsChecked ? "没查到绑定的角色" : "还没检测过")
+            if eligibility.rows.isEmpty {
+                Text(eligibilityChecked ? eligibilityEmptyText : "还没检测过")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                SecondaryButton(checkingBindings
+                SecondaryButton(checkingEligibility
                                 ? "检测中…"
-                                : (bindingsChecked ? "再检测一次" : "检测一下"),
-                                enabled: !checkingBindings) {
-                    Task { await checkBindings() }
+                                : (eligibilityChecked ? "再检测一次" : "检测一下"),
+                                enabled: !checkingEligibility) {
+                    Task { await checkEligibility() }
                 }
             } else {
-                ForEach(bindings) { row in
+                ForEach(eligibility.rows) { row in
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: row.bound ? "checkmark.circle.fill" : "circle.dashed")
                             .foregroundStyle(row.bound ? Color.green : Color.secondary)
@@ -571,7 +569,7 @@ struct PlatformDetailView: View {
                 }
             }
 
-            if bindingsNeedStoken {
+            if eligibility.needsStoken {
                 Text("有几项查不到：米游社的游戏角色需要 ltoken，先去「补扫码 stoken」补一次再检测。")
                     .font(.caption)
                     .foregroundStyle(.orange)
@@ -579,6 +577,22 @@ struct PlatformDetailView: View {
         }
         .padding(Space.md)
         .background(CardStyle.background)
+    }
+
+    private var eligibilityCardTitle: String {
+        switch platform {
+        case .tieba: return "关注贴吧"
+        case .mihoyo, .kuro, .skland: return "角色绑定"
+        default: return "任务资格"
+        }
+    }
+
+    private var eligibilityEmptyText: String {
+        switch platform {
+        case .mihoyo, .kuro, .skland: return "没查到绑定的角色"
+        case .tieba: return "没查到关注的贴吧"
+        default: return "没查到资格信息"
+        }
     }
 
     /// 下拉刷新：重新探一次登录态与服务端能确认的完成项，不动今天的记录。
@@ -595,72 +609,31 @@ struct PlatformDetailView: View {
         DailyCache.setPlatformDone(account.id, result.done)
         reload()
         record = PlatformRecordStore.today(account: accountId)
-        if account.platform == .kuro || account.platform == .mihoyo || account.platform == .tieba {
-            await checkBindings()
+        if account.platform.hasEligibilityCheck {
+            await checkEligibility()
         }
     }
 
-    private func checkBindings() async {
-        guard let account, !checkingBindings else { return }
-        checkingBindings = true
+    /// 重新做一次资格检测。结果既留在本页，也写进当天缓存——今天页的分母、
+    /// 缺漏提醒和快捷指令读的都是这份缓存（见 `PlatformCheckinService.eligibility`）。
+    private func checkEligibility() async {
+        guard let account, !checkingEligibility else { return }
+        checkingEligibility = true
         defer {
-            checkingBindings = false
-            bindingsChecked = true
+            checkingEligibility = false
+            eligibilityChecked = true
         }
-        do {
-            switch account.platform {
-            case .kuro:
-                let reports = try await KuroDriver.roleBindings(account.cookies)
-                bindings = reports.map { report in
-                    BindingRow(
-                        id: report.game.slot,
-                        label: report.game.label,
-                        bound: report.bound,
-                        detail: report.detail
-                    )
-                }
-                bindingsNeedStoken = false
-            case .mihoyo:
-                let result = await MiHoYoDriver.roleBindings(account.cookies)
-                bindings = result.reports.map { report in
-                    BindingRow(
-                        id: report.game.rawValue,
-                        label: report.game.label,
-                        bound: report.bound,
-                        detail: report.detail
-                    )
-                }
-                bindingsNeedStoken = result.needsStoken
-            case .skland:
-                let reports = try await SklandDriver.roleBindings(account.cookies)
-                bindings = reports.map { report in
-                    BindingRow(
-                        id: report.game.rawValue,
-                        label: report.game.label,
-                        bound: report.bound,
-                        detail: report.detail
-                    )
-                }
-                bindingsNeedStoken = false
-            case .tieba:
-                let reports = try await TiebaDriver.bindings(account.cookies)
-                bindings = reports.map { report in
-                    BindingRow(
-                        id: "forums",
-                        label: "关注贴吧",
-                        bound: report.bound,
-                        detail: report.detail
-                    )
-                }
-                bindingsNeedStoken = false
-            default:
-                bindings = []
-                bindingsNeedStoken = false
-            }
-        } catch {
-            bindings = []
-            if !error.isCancellation { errorText = error.localizedDescription }
+        let report = await PlatformCheckinService.eligibility(account)
+        guard !Task.isCancelled else { return }
+        eligibility = report
+        state.platformEligibility[account.id] = report
+        DailyCache.setPlatformEligibility(account.id, report)
+        // 资格从「不适用」变成「有资格」（刚开了会员 / 刚绑了角色）：把今天被记成跳过的那条撤掉，
+        // 不然界面恢复正常了、分母里还当它不存在。只动判定为 eligible 的槽。
+        for (slot, verdict) in report.slots where verdict == .eligible {
+            PlatformRecordStore.clearSkip(account: account.id, slot: slot)
         }
+        record = PlatformRecordStore.today(account: accountId)
     }
 
     // MARK: - 单账号执行（只有从今天页进来才有按钮）
@@ -707,15 +680,27 @@ struct PlatformDetailView: View {
         account = PlatformAccountStore.find(accountId)
         record = PlatformRecordStore.today(account: accountId)
         slots = PlatformTaskPrefs.enabledSlots(platform, account: accountId)
-        if let account, [.kuro, .mihoyo, .tieba, .skland].contains(account.platform) {
-            Task { await checkBindings() }
+        // 先用当天缓存把「不适用」摆出来，不然进页面那几秒分母还是全量、行上也没标签；
+        // 随后再后台重查一遍（刚开会员 / 刚绑角色当天就能恢复）。
+        if eligibility.slots.isEmpty, let cached = state.platformEligibility[accountId] {
+            eligibility = cached
+            eligibilityChecked = true
+        }
+        if let account, account.platform.hasEligibilityCheck {
+            Task { await checkEligibility() }
         }
     }
 
-    /// 检测结果里明确「没绑角色」的槽。它今天根本跑不了：不进分母，行上标「不适用」。
-    /// 只认已拿到结果的情况（bindings 为空说明还没检测，别乱剔）。
+    /// 今天判了「不适用」的槽（没开会员 / 没绑角色）加今天记录里被服务端标了跳过的槽。
+    /// 它们不进分母、自动跳过，行上标「不适用」。还没检测过（unknown）不算。
     private var notApplicableSlots: Set<String> {
-        Set(bindings.filter { !$0.bound }.map(\.id))
+        eligibility.notEligibleSlots.union(recordSkippedSlots)
+    }
+
+    /// 今天记录里记成跳过（skip）的槽。
+    private var recordSkippedSlots: Set<String> {
+        guard let record else { return [] }
+        return Set(record.tasks.filter { $0.value == PlatformTaskState.skip.rawValue }.keys)
     }
 
     /// 分母只算启用中的任务：关掉的任务、今天不适用的任务都不参与完成度。
@@ -1155,12 +1140,4 @@ struct PlatformWeekStrip: View {
         }
         .onAppear { records = PlatformRecordStore.records(account: account) }
     }
-}
-
-/// 角色绑定卡片的一行：两个平台共用，字段各自映射过来。
-struct BindingRow: Identifiable {
-    let id: String
-    let label: String
-    let bound: Bool
-    let detail: String
 }

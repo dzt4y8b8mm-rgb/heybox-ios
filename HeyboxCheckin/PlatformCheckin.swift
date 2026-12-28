@@ -413,3 +413,95 @@ enum PlatformCheckinService {
         }
     }
 }
+
+// MARK: - 资格检测（会员 / 绑定）
+
+extension PlatformCheckinService {
+
+    /// 只读的资格检测：没开会员 / 没绑角色 / 企业号这类「今天做不了」的槽，
+    /// 在跑之前先标出来（行上「不适用」、开关置灰、不进分母、自动跳过）。
+    ///
+    /// 查不到（断网 / 风控 / 缺 ltoken / 接口改版）一律不写 notEligible —— 不判「不适用」，
+    /// 和以前一样照旧跑、照旧进分母。和 `PlatformKind.hasEligibilityCheck` 一一对应。
+    static func eligibility(_ account: PlatformAccount) async -> EligibilityReport {
+        let cookies = account.cookies
+        switch account.platform {
+        case .mihoyo:
+            let result = await MiHoYoDriver.roleBindings(cookies)
+            var report = EligibilityReport()
+            report.needsStoken = result.needsStoken
+            for r in result.reports {
+                report.rows.append(EligibilityRow(
+                    id: r.game.rawValue,
+                    label: r.game.label,
+                    bound: r.bound,
+                    detail: r.detail
+                ))
+                if r.failed {
+                    report.slots[r.game.rawValue] = .unknown
+                } else {
+                    report.slots[r.game.rawValue] = r.bound ? .eligible : .notEligible(reason: "未绑定角色")
+                }
+            }
+            return report
+
+        case .kuro:
+            var report = EligibilityReport()
+            do {
+                let reports = try await KuroDriver.roleBindings(cookies)
+                for r in reports {
+                    report.rows.append(EligibilityRow(
+                        id: r.game.slot,
+                        label: r.game.label,
+                        bound: r.bound,
+                        detail: r.detail
+                    ))
+                    report.slots[r.game.slot] = r.bound ? .eligible : .notEligible(reason: "未绑定角色")
+                }
+            } catch {
+                // 查不到不等于没绑：留空 → 这些槽算 unknown，不判不适用
+                LogStore.warn("kuro", "资格检测失败：\(error.localizedDescription)")
+            }
+            return report
+
+        case .skland:
+            var report = EligibilityReport()
+            do {
+                let reports = try await SklandDriver.roleBindings(cookies)
+                for r in reports {
+                    report.rows.append(EligibilityRow(
+                        id: r.game.rawValue,
+                        label: r.game.label,
+                        bound: r.bound,
+                        detail: r.detail
+                    ))
+                    report.slots[r.game.rawValue] = r.bound ? .eligible : .notEligible(reason: "未绑定角色")
+                }
+            } catch {
+                LogStore.warn("skland", "资格检测失败：\(error.localizedDescription)")
+            }
+            return report
+
+        case .tieba:
+            var report = EligibilityReport()
+            do {
+                let reports = try await TiebaDriver.bindings(cookies)
+                if let r = reports.first {
+                    report.rows.append(EligibilityRow(
+                        id: "sign",
+                        label: "关注贴吧",
+                        bound: r.bound,
+                        detail: r.detail
+                    ))
+                    report.slots["sign"] = r.bound ? .eligible : .notEligible(reason: "没有关注贴吧")
+                }
+            } catch {
+                LogStore.warn("tieba", "资格检测失败：\(error.localizedDescription)")
+            }
+            return report
+
+        default:
+            return EligibilityReport()
+        }
+    }
+}

@@ -58,6 +58,9 @@ final class AppState: ObservableObject {
     @Published var platformStatus: [String: AccountStatus] = [:]
     /// 其它平台账号今天能由服务端确认完成的任务槽，key 是 "平台:ID"
     @Published var platformDone: [String: Set<String>] = [:]
+    /// 其它平台账号今天的资格检测结果，key 是 "平台:ID"
+    /// （没开会员 / 没绑角色 → 不适用，不进分母、自动跳过）。
+    @Published var platformEligibility: [String: EligibilityReport] = [:]
     /// 各账号今天四个任务里已完成的那些，key 是 heybox_id。
     /// 来源是服务端任务列表，不是本地记录，所以官网签过也能认。
     @Published var taskDone: [String: Set<TaskKind>] = [:]
@@ -121,6 +124,9 @@ final class AppState: ObservableObject {
         for account in PlatformAccountStore.all() {
             let cached = DailyCache.platformDone(account.id)
             if !cached.isEmpty { platformDone[account.id] = cached }
+            if let cachedEligibility = DailyCache.platformEligibility(account.id) {
+                platformEligibility[account.id] = cachedEligibility
+            }
         }
     }
 

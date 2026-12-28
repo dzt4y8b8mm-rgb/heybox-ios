@@ -54,4 +54,23 @@ enum DailyCache {
     static func setPlatformDone(_ id: String, _ slots: Set<String>) {
         UserDefaults.standard.set(Array(slots), forKey: platformKey(id))
     }
+
+    // MARK: - 其它平台的任务资格（按天）
+
+    private static func platformEligibilityKey(_ id: String) -> String { "daily-pf-elig-\(day)-\(id)" }
+
+    /// 今天这次资格检测的结果（槽 → 有资格 / 不适用 / 未知 + 卡片行）。
+    /// 跨天自动作废：昨天不是超会、今天开了，第二天重查就能恢复。
+    static func platformEligibility(_ id: String) -> EligibilityReport? {
+        guard let data = UserDefaults.standard.data(forKey: platformEligibilityKey(id)),
+              let report = try? JSONDecoder().decode(EligibilityReport.self, from: data) else {
+            return nil
+        }
+        return report
+    }
+
+    static func setPlatformEligibility(_ id: String, _ report: EligibilityReport) {
+        guard let data = try? JSONEncoder().encode(report) else { return }
+        UserDefaults.standard.set(data, forKey: platformEligibilityKey(id))
+    }
 }

@@ -306,8 +306,11 @@ struct MiHoYoDriver: PlatformDriver {
     struct BindingReport {
         let game: Game
         let roles: [Role]
+        /// 这次没查到（缺 ltoken / 登录态过期 / 接口失败）。不能当成「没绑角色」。
+        var failed: Bool = false
         var bound: Bool { !roles.isEmpty }
         var detail: String {
+            if failed { return "这次没查到：缺 ltoken 或登录已过期" }
             guard let first = roles.first else { return "未绑定\(game.label)角色，签到会跳过" }
             let server = first.region.isEmpty ? "" : "·\(first.region)"
             let extra = roles.count > 1 ? " 等 \(roles.count) 个" : ""
@@ -330,7 +333,7 @@ struct MiHoYoDriver: PlatformDriver {
                 // 没有 ltoken / 登录态过期：这不能算「没绑定」，单独提示去补 stoken。
                 needsStoken = true
                 LogStore.warn("mihoyo", "绑定检测 \(game.label) 失败：\(error.localizedDescription)")
-                reports.append(BindingReport(game: game, roles: []))
+                reports.append(BindingReport(game: game, roles: [], failed: true))
             }
         }
         return (reports, needsStoken)
