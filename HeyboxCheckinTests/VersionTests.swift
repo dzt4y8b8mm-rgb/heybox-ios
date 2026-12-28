@@ -21,4 +21,22 @@ final class VersionTests: XCTestCase {
         XCTAssertTrue(UpdateChecker.isNewer("1.0", than: "0.99.99"))
         XCTAssertTrue(UpdateChecker.isNewer("0.24.3.1", than: "0.24.3"), "多一段也算新")
     }
+
+    func testShouldPromptSkipsOnlySkippedVersion() {
+        XCTAssertTrue(UpdateChecker.shouldPrompt(version: "0.26.0", skipped: nil), "没跳过就提示")
+        XCTAssertTrue(UpdateChecker.shouldPrompt(version: "0.26.0", skipped: ""), "空串等于没跳过")
+        XCTAssertFalse(UpdateChecker.shouldPrompt(version: "0.26.0", skipped: "0.26.0"), "跳过的那一版不再提示")
+        XCTAssertFalse(UpdateChecker.shouldPrompt(version: "v0.26.0", skipped: "0.26.0"), "带 v 前缀也算同一版")
+        XCTAssertTrue(UpdateChecker.shouldPrompt(version: "0.27.0", skipped: "0.26.0"), "跳过的只是那一版，更新的版本照样提示")
+        XCTAssertTrue(UpdateChecker.shouldPrompt(version: "0.25.1", skipped: "0.26.0"), "比跳过的版本旧也不能被误伤")
+    }
+
+    func testSkipVersionPersistsNormalized() {
+        let original = UpdateChecker.skippedVersion
+        defer { UpdateChecker.skippedVersion = original }
+        UpdateChecker.skip(version: "v0.26.0")
+        XCTAssertEqual(UpdateChecker.skippedVersion, "0.26.0")
+        UpdateChecker.skippedVersion = nil
+        XCTAssertNil(UpdateChecker.skippedVersion)
+    }
 }

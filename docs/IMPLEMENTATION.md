@@ -249,6 +249,15 @@ WorkBuddy 是这批的第三个平台，登录方式和其它所有平台都不�
 - **和 0.25.1 的衔接**：0.25.1 的「未开放」文案统一回「不适用」（上游 `BaiduPanTaskRows` 的 skipped 就是 不适用 口径）；0.25.1 改掉的 `TaskStateMark` 不画绿勾保持不变。记录里已经写了 `skip` 的槽（执行过才知道的那种）仍进 `notApplicableSlots`，进页面不做检测也照样标不适用。
 - **测试**：`EligibilityTests` 锁三态语义、`notEligibleSlots` 不含 unknown、`hasVerdicts`、`EligibilityReport` Codable 往返、7 个平台的 `hasEligibilityCheck`、百度网盘 `notVip` 业务码。
 
+### 13.59 打开 App 更新提示（0.26.0）：每天最多一次，三选项
+
+- **数据**：`UpdateChecker.Prompt`（`version` / `pageURL` / `ipaURL`，Codable）。`check()` 查到新版把 Prompt 存进 `update-newer`（`cachedNewer` 读，getter 用 `isNewer(version, currentVersion)` 兜底，装上新版后自动作废）；查到最新就清掉这条。跳过版本记在 `update-skipped-version`（`skippedVersion` / `skip(version:)`，存的是归一化后的版本号）。
+- **该不该弹**：`promptIfNeeded()` = `checkIfStale()`（24 小时缓存，今天查过就 nil）→ 只在 `.newer` 时 → `shouldPrompt(version:skipped:)`（归一化后相同才不弹，更新的版本照样提示）。失败静默，不弹。
+- **谁触发**：`RootView.bootstrap()`（启动 / 引导走完）和 `scenePhase == .active`（回前台）都调 `checkUpdateOnLaunch()`；24 小时缓存没过期时什么都不做。
+- **根级弹窗**：挂在 `mainTabs` 上的 `.alert("发现新版本 x", isPresented:presenting:)`（与断网的 `.offlineAlert` 不是同一个视图节点，不抢）。三个按钮——**下载到本地**：`DownloadCenter.shared.download` 下进 `Documents/Downloads`，完成弹 `ShareSheet`（`updateShare`）交给 SideStore；正在下别的包用 `errorAlert` 说明；Release 没有 IPA 资产直接 `UIApplication.shared.open(pageURL)`。**跳过此版本**：`UpdateChecker.skip(version:)`，这一版以后不弹。**稍后**（`.cancel`）：什么都不记，缓存过期后明天再弹。
+- **设置页衔接**：`runUpdateCheck(manual: false)` 在 `checkIfStale()` 返回 nil（今天启动时已查过）时用 `cachedNewer` 把「有新版本」亮出来，不再打网络；手动点「检查更新」不受跳过影响，照样弹。
+- **测试**：`VersionTests` 加 `shouldPrompt`（没跳 / 空串 / 同一版 / 带 v 前缀 / 更新版本 / 旧版本）与 `skippedVersion` 归一化存取。
+
 ### 13.6 失败分类（FailureKind）：一种失败一种下一步
 
 在这一批之前，失败只有「一句文案 + 一个 `sessionExpired` 布尔」，于是同一件事在不同平台写法各异，最典型的是**断网被写成「登录已过期」**（0.24.1、0.24.2 各修过一次，还有几处没修）。现在所有失败都必须落到下面 9 类之一。

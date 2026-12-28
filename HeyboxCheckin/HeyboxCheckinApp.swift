@@ -168,6 +168,12 @@ struct RootView: View {
     }()
     /// 打开 App 就没网：根级弹一次，任何 tab 都盖得住。
     @State private var offlineAlert = false
+    /// 打开 App 查到的「有新版本」：根级弹三选项（下载到本地 / 跳过此版本 / 稍后）。
+    @State private var updatePrompt: UpdateChecker.Prompt?
+    /// 更新包下载完：弹分享面板交给 SideStore 安装。
+    @State private var updateShare: ShareTarget?
+    /// 更新包下载失败等报错：一律弹窗。
+    @State private var updateErrorText: String?
 
     var body: some View {
         ZStack {
@@ -211,6 +217,20 @@ struct RootView: View {
         }
         .environmentObject(state)
         .tint(.orange)
+        .alert("发现新版本 \(updatePrompt?.version ?? "")", isPresented: updateAlertShown, presenting: updatePrompt) { prompt in
+            Button("下载到本地") { startUpdateDownload(prompt) }
+            Button("跳过此版本") {
+                UpdateChecker.skip(version: prompt.version)
+                LogStore.info("update", "用户跳过版本 \(prompt.version)，这一版以后不再提示")
+            }
+            Button("稍后", role: .cancel) {}
+        } message: { prompt in
+            Text("当前版本 \(UpdateChecker.currentDisplay)。\n\n下载到本地：包存进本机，下完弹分享面板，选「SideStore」就能覆盖安装，账号和记录都保留。\n跳过此版本：这一版以后不再提示（设置里仍可手动检查）。\n稍后：明天打开 App 再提醒。")
+        }
+        .sheet(item: $updateShare) { target in
+            ShareSheet(items: [target.url])
+        }
+        .errorAlert($updateErrorText)
         .onAppear {
             // 免责声明 + 权限引导都过完才启动后台动作。
             guard stage == .done else { return }
@@ -234,6 +254,55 @@ struct RootView: View {
             }
             // 回前台也探一次：只有「在线 → 离线」的转变才会弹（配额在 OfflinePrompt 里）。
             checkNetwork(promptOnOffline: true)
+            // 回前台也补一次更新检查：24 小时缓存没过期就直接返回，不会重复弹。
+            checkUpdateOnLaunch()
+        }
+    }
+
+    /// 每次启动/回前台都问一句有没有新版本：一天最多查一次（UpdateChecker 里 24 小时缓存），
+    /// 有新版且不是用户跳过的那一版，就在根级弹「下载到本地 / 跳过此版本 / 稍后」。
+    private func checkUpdateOnLaunch() {
+        Task { @MainActor in
+            guard let prompt = await UpdateChecker.promptIfNeeded() else { return }
+            LogStore.info("update", "启动检查到新版本 \(prompt.version)，当前 \(UpdateChecker.currentDisplay)，弹更新提示")
+            updatePrompt = prompt
+        }
+    }
+
+    /// 更新弹窗的绑定：点任意选项（或划掉）都清掉 prompt。
+    private var updateAlertShown: Binding<Bool> {
+        Binding(
+            get: { updatePrompt != nil },
+            set: { if !$0 { updatePrompt = nil } }
+        )
+    }
+
+    /// 「下载到本地」：把新版 IPA 下进本机，下完弹分享面板交给 SideStore 覆盖安装。
+    private func startUpdateDownload(_ prompt: UpdateChecker.Prompt) {
+        guard let ipa = prompt.ipaURL else {
+            // Release 里没有 IPA 资产：只能打开下载页。
+            LogStore.warn("update", "版本 \(prompt.version) 的 Release 里没找到 IPA，改开下载页")
+            UIApplication.shared.open(prompt.pageURL)
+            return
+        }
+        let downloads = DownloadCenter.shared
+        if downloads.isDownloading {
+            updateErrorText = "现在正在下 \(downloads.active?.name ?? "另一个包")，等它下完再点「下载到本地」；也可以去「设置 → 检查更新」里看进度。"
+            return
+        }
+        LogStore.info("update", "开始下载新版 \(prompt.version)：\(ipa.lastPathComponent)")
+        downloads.download(from: ipa, filename: ipa.lastPathComponent) { result in
+            switch result {
+            case .success(let url):
+                LogStore.info("update", "新版已下载到本机：\(url.lastPathComponent)，弹分享面板")
+                // 等弹窗收完再弹分享面板，不然面板会顶在弹窗上面。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    updateShare = ShareTarget(url: url)
+                }
+            case .failure(let error):
+                LogStore.warn("update", "下载新版失败：\(error.localizedDescription)")
+                updateErrorText = "下载失败：\(error.localizedDescription)"
+            }
         }
     }
 
@@ -253,6 +322,8 @@ struct RootView: View {
         // 进主界面就探一次网络：没网直接弹一句，别让用户点进执行才发现。
         // 免责声明与权限引导期间不探，避免两个弹窗叠在一起抢。
         checkNetwork(promptOnOffline: true)
+        // 打开 App 检查更新：一天最多一次，有新版本弹「下载到本地 / 跳过此版本 / 稍后」。
+        checkUpdateOnLaunch()
     }
 
     /// 探一次网络。没网且这段离线还没提示过（`OfflinePrompt.claim`）就弹根级弹窗。

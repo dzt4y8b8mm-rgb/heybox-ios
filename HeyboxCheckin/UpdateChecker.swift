@@ -12,11 +12,25 @@ enum UpdateChecker {
         case failed(String)
     }
 
+    // MARK: 启动提示
+
+    /// 启动检查到的新版本：根视图拿它弹「下载到本地 / 跳过此版本 / 稍后」。
+    struct Prompt: Equatable, Codable {
+        let version: String
+        let pageURL: URL
+        /// Release 里那个 .ipa 资产的直链，可能没有。
+        let ipaURL: URL?
+    }
+
     private static let repo = "dzt4y8b8mm-rgb/heybox-ios"
     private static let lastCheckKey = "update-last-check"
     /// 下次进设置时先拿这个显示，不用等网络。
     private static let latestIPAVersionKey = "update-latest-ipa-url"
     private static let latestKey = "update-latest-version"
+    /// 上次查到的新版本（整份 Prompt 的 JSON）。装上新版后自动作废。
+    private static let newerCacheKey = "update-newer"
+    /// 用户点过「跳过此版本」的版本号：只有这一版不再弹启动提示。
+    private static let skippedVersionKey = "update-skipped-version"
     private static let cacheSeconds: TimeInterval = 24 * 60 * 60
 
     // MARK: 本地版本
@@ -78,11 +92,63 @@ enum UpdateChecker {
 
             let remote = normalized(tag)
             if isNewer(remote, than: currentVersion) {
+                cacheNewer(Prompt(version: remote, pageURL: pageURL, ipaURL: ipa))
                 return .newer(version: remote, url: pageURL, ipa: ipa)
             }
+            cacheNewer(nil)
             return .upToDate
         } catch {
             return .failed(error.localizedDescription)
+        }
+    }
+
+    // MARK: 打开 App 的更新提示
+
+    /// 打开 App 时调用：一天最多查一次（`checkIfStale` 的 24 小时缓存）。
+    /// 有新版本且不是用户跳过的那一版，就返回 Prompt 交给根视图弹窗；
+    /// 「稍后」什么都不记，明天缓存过期后再查时会再弹。
+    static func promptIfNeeded() async -> Prompt? {
+        guard let status = await checkIfStale() else { return nil }
+        guard case .newer(let version, let url, let ipa) = status else { return nil }
+        guard shouldPrompt(version: version, skipped: skippedVersion) else { return nil }
+        return Prompt(version: version, pageURL: url, ipaURL: ipa)
+    }
+
+    /// 已经跳过的那一版不再弹；跳过的只是那一版，更新的版本照样提示。
+    static func shouldPrompt(version: String, skipped: String?) -> Bool {
+        guard let skipped, !skipped.isEmpty else { return true }
+        return normalized(skipped) != normalized(version)
+    }
+
+    /// 用户点过「跳过此版本」的版本号；写 nil 就是清掉。
+    static var skippedVersion: String? {
+        get { UserDefaults.standard.string(forKey: skippedVersionKey) }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(normalized(newValue), forKey: skippedVersionKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: skippedVersionKey)
+            }
+        }
+    }
+
+    static func skip(version: String) {
+        skippedVersion = version
+    }
+
+    /// 上次检查发现的新版本（本地缓存）：设置页今天不用再打网络也能亮「有新版本」。
+    /// 已经装上这一版（或更新）后返回 nil。
+    static var cachedNewer: Prompt? {
+        guard let data = UserDefaults.standard.data(forKey: newerCacheKey),
+              let prompt = try? JSONDecoder().decode(Prompt.self, from: data) else { return nil }
+        return isNewer(prompt.version, than: currentVersion) ? prompt : nil
+    }
+
+    private static func cacheNewer(_ prompt: Prompt?) {
+        if let prompt, let data = try? JSONEncoder().encode(prompt) {
+            UserDefaults.standard.set(data, forKey: newerCacheKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: newerCacheKey)
         }
     }
 

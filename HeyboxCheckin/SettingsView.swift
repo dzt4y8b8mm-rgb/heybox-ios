@@ -255,7 +255,7 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
         } footer: {
-            Text("从 GitHub Releases 查最新版，一天自动查一次；点这行随时再查。")
+            Text("打开 App 自动查最新版（一天最多一次），有新版本会弹窗；点这行随时再查。")
         }
     }
 
@@ -350,7 +350,16 @@ struct SettingsView: View {
         defer { checkingUpdate = false }
 
         let status = manual ? await UpdateChecker.check() : await UpdateChecker.checkIfStale()
-        guard let status else { return }
+        guard let status else {
+            // 今天启动时已经查过了：用本地缓存把「有新版本」亮出来，不用再打网络。
+            if !manual, let cached = UpdateChecker.cachedNewer {
+                newVersion = cached.version
+                newVersionURL = cached.pageURL
+                newIPAURL = cached.ipaURL
+                readyPackage = localPackage(for: cached.version)
+            }
+            return
+        }
 
         switch status {
         case .upToDate:
