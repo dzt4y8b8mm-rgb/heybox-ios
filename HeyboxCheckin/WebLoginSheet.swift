@@ -88,6 +88,33 @@ enum WebLoginURL {
     }
 }
 
+/// 网页登录的凭据草稿。
+///
+/// 用户登录到一半把页关掉（真机上 vivo 就卡在那儿，只能关），`WKWebsiteDataStore.nonPersistent()`
+/// 的会话一关就清空，凭据全丢，手机号+验证码得重来一遍。所以关闭时把**已经读到**的 cookie
+/// 按平台隔离写进钥匙串，下次进同一个平台的登录页给一个「用上次的凭据继续」的出口。
+/// 只存凭据本身，不进日志；写入账号成功后立刻删掉。
+enum WebLoginDraft {
+
+    static func key(_ platform: PlatformKind) -> String { "weblogin.draft.\(platform.rawValue)" }
+
+    static func load(_ platform: PlatformKind) -> [String: String] {
+        guard let raw = KeychainStore.read(account: key(platform)),
+              let data = raw.data(using: .utf8),
+              let dict = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return dict
+    }
+
+    static func save(_ cookies: [String: String], _ platform: PlatformKind) {
+        guard !cookies.isEmpty, let data = try? JSONEncoder().encode(cookies) else { return }
+        _ = KeychainStore.write(String(decoding: data, as: UTF8.self), account: key(platform))
+    }
+
+    static func clear(_ platform: PlatformKind) {
+        _ = KeychainStore.delete(account: key(platform))
+    }
+}
+
 /// 写入前的拦截提示。两种：号已在列表里、重登却登成了另一个号。
 struct CommitPrompt: Identifiable, Equatable {
     enum Kind: Equatable {
@@ -189,8 +216,14 @@ struct WebLoginSheet: View {
     @State private var stalled = false
     /// 停滞原因（给用户看的那句）。
     @State private var stalledReason: String?
-    /// 手动完成前的确认弹窗。
-    @State private var manualConfirm = false
+    /// 手动完成前的软检查：正在确认、被拦下的原因、被拦下时待写入的凭据。
+    @State private var manualChecking = false
+    @State private var manualBlockedReason: String?
+    @State private var showManualBlocked = false
+    @State private var pendingManualId: String?
+    @State private var pendingManualCookies: [String: String] = [:]
+    /// 上次没写完就关掉时留在钥匙串里的凭据草稿。
+    @State private var draft: [String: String] = [:]
     @State private var lastLogAt = Date.distantPast
     @State private var stalledReasonAt: Date?
     /// 最近一次读到的凭据：用户点「用当前凭据直接完成」时用它写账号。
@@ -218,10 +251,27 @@ struct WebLoginSheet: View {
                         Spacer(minLength: 0)
                     }
                     if stalled, manualId != nil {
-                        Button("用当前凭据直接完成") { manualConfirm = true }
-                            .font(.footnote.weight(.semibold))
-                            .buttonStyle(.borderless)
+                        Button(manualChecking ? "正在确认凭据…" : "用当前凭据直接完成") {
+                            Task { await manualComplete() }
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .buttonStyle(.borderless)
+                        .disabled(manualChecking)
                     }
+                    if !draft.isEmpty {
+                        Button("用上次的凭据继续（\(draft.count) 个）") {
+                            Task { await resumeDraft() }
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .buttonStyle(.borderless)
+                        .disabled(manualChecking)
+                    }
+                }
+                .alert("凭据可能不完整，仍要写入吗", isPresented: $showManualBlocked) {
+                    Button("仍要写入") { forceCommitPending() }
+                    Button("再等等", role: .cancel) { clearPendingManual() }
+                } message: {
+                    Text("\(platform.label) 那边的回复是：\(manualBlockedReason ?? "未知原因")。现在写进去，签到可能会提示登录过期；到时候到这个账号的详情页点一次「重新登录」就行，不用删掉重加。")
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -247,16 +297,14 @@ struct WebLoginSheet: View {
             }
             .onAppear {
                 if let initialHint { hint = initialHint }
+                loadDraft()
                 startProbe()
             }
-            .onDisappear { probe?.invalidate() }
-            .sheet(isPresented: $showPaste) { pasteSheet }
-            .confirmationDialog("凭据可能不完整，仍要加进去吗", isPresented: $manualConfirm, titleVisibility: .visible) {
-                Button("加进去") { manualComplete() }
-                Button("再等等", role: .cancel) { }
-            } message: {
-                Text("现在读到的是部分凭据（\(stalledReason ?? "服务端没说明原因")）。加进去之后如果签到提示登录过期，到这个账号的详情页点一次「重新登录」就行，不用删掉重加。")
+            .onDisappear {
+                probe?.invalidate()
+                saveDraftIfNeeded()
             }
+            .sheet(isPresented: $showPaste) { pasteSheet }
             .alert(prompt?.title ?? "", isPresented: Binding(
                 get: { prompt != nil },
                 set: { if !$0 { prompt = nil; pendingCookies = nil } }
@@ -462,13 +510,80 @@ struct WebLoginSheet: View {
 
     /// 用户点「用当前凭据直接完成」：不再等服务端解析，按已有 id 写入。
     ///
-    /// 为什么要明说风险：如果凭据本身不完整（比如会话 token 没读到），加进去之后签到会报登录过期。
-    /// 这时候用户只要在账号详情页点一次「重新登录」即可，不需要删掉重加。
-    private func manualComplete() {
+    /// 写入前做一次**软检查**（打一次 `auth/auth`）：通了直接写；不通把原因告诉用户，
+    /// 但仍给「仍要写入」的出路——解析失败也可能是限流，硬拦会把出口堵死。
+    private func manualComplete() async {
         guard let id = manualId else { return }
         let source = resolvedProfile != nil ? "服务端解析" : "落地 URL"
         LogStore.warn("weblogin", "\(platform.label) 用户选择用当前凭据直接完成，id 来源=\(source)")
-        commit(cookies: lastCookies, accountId: id)
+        await softCheckThenCommit(cookies: lastCookies, accountId: id, source: "手动完成")
+    }
+
+    /// 用上次关掉时留在钥匙串里的草稿继续。
+    private func resumeDraft() async {
+        guard let id = resolvedProfile?.accountId
+            ?? WebLoginURL.accountId(url: landedURL, keys: urlAccountIdKeys)
+            ?? draft.accountId(accountIdKeys) else {
+            setHint("草稿里的凭据还在，但里面没有账号 id，得重新登录一次")
+            return
+        }
+        LogStore.info("weblogin", "\(platform.label) 用户选择用草稿继续，草稿 \(draft.count) 个 cookie")
+        await softCheckThenCommit(cookies: draft, accountId: id, source: "凭据草稿")
+    }
+
+    /// 软检查 → 通过就写，不通过弹窗说明并留「仍要写入」。
+    private func softCheckThenCommit(cookies: [String: String], accountId: String, source: String) async {
+        guard !manualChecking else { return }
+        manualChecking = true
+        defer { manualChecking = false }
+        if let diagnose {
+            if let reason = await diagnose(cookies) {
+                LogStore.warn("weblogin", "\(platform.label) 软检查没通过（\(source)）：\(reason)")
+                manualBlockedReason = reason
+                pendingManualId = accountId
+                pendingManualCookies = cookies
+                showManualBlocked = true
+                return
+            }
+            LogStore.info("weblogin", "\(platform.label) 软检查通过（\(source)）")
+        }
+        commit(cookies: cookies, accountId: accountId)
+    }
+
+    private func forceCommitPending() {
+        guard let id = pendingManualId else { return }
+        LogStore.warn("weblogin", "\(platform.label) 用户知情后仍要写入（原因：\(manualBlockedReason ?? "未知")）")
+        commit(cookies: pendingManualCookies, accountId: id)
+        clearPendingManual()
+    }
+
+    private func clearPendingManual() {
+        pendingManualId = nil
+        pendingManualCookies = [:]
+        manualBlockedReason = nil
+    }
+
+    /// 进页面时读上次的草稿：只有「确实读到过凭据」才留，缺 key 的一律当无效清掉。
+    private func loadDraft() {
+        let saved = WebLoginDraft.load(platform)
+        guard !saved.isEmpty else { return }
+        // 至少要有一枚我们认的凭据，否则这堆 cookie 没有续用价值。
+        guard requiredCookieKeys.contains(where: { !(saved[$0] ?? "").isEmpty })
+            || accountIdKeys.contains(where: { !(saved[$0] ?? "").isEmpty })
+            || WebLoginURL.accountId(url: landedURL, keys: urlAccountIdKeys) != nil else {
+            WebLoginDraft.clear(platform)
+            return
+        }
+        draft = saved
+        setHint("上次已经读到登录凭据，但页面被关掉了。可以点下面的「用上次的凭据继续」，或直接在网页里再登一次。")
+    }
+
+    /// 关页面时把已读到的凭据存进钥匙串草稿，别让用户白跑一遍验证码。
+    private func saveDraftIfNeeded() {
+        guard !found, !lastCookies.isEmpty else { return }
+        guard requiredCookieKeys.contains(where: { !(lastCookies[$0] ?? "").isEmpty }) else { return }
+        WebLoginDraft.save(lastCookies, platform)
+        LogStore.info("weblogin", "\(platform.label) 页面关闭，已存凭据草稿 \(lastCookies.count) 个")
     }
 
     /// 判定过程的日志：只记 cookie **名字**与数量，绝不记值。
@@ -524,6 +639,8 @@ struct WebLoginSheet: View {
     private func finish(cookies: [String: String], accountId: String) {
         found = true
         probe?.invalidate()
+        // 账号写进去了，草稿就该清掉：留着等于把凭据多存一份，也让下次进页面多一个没用的入口。
+        WebLoginDraft.clear(platform)
         LogStore.info("weblogin", "\(platform.label) 网页登录拿到 \(cookies.count) 个 cookie，账号 \(accountId)")
         hint = "登录成功，正在写入账号"
         onSuccess(cookies, accountId)

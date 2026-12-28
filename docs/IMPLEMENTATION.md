@@ -158,7 +158,11 @@ vivo 社区是上游 2.10.0 新接的平台。它的签到接口是全网少见�
 
 - **登录**：vivo 通行证授权页 `passport.vivo.com.cn/v3/web/login/authorize?client_id=10&response_type=code&redirect_uri=https%3A%2F%2Fbbs.vivo.com.cn%2Fnewbbs%2F`。`redirect_uri` 不能省——登录完要靠这一跳把社区自己的会话 Cookie 落到 `bbs.vivo.com.cn` 上，不带就会停在「账号中心」，社区凭据永远读不到。
 - **凭据**：HttpOnly 的 `refresh_token` 是真正的会话凭据，登录后才下发的 `BBS-CSRF-TOKEN` 也算；页面上看得见的 `sessionId` / `cookieId` 单独用仍然是「未登录」。
-- **账号 id**：不在 Cookie 里。cookie 齐了之后调 `POST /api/community/auth/auth`，从 `data.user.openId`（没有就用 `uid`）取，昵称取 `bbsName`。所以网页登录页会等这一次解析成功才写账号，解析不到就提示「正在读账号信息」继续等。
+- **账号 id**：不在 Cookie 里。cookie 齐了之后调 `POST /api/community/auth/auth`，从 `data.user.openId`（没有就用 `uid`）取，昵称取 `bbsName`。所以网页登录页会等这一次解析成功才写账号。
+- **凭据落在父域上（2026-12-28 修）**：vivo 的会话 cookie 可能写在父域 `.vivo.com.cn` 上，而读 cookie 的匹配原来是单向的 `cookie.domain.contains(domain)`——`".vivo.com.cn".contains("bbs.vivo.com.cn")` 为 false，于是 `refresh_token` 一条都读不到，只剩 bbs 自己下发的 `BBS-CSRF-TOKEN`；「任一 key 即可」又让它以为凭据齐了，接着 `auth/auth` 判断未登录（40000），账号 id 永远解析不出来，界面就一直停在「正在读账号信息」。现在匹配规则抽成 `WebCookieDomain`，同域、父域、子域三个方向都认，**全平台统一**生效；`vivo.com.cn` 也加进了查询域。仿冒域（`vvivo.com.cn`）不命中。
+- **判定全程留日志**：读 cookie / 命中哪些 key / 服务端校验结果 / 解析失败原因，每 3 秒最多记一条，**只记 cookie 名、不记值**。以前这三个失败分支都是静默 `return`，真机上「没有日志」根本分不清卡在哪一步。
+- **停滞后手动完成（15 秒）**：凭据读到、服务端 15 秒还解析不出来，提示条从转圈换成警示 + 「用当前凭据直接完成」。点的这一刻先打一次 `auth/auth` 做**软检查**：通了直接写；不通把原因（未登录 / 请求太频繁 / 服务异常）弹窗说清，并留一个「仍要写入」的出口——解析失败也可能是限流，硬拦会把路堵死。账号 id 取服务端结果，服务端没给就用落地 URL 上的 `openid`（`.../newbbs?openid=<uid>`）。**不做自动写入**：没验证过的凭据不偷偷存进账号列表。
+- **凭据草稿（关页面不白跑）**：登录页的会话是 `WKWebsiteDataStore.nonPersistent()`，一关就清空。所以关闭时把**已经读到**的凭据按平台写进钥匙串（`weblogin.draft.<platform>`），下次进同一个登录页给「用上次的凭据继续（N 个）」；写入账号成功后立刻删掉。草稿不进日志，缺必需 key 的空草稿直接丢弃。
 - **签到**：`POST /api/community/signIn/querySignInfo`，body `{"signInId":1}`。成功时 `signInResult.nowSignInFlag=1`、`prizes.point.points` 是当天积分、`signInIndex` 是本轮第几天；同一天再调一次仍回 `code 0`，但 `nowSignInFlag=0`、`prizes` 为 null——按这个判「今日已签到」。
 - **登录失效**：`code` 40000 / 40004 或文案命中「未登录 / 请先登录 / 重新登录」；HTTP 401 / 403 也算。429 单独说「请求太频繁」。断网、5xx 不算掉登录。
 - **登录页排版**：手机 UA 下 vivo 会把「请阅读并同意以下条款」排到屏幕外，登录按钮点不到。所以这个平台用桌面 UA 打开，页面给的是完整的一屏布局。
