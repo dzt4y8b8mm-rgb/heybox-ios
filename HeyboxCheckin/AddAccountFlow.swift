@@ -296,7 +296,7 @@ struct AddAccountLoginView: View {
                     requiredCookieKeys: ["BDUSS"],
                     accountIdKeys: ["STOKEN"],
                     cookieDomains: ["baidu.com"],
-                    initialHint: "在下面的百度登录页登录，成功后自动带回贴吧凭据，不用手动关",
+                    initialHint: "下面的登录页是百度通行证",
                     accountIdBuilder: { cookies in TiebaDriver.accountId(for: cookies) },
                     reloginId: reloginPlatformId,
                     onSuccess: { cookies, accountId in
@@ -314,7 +314,7 @@ struct AddAccountLoginView: View {
                     requiredCookieKeys: ["SUB"],
                     accountIdKeys: ["SUB"],
                     cookieDomains: ["weibo.com"],
-                    initialHint: "下面是微博登录页：输账号密码或短信验证码都行，登完自动带回凭据，不用手动关",
+                    initialHint: "账号密码或短信验证码都行",
                     useDesktopUA: true,
                     accountIdBuilder: { cookies in WeiboDriver.accountId(for: cookies) },
                     // 微博会给「访客」也发 SUB，只有 getPrivacy 认这个 cookie 才算真登录
@@ -332,7 +332,7 @@ struct AddAccountLoginView: View {
                     requiredCookieKeys: ["access_token"],
                     accountIdKeys: ["id"],
                     cookieDomains: ["sonkwo.cn", "api.sonkwo.cn"],
-                    initialHint: "下面是杉果登录页：输手机号和密码，页面出来要等一两秒（登录框是脚本画的），登完自动带回凭据，不用手动关",
+                    initialHint: "页面出来要等一两秒，登录框是脚本画的",
                     accountIdBuilder: { cookies in SonkwoDriver.accountId(for: cookies) },
                     reloginId: reloginPlatformId,
                     onSuccess: { cookies, accountId in
@@ -346,7 +346,7 @@ struct AddAccountLoginView: View {
                     requiredCookieKeys: ["sess"],
                     accountIdKeys: ["smzdm_id"],
                     cookieDomains: ["smzdm.com"],
-                    initialHint: "在下面的什么值得买登录页登录，成功后自动带回 sess 凭据，不用手动关",
+                    initialHint: nil,
                     accountIdBuilder: { cookies in SmzdmDriver.accountId(for: cookies) },
                     reloginId: reloginPlatformId,
                     onSuccess: { cookies, accountId in
@@ -361,7 +361,7 @@ struct AddAccountLoginView: View {
                     requiredCookieKeys: ["MUSIC_U"],
                     accountIdKeys: ["userId"],
                     cookieDomains: ["163.com"],
-                    initialHint: "下面就是网易云登录页：选「手机号登录」或扫二维码都行，登完自动带回 MUSIC_U，不用手动关",
+                    initialHint: "选「手机号登录」或扫二维码都行",
                     useDesktopUA: true,
                     accountIdBuilder: { cookies in NeteaseDriver.accountId(for: cookies) },
                     verify: { cookies in await NeteaseDriver.account(cookies) != nil },
@@ -380,7 +380,7 @@ struct AddAccountLoginView: View {
                     accountIdKeys: ["openId"],
                     // 加上父域：vivo 的会话 token 有可能落在 `.vivo.com.cn` 上，只查两个子域会整条漏读。
                     cookieDomains: ["bbs.vivo.com.cn", "passport.vivo.com.cn", "vivo.com.cn"],
-                    initialHint: "下面是 vivo 通行证登录页：输手机号收验证码，登完会自动跳回社区，凭据跟着回来，不用手动关",
+                    initialHint: "输手机号收验证码，登完会自动跳回社区",
                     // 手机 UA 下登录页会把「同意条款」排到屏幕外，用电脑版布局才点得到
                     useDesktopUA: true,
                     resolve: { cookies in await VivoDriver.resolveProfile(cookies) },
@@ -404,7 +404,7 @@ struct AddAccountLoginView: View {
                     accountIdKeys: [],
                     // 主域在前：手机版登录页会把 token 写在 .zaimanhua.com 上，另两个域是备用。
                     cookieDomains: ["m.zaimanhua.com", "i.zaimanhua.com", "zaimanhua.com"],
-                    initialHint: "下面是再漫画手机版登录页：账号密码或手机验证码都行，登完自动带回凭据，不用手动关",
+                    initialHint: "账号密码或手机验证码都行",
                     // 账号 id 不在 Cookie 里（要拿 JWT 问 userInfo/get），只能走服务端解析。
                     resolve: { cookies in await ZaimanhuaDriver.resolveProfile(cookies) },
                     reloginId: reloginPlatformId,
@@ -818,10 +818,6 @@ struct AddAccountLoginView: View {
             PrimaryButton("打开登录页") {
                 showWebLogin = true
             }
-            Text("登录页是官方通行证页面，登录成功自动带回来。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

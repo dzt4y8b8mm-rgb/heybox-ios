@@ -106,12 +106,14 @@ struct QRLoginSheet: View {
 
                 Spacer(minLength: 0)
 
-                Text("二维码由\(platform.label)官方接口生成，扫码只是把登录凭据交给本机，不经过任何第三方服务器。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 12)
+                HStack(spacing: 5) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text("凭据只留在本机，不经第三方")
+                        .font(.caption)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 12)
             }
             .navigationTitle("添加\(platform.label)账号")
             .navigationBarTitleDisplayMode(.inline)
@@ -405,6 +407,8 @@ struct PlatformDetailView: View {
     @State private var noticeBody: String?
     /// 角色绑定检测结果（库街区、米游社共用一套卡片）。
     @State private var bindings: [BindingRow] = []
+    /// 是否至少检测过一次：区分「还没查」和「查了但确实没绑」。
+    @State private var bindingsChecked = false
     @State private var bindingsNeedStoken = false
     @State private var checkingBindings = false
 
@@ -518,30 +522,37 @@ struct PlatformDetailView: View {
     }
 
     /// 角色绑定：签到只对绑定了角色的游戏生效，先把这件事摆到明面上。
+    /// 还没检测过时把「重新检测」放进空态里当唯一入口，标题栏不再挂同一个按钮。
     private var bindingsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(platform == .tieba ? "关注贴吧" : "角色绑定")
                     .font(.subheadline.weight(.semibold))
                 Spacer(minLength: 0)
-                Button {
-                    Task { await checkBindings() }
-                } label: {
-                    if checkingBindings {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Text("重新检测").font(.footnote.weight(.medium))
+                if !bindings.isEmpty {
+                    Button {
+                        Task { await checkBindings() }
+                    } label: {
+                        if checkingBindings {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Text("重新检测").font(.footnote.weight(.medium))
+                        }
                     }
+                    .disabled(checkingBindings)
                 }
-                .disabled(checkingBindings)
             }
 
             if bindings.isEmpty {
-                Text(platform == .tieba
-                     ? "点上面的「重新检测」查一下这个账号关注了哪些吧。"
-                     : "点上面的「重新检测」查一下这个账号绑了哪些角色。")
+                Text(bindingsChecked ? "没查到绑定的角色" : "还没检测过")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                SecondaryButton(checkingBindings
+                                ? "检测中…"
+                                : (bindingsChecked ? "再检测一次" : "检测一下"),
+                                enabled: !checkingBindings) {
+                    Task { await checkBindings() }
+                }
             } else {
                 ForEach(bindings) { row in
                     HStack(alignment: .top, spacing: 10) {
@@ -592,7 +603,10 @@ struct PlatformDetailView: View {
     private func checkBindings() async {
         guard let account, !checkingBindings else { return }
         checkingBindings = true
-        defer { checkingBindings = false }
+        defer {
+            checkingBindings = false
+            bindingsChecked = true
+        }
         do {
             switch account.platform {
             case .kuro:
@@ -1010,7 +1024,7 @@ struct PlatformDetailView: View {
                 Text("登录已过期")
                     .font(.subheadline.weight(.semibold))
             }
-            Text("\(account.platform.label) 的凭据失效了，签到会一直失败。重新登录一次就能恢复，任务开关和备注名都不会动。")
+            Text("凭证失效，重登即可恢复；任务开关和备注名不变")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

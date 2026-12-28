@@ -192,7 +192,7 @@ struct WebLoginSheet: View {
     let onSuccess: ([String: String], String) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var hint = "在下面这个页面登录，登录成功会自动带回来"
+    @State private var hint = "登录成功自动跳回；卡住 15 秒会出现「用当前凭据直接完成」"
     @State private var found = false
     @State private var probe: Timer?
     @StateObject private var session = WebLoginSession()
