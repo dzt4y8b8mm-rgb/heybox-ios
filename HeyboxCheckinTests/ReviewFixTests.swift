@@ -45,5 +45,12 @@ final class ReviewFixTests: XCTestCase {
             ),
             "没请求任何槽不算失败"
         )
+        XCTAssertTrue(
+            BilibiliDriver.overallSuccess(
+                tasks: ["vip": .paused, "share": .paused],
+                options: ["vip", "share"]
+            ),
+            "风控暂停（paused）不是失败，不算全失败"
+        )
     }
 }

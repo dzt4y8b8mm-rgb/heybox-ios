@@ -337,13 +337,35 @@ struct BilibiliDriver: PlatformDriver {
                 // 否则账号永远显示差一项、七天格永远不点亮。
                 tasks["vip"] = .skip
                 onStep?("vip", .skipped)
+                TaskPauseStore.clear(account: account.id, slot: "vip")
                 notes.append("大会员权益未生效")
+            } else if !RunOrigin.isManual,
+                      let pause = TaskPauseStore.entry(account: account.id, slot: "vip") {
+                // 上次领大会员权益被风控拦了：暂停期内自动执行不再硬撞，手动执行仍可试一次。
+                tasks["vip"] = .paused
+                onStep?("vip", .failed)
+                notes.append("大会员权益暂停中（\(pause.reason)），\(TaskPauseStore.remainingText(untilMs: pause.until))")
             } else {
                 onStep?("vip", .running)
-                let ok = await Self.vipReceive(cookies, csrf: csrf)
-                tasks["vip"] = ok ? .finish : .executed
-                onStep?("vip", ok ? .done : .failed)
-                if !ok { notes.append("大会员权益失败") }
+                let outcome = await Self.vipReceive(cookies, csrf: csrf)
+                switch outcome {
+                case .ok:
+                    tasks["vip"] = .finish
+                    onStep?("vip", .done)
+                    TaskPauseStore.clear(account: account.id, slot: "vip")
+                case .blocked(let why):
+                    tasks["vip"] = .paused
+                    onStep?("vip", .failed)
+                    TaskPauseStore.pause(
+                        account: account.id, slot: "vip", reason: "被 B 站风控拦截",
+                        until: Date().addingTimeInterval(7 * 86_400)
+                    )
+                    notes.append("大会员权益\(why)，已暂停 7 天（自动执行会跳过）")
+                case .failed(let why):
+                    tasks["vip"] = .executed
+                    onStep?("vip", .failed)
+                    notes.append("大会员权益失败" + (why.isEmpty ? "" : "：\(why)"))
+                }
             }
         } else {
             // 未启用只表示这次没跑，不标「不适用」。
@@ -355,13 +377,14 @@ struct BilibiliDriver: PlatformDriver {
             if progress?.shared == true {
                 onStep?("share", .done)
                 tasks["share"] = .finish
-            } else if !RunOrigin.isManual && BiliShareGuard.isPaused(account.id) {
+            } else if !RunOrigin.isManual,
+                      let pause = TaskPauseStore.entry(account: account.id, slot: "share") {
                 // 上次被 B 站风控拦了：暂停期内自动执行不再硬撞，免得账号标记更重。
                 // 用户自己点执行时照常试一次（与上游一致）。
-                // 这是「风控暂停」不是「不适用」：记 executed 照进分母，不标成 skip。
-                tasks["share"] = .executed
+                // 「风控暂停」不是「不适用」：记 paused，不占完成度分母，但任务行仍标暂停中。
+                tasks["share"] = .paused
                 onStep?("share", .failed)
-                notes.append("分享暂停中（B 站风控），约 \(BiliShareGuard.pausedDays(account.id)) 天后再试")
+                notes.append("分享暂停中（\(pause.reason)），\(TaskPauseStore.remainingText(untilMs: pause.until))")
             } else if let target {
                 onStep?("share", .running)
                 // 扫码登录的 buvid3 服务端没有设备档案，分享会直接 -403；先补一次，长期复用。
@@ -370,7 +393,7 @@ struct BilibiliDriver: PlatformDriver {
                 if outcome.ok {
                     tasks["share"] = .finish
                     onStep?("share", .done)
-                    BiliShareGuard.clearPause(account.id)
+                    TaskPauseStore.clear(account: account.id, slot: "share")
                     if outcome.alreadyShared { notes.append("B 站回「重复分享」，按今日已分享处理") }
                 } else if outcome.blocked {
                     // 「账号异常」有两种含义：真被风控，或今天其实已经分享过。
@@ -379,11 +402,11 @@ struct BilibiliDriver: PlatformDriver {
                     if after?.shared == true {
                         tasks["share"] = .finish
                         onStep?("share", .done)
-                        BiliShareGuard.clearPause(account.id)
+                        TaskPauseStore.clear(account: account.id, slot: "share")
                         notes.append("B 站回「账号异常」，但今日经验里分享已完成")
                     } else {
-                        // 风控拦截不是不适用：记 executed（今天没完成），照进分母。
-                        tasks["share"] = .executed
+                        // 风控拦截不是不适用：记 paused（暂停中，不占分母），并停 7 天。
+                        tasks["share"] = .paused
                         onStep?("share", .failed)
                         BiliShareGuard.pause(account.id)
                         notes.append("分享被 B 站风控拦截，已暂停 7 天（自动执行会跳过分享）")
@@ -468,7 +491,7 @@ struct BilibiliDriver: PlatformDriver {
 
     /// 整次执行算不算成功（纯逻辑，单测覆盖）：
     /// - 选中的槽里只要有一个 finish（含部分成功）就算成功；
-    /// - 没有 finish 但全是 skip（没开大会员 / 未启用）也不算失败；
+    /// - 没有 finish 但全是 skip / paused（不适用 / 风控暂停）也不算失败；
     /// - 有槽真失败（executed）且一个都没成 → 全失败，success=false。
     static func overallSuccess(tasks: [String: PlatformTaskState], options: Set<String>) -> Bool {
         let requested = options.compactMap { tasks[$0] }
@@ -544,12 +567,45 @@ struct BilibiliDriver: PlatformDriver {
         return .failed
     }
 
-    static func vipReceive(_ cookies: [String: String], csrf: String) async -> Bool {
+    enum VipOutcome: Equatable {
+        case ok
+        /// 被风控拦了（HTTP 403/412、code -403/-412 或文案带账号异常 / 风控）。
+        case blocked(String)
+        case failed(String)
+    }
+
+    /// 领大会员权益。以前只返回 Bool，把风控码吞成了普通失败，结果真机被风控拦了
+    /// 既看不出原因也没记暂停；现在把风控明确分出来。
+    static func vipReceive(_ cookies: [String: String], csrf: String) async -> VipOutcome {
         guard let response = try? await PlatformHTTP.postForm(
             vipReceive, form: ["type": "1", "csrf": csrf],
             cookies: cookies, headers: ["User-Agent": ua, "Referer": "https://www.bilibili.com/"]
-        ) else { return false }
-        return response.int("code") == 0
+        ) else { return .failed("网络异常") }
+        return vipOutcome(
+            status: response.status,
+            isJSON: response.json != nil,
+            code: response.int("code"),
+            message: response.string("message")
+        )
+    }
+
+    /// 大会员权益响应分类（纯逻辑，单测覆盖）：风控与普通失败分开。
+    static func vipOutcome(status: Int, isJSON: Bool, code: Int, message: String) -> VipOutcome {
+        if status == 403 || status == 412 {
+            return .blocked("被 B 站风控拦截（HTTP \(status)）")
+        }
+        guard isJSON else { return .failed("返回异常") }
+        switch code {
+        case 0:
+            return .ok
+        case -403, -412:
+            return .blocked("账号异常")
+        default:
+            if message.contains("账号异常") || message.contains("风控") {
+                return .blocked(message.isEmpty ? "账号异常" : message)
+            }
+            return .failed(message.isEmpty ? "code \(code)" : String(message.prefix(24)))
+        }
     }
 
     /// 返回 B 站原始 code：0 = 成功，-403 = 重复分享 / 风控拒绝（今天多半已经分享过）。

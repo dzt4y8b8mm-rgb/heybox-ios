@@ -1,7 +1,7 @@
 import Foundation
 
 /// 检查 GitHub Releases 上有没有新版本。
-/// 只读公开接口，一天最多自动查一次；手动点不受缓存限制。
+/// 只读公开接口；每次冷启动都查（自动提示只看是否跳过当前版本），设置页自动刷新仍用 24 小时缓存。
 enum UpdateChecker {
 
     enum Status {
@@ -104,12 +104,12 @@ enum UpdateChecker {
 
     // MARK: 打开 App 的更新提示
 
-    /// 打开 App 时调用：一天最多查一次（`checkIfStale` 的 24 小时缓存）。
+    /// 每次冷启动打开 App 调用一次：不看 24 小时缓存，直接查。
     /// 有新版本且不是用户跳过的那一版，就返回 Prompt 交给根视图弹窗；
-    /// 「稍后」什么都不记，明天缓存过期后再查时会再弹。
+    /// 「稍后」什么都不记，下次冷启动再查、再弹。
+    /// 从后台回到前台不算冷启动，不调用这里（所以不检测、不弹窗）。
     static func promptIfNeeded() async -> Prompt? {
-        guard let status = await checkIfStale() else { return nil }
-        guard case .newer(let version, let url, let ipa) = status else { return nil }
+        guard case .newer(let version, let url, let ipa) = await check() else { return nil }
         guard shouldPrompt(version: version, skipped: skippedVersion) else { return nil }
         return Prompt(version: version, pageURL: url, ipaURL: ipa)
     }

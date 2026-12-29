@@ -71,4 +71,20 @@ final class ProgressDenominatorTests: XCTestCase {
 
         XCTAssertEqual(p.done, p.total)
     }
+
+    func testPausedSlotLeavesDenominator() {
+        let r = record(["watch": "finish", "manga": "finish", "vip": "finish", "share": "paused"])
+        let p = r.progress(in: ["watch", "manga", "vip", "share"])
+
+        XCTAssertEqual(p.total, 3, "暂停中的分享不计入分母，2/4 应变成 3/3")
+        XCTAssertEqual(p.done, 3)
+    }
+
+    func testAllPausedDoesNotBecomeZeroSlots() {
+        let r = record(["share": "paused"])
+        let p = r.progress(in: ["share"])
+
+        XCTAssertEqual(p.total, 1, "全部暂停时保留原槽，避免 0/0")
+        XCTAssertEqual(p.done, 0)
+    }
 }

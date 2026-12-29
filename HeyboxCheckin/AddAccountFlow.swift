@@ -853,7 +853,7 @@ struct AddAccountLoginView: View {
         case (.mihoyo, .web):
             return "米哈游通行证官方页面，登录后自动读取凭据。能拿全 ltoken 与 cookie_token，游戏签到才能跑。页面不会记住登录状态，换号不会自动登进上一个。"
         case (.mihoyo, _):
-            return "用米游社 App 扫码，能跑社区打卡。游戏签到还需要 ltoken，扫完再来一次网页登录。"
+            return "用米游社 App 扫码，能跑原神酒馆打卡领米游币。游戏签到还需要 ltoken，扫完再来一次网页登录。"
         default:
             return ""
         }

@@ -199,7 +199,10 @@ enum QuickCheckin {
                 .filter { $0.value == PlatformTaskState.finish.rawValue }
                 .map(\.key)
         )
-        let options = wanted.subtracting(finished)
+        // 暂停中的槽（风控 / 人机验证）：快捷指令算自动执行，跳过不占 20 秒预算。
+        let paused = TaskPauseStore.pausedSlots(account: account, platform: account.platform)
+            .subtracting(finished)
+        let options = wanted.subtracting(finished).subtracting(paused)
         guard !options.isEmpty else { return nil }
         // 快捷指令每个账号只有 20 秒预算，不重试（重试策略在编排层，这里显式关掉）。
         let result = await platformWithTimeout {

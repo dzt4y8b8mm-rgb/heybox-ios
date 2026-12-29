@@ -408,8 +408,8 @@ struct PlatformDetailView: View {
     /// 今天的资格检测结果（会员 / 绑定）：不适用槽的行上写「不适用」，不进分母。
     @State private var eligibility = EligibilityReport()
     @State private var checkingEligibility = false
-    /// 需要用户手动处理的事项（槽 → 文案），如社区打卡要人机验证、风控拦截等。
-    /// 存在 `ManualActionStore` 里跨天保留，这里读出来在「每日任务」下方画小卡片。
+    /// 旧版「手动处理」事项（槽 → 文案）。0.28.1 起风控 / 人机验证统一走 `TaskPauseStore`，
+    /// 这里只兼容以前留下的旧记录。
     @State private var manualNotes: [String: String] = [:]
 
     private var platform: PlatformKind { account?.platform ?? .bilibili }
@@ -695,8 +695,31 @@ struct PlatformDetailView: View {
         return Set(record.tasks.filter { $0.value == PlatformTaskState.skip.rawValue }.keys)
     }
 
-    /// 分母只算启用中的任务：关掉的任务、今天不适用的任务都不参与完成度。
-    private var enabledSlots: Set<String> { slots.subtracting(notApplicableSlots) }
+    /// 今天记录里记成暂停（paused）的槽。
+    private var recordPausedSlots: Set<String> {
+        guard let record else { return [] }
+        return Set(record.tasks.filter { $0.value == PlatformTaskState.paused.rawValue }.keys)
+    }
+
+    /// 今天记录里已完成的槽（完成优先于暂停：手动重试成功后不再显示暂停）。
+    private var recordDoneSlots: Set<String> {
+        guard let record else { return [] }
+        return Set(record.tasks.filter { $0.value == PlatformTaskState.finish.rawValue }.keys)
+    }
+
+    /// 当前暂停中的槽：槽级暂停（B 站分享 7 天 / 大会员权益 7 天 / 库街区 / 米游社 / 起点风控到当天结束）
+    /// ＋ 账号级 RiskGuard 暂停时所有启用的槽；今天已完成的槽不算暂停。
+    private var pausedSlotsNow: Set<String> {
+        let paused = TaskPauseStore.pausedSlots(accountId: accountId, platform: platform)
+        return paused.union(recordPausedSlots).subtracting(recordDoneSlots).subtracting(notApplicableSlots)
+    }
+
+    /// 分母只算启用中的任务：关掉的任务、今天不适用、暂停中的任务都不参与完成度。
+    /// 全被暂停时保留原槽，避免出现 0/0。
+    private var enabledSlots: Set<String> {
+        let base = slots.subtracting(notApplicableSlots)
+        return TaskPauseStore.countableSlots(base, excluding: pausedSlotsNow)
+    }
 
     /// 分母按今天的记录算：没开通大会员、没绑角色这类跳过的项要剔掉。
     private var progressNow: (done: Int, total: Int) {
@@ -882,14 +905,15 @@ struct PlatformDetailView: View {
         // 服务端标的跳过那条，后面手动执行成了 finish 就恢复显示。
         let notApplicable = eligibility.notEligibleSlots.contains(slot)
             || (recordSkippedSlots.contains(slot) && !done)
-        // 风控暂停 7 天的任务（B 站分享）：暂停期间开关锁定置灰，不改写存着的开关值。
-        let sharePaused = platform == .bilibili && slot == "share" && BiliShareGuard.isPaused(account.id)
+        // 风控 / 人机验证暂停中的任务（B 站分享 / 大会员权益、库街区、米游社、起点、账号级暂停）：
+        // 暂停期间开关锁定置灰，不改写存着的开关值。
+        let paused = !notApplicable && pausedSlotsNow.contains(slot)
 
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(platform.taskTitles[slot] ?? slot)
                     .font(.subheadline)
-                    .foregroundStyle(enabled && !notApplicable ? .primary : .secondary)
+                    .foregroundStyle(enabled && !notApplicable && !paused ? .primary : .secondary)
 
                 if notApplicable, let note = notApplicableNote(slot) {
                     Text(note)
@@ -905,7 +929,7 @@ struct PlatformDetailView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.trailing, editable ? 6 : 0)
-            } else if sharePaused {
+            } else if paused {
                 Text("暂停中")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -923,8 +947,8 @@ struct PlatformDetailView: View {
                         .labelsHidden()
                         .tint(Color(.systemGray3))
                         .disabled(true)
-                } else if sharePaused {
-                    // 风控暂停期间一直置灰锁定（连开/关都不让改），暂停结束自动恢复；
+                } else if paused {
+                    // 风控 / 人机验证暂停期间一直置灰锁定（连开/关都不让改），暂停结束自动恢复；
                     // 存的开关值不动，所以恢复后还是原来的选择。
                     Toggle("", isOn: .constant(enabled))
                         .labelsHidden()
@@ -965,28 +989,50 @@ struct PlatformDetailView: View {
         let text: String
     }
 
-    /// 需要用户去官方 App 手动处理的事：账号级风控/人机验证暂停、B 站分享 7 天暂停、driver 带回来的槽级提示。
+    /// 需要用户去官方 App 手动处理的事：按暂停槽逐个出卡片，标题写清「哪个任务 · 什么原因」，
+    /// 不再只写「分享暂停中」这种笼统说法。旧版 `ManualActionStore` 里留下的槽级提示继续兼容显示。
     private func manualActionItems(_ account: PlatformAccount) -> [ManualCardItem] {
         var items: [ManualCardItem] = []
-        if RiskGuard.isPaused(account.id) {
-            let reason = RiskGuard.reason(account.id)
+        let paused = pausedSlotsNow
+        let accountReason = RiskGuard.reason(account.id)
+        for slot in account.platform.taskSlots where paused.contains(slot) && slots.contains(slot) {
+            let taskTitle = account.platform.taskTitles[slot] ?? slot
+            let entry = TaskPauseStore.entry(account: account.id, slot: slot)
+            let reason: String
+            if let entry {
+                reason = entry.reason
+            } else if RiskGuard.isPaused(account.id) {
+                reason = accountReason == .captcha ? "需要人机验证" : "被风控拦截"
+            } else {
+                reason = "被风控拦截"
+            }
+            let text: String
+            if let entry {
+                let recovery = TaskPauseStore.recoveryText(untilMs: entry.until)
+                if let guidance = entry.guidance, !guidance.isEmpty {
+                    text = "\(guidance)；\(recovery)"
+                } else {
+                    text = "暂停期间自动执行会跳过这一项，手动点「执行」仍可试一次；\(recovery)"
+                }
+            } else {
+                text = "今天不再自动重试，明天 0 点自动恢复；手动点「执行」仍可试一次。"
+            }
             items.append(ManualCardItem(
-                id: "risk",
-                title: reason == .captcha ? "需要人机验证" : "风控暂停中",
-                text: "去对应平台 App 手动签一次或过一次验证；今天不再自动重试，明天 0 点自动恢复。"
+                id: "pause-\(slot)",
+                title: "\(taskTitle) · \(reason)",
+                text: text
             ))
         }
-        if account.platform == .bilibili, slots.contains("share"), BiliShareGuard.isPaused(account.id) {
-            let days = BiliShareGuard.pausedDays(account.id)
-            let tail = days > 0 ? "约 \(days) 天后恢复" : "暂停期快结束了"
+        // 账号级暂停但没有任何可列出的启用槽：退回到不点名的原因卡，至少说清为什么今天不跑。
+        if RiskGuard.isPaused(account.id), items.isEmpty {
             items.append(ManualCardItem(
-                id: "share-paused",
-                title: "分享暂停中",
-                text: "被 B 站风控拦了，\(tail)；暂停期间自动执行会跳过分享。"
+                id: "risk",
+                title: accountReason == .captcha ? "需要人机验证" : "被风控拦截",
+                text: "今天不再自动重试，明天 0 点自动恢复；手动点「执行」仍可试一次。"
             ))
         }
         for slot in account.platform.taskSlots {
-            guard slots.contains(slot), let text = manualNotes[slot], !text.isEmpty else { continue }
+            guard slots.contains(slot), !paused.contains(slot), let text = manualNotes[slot], !text.isEmpty else { continue }
             items.append(ManualCardItem(
                 id: "slot-\(slot)",
                 title: account.platform.taskTitles[slot] ?? slot,
@@ -1058,9 +1104,9 @@ struct PlatformDetailView: View {
                     Text("扫码补 stoken").font(.subheadline)
                     Text(hasStoken
                          ? (hasLToken
-                            ? "社区打卡掉线就扫一次，会覆盖旧的 stoken，备注名不动"
+                            ? "原神酒馆打卡掉线就扫一次，会覆盖旧的 stoken，备注名不动"
                             : "现在缺 ltoken，扫完能换到就一起补；换不到要网页登录")
-                         : "当前没有 stoken，社区打卡跑不了，扫一次补上")
+                         : "当前没有 stoken，原神酒馆打卡跑不了，扫一次补上")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1105,6 +1151,7 @@ struct PlatformDetailView: View {
                 PlatformAccountStore.remove(stray.id)
                 PlatformTaskPrefs.remove(stray.id)
                 ManualActionStore.clearAll(account: stray.id)
+                TaskPauseStore.clearAll(account: stray.id)
             }
             message = "扫的是另一个米游社账号，和这个账号不一样，这次没改。要新增请回账号页点「+」。"
             noticeTitle = "这次没改动"
@@ -1204,10 +1251,21 @@ struct PlatformWeekStrip: View {
                 let key = PlatformRecordStore.todayKey(day)
                 let record = records.first { $0.account == account && $0.day == key }
                 let isToday = Calendar.current.isDateInToday(day)
-                // 今天「不适用」的槽不占格子；以前的日期照旧按记录里的 skip 算。
-                let daySlots = isToday
+                // 今天「不适用」的槽不占格子；今天暂停中的槽也不占格子（和今天页同口径）。
+                // 以前的日期照旧按记录里的 skip / paused 算。
+                var daySlots = isToday
                     ? slots.subtracting(DailyCache.platformEligibility(account)?.notEligibleSlots ?? [])
                     : slots
+                if isToday {
+                    let doneSlots = Set(
+                        (record?.tasks ?? [:])
+                            .filter { $0.value == PlatformTaskState.finish.rawValue }
+                            .map { $0.key }
+                    )
+                    let paused = TaskPauseStore.pausedSlots(accountId: account, platform: platform)
+                        .subtracting(doneSlots)
+                    daySlots = TaskPauseStore.countableSlots(daySlots, excluding: paused)
+                }
                 let p = record?.progress(in: daySlots) ?? (done: 0, total: daySlots.count)
                 let done = p.total > 0 && p.done >= p.total
 

@@ -292,7 +292,7 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("米游社 · \(account.display) 要补 stoken")
                         .font(.subheadline.weight(.semibold))
-                    Text("社区打卡已经掉线，游戏签到也受影响")
+                    Text("原神酒馆打卡已经掉线，游戏签到也受影响")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -368,16 +368,25 @@ struct TodayView: View {
     /// 关掉的槽不算；今天判定不适用（没开大会员、没绑角色）的槽也不占格子，
     /// 否则「明明全做完了还差一项」。
     private func platformProgress(_ account: PlatformAccount) -> (done: Int, total: Int) {
-        // 今天判定「不适用」的槽（没开会员 / 没绑角色）不占格子：不剔的话没开大会员的号永远差一项。
+        // 今天判定「不适用」的槽（没开会员 / 没绑角色）和暂停中的槽不占格子：
+        // 不剔的话没开大会员 / 风控暂停的号会永远差一项。
         let notEligible = state.platformEligibility[account.id]?.notEligibleSlots ?? []
-        let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+        let base = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
             .subtracting(notEligible)
-        guard let record = platformRecords[account.id] else {
-            return ((state.platformDone[account.id] ?? []).intersection(slots).count, slots.count)
+        let record = platformRecords[account.id]
+        var done = Set(
+            (record?.tasks ?? [:])
+                .filter { $0.value == PlatformTaskState.finish.rawValue }
+                .map { $0.key }
+        )
+        done.formUnion(state.platformDone[account.id] ?? [])
+        let paused = TaskPauseStore.pausedSlots(accountId: account.id, platform: account.platform)
+            .subtracting(done)
+        let slots = TaskPauseStore.countableSlots(base, excluding: paused)
+        guard let record else {
+            return (done.intersection(slots).count, slots.count)
         }
         let counted = record.countedSlots(slots)
-        var done = Set(record.tasks.filter { $0.value == PlatformTaskState.finish.rawValue }.keys)
-        done.formUnion(state.platformDone[account.id] ?? [])
         return (done.intersection(counted).count, counted.count)
     }
 
@@ -463,8 +472,11 @@ struct TodayView: View {
         let platformAccounts = PlatformAccountStore.enabled()
         for account in platformAccounts {
             let notEligible = state.platformEligibility[account.id]?.notEligibleSlots ?? []
+            let paused = TaskPauseStore.pausedSlots(accountId: account.id, platform: account.platform)
+                .subtracting(state.platformDone[account.id] ?? [])
             let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
                 .subtracting(notEligible)
+                .subtracting(paused)
             state.prepareSteps(account.id, slots: Array(slots))
         }
 

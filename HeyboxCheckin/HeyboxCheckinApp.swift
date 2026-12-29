@@ -170,6 +170,8 @@ struct RootView: View {
     @State private var offlineAlert = false
     /// 打开 App 查到的「有新版本」：根级弹三选项（下载到本地 / 跳过此版本 / 稍后）。
     @State private var updatePrompt: UpdateChecker.Prompt?
+    /// 本次冷启动是否已经查过更新：保证只查一次（从后台回前台不再查）。
+    @State private var didCheckUpdateOnLaunch = false
     /// 更新包下载完：弹分享面板交给 SideStore 安装。
     @State private var updateShare: ShareTarget?
     /// 更新包下载失败等报错：一律弹窗。
@@ -225,7 +227,7 @@ struct RootView: View {
             }
             Button("稍后", role: .cancel) {}
         } message: { prompt in
-            Text("当前版本 \(UpdateChecker.currentDisplay)。\n\n下载到本地：包存进本机，下完弹分享面板，选「SideStore」就能覆盖安装，账号和记录都保留。\n跳过此版本：这一版以后不再提示（设置里仍可手动检查）。\n稍后：明天打开 App 再提醒。")
+            Text("当前版本 \(UpdateChecker.currentDisplay)。\n\n下载到本地：包存进本机，下完弹分享面板，选「SideStore」就能覆盖安装，账号和记录都保留。\n跳过此版本：这一版以后不再提示（设置里仍可手动检查）。\n稍后：下次重新打开 App 再提醒。")
         }
         .sheet(item: $updateShare) { target in
             ShareSheet(items: [target.url])
@@ -254,17 +256,18 @@ struct RootView: View {
             }
             // 回前台也探一次：只有「在线 → 离线」的转变才会弹（配额在 OfflinePrompt 里）。
             checkNetwork(promptOnOffline: true)
-            // 回前台也补一次更新检查：24 小时缓存没过期就直接返回，不会重复弹。
-            checkUpdateOnLaunch()
+            // 更新提示只在冷启动查：从后台回到前台不算冷启动，这里不检测、不弹窗。
         }
     }
 
-    /// 每次启动/回前台都问一句有没有新版本：一天最多查一次（UpdateChecker 里 24 小时缓存），
-    /// 有新版且不是用户跳过的那一版，就在根级弹「下载到本地 / 跳过此版本 / 稍后」。
+    /// 每次冷启动问一句有没有新版本（每次重新打开 App 都查、都弹，除非用户选了「跳过此版本」），
+    /// 有新版就在根级弹「下载到本地 / 跳过此版本 / 稍后」。本次进程只查一次。
     private func checkUpdateOnLaunch() {
+        guard !didCheckUpdateOnLaunch else { return }
+        didCheckUpdateOnLaunch = true
         Task { @MainActor in
             guard let prompt = await UpdateChecker.promptIfNeeded() else { return }
-            LogStore.info("update", "启动检查到新版本 \(prompt.version)，当前 \(UpdateChecker.currentDisplay)，弹更新提示")
+            LogStore.info("update", "冷启动检查到新版本 \(prompt.version)，当前 \(UpdateChecker.currentDisplay)，弹更新提示")
             updatePrompt = prompt
         }
     }
@@ -322,7 +325,7 @@ struct RootView: View {
         // 进主界面就探一次网络：没网直接弹一句，别让用户点进执行才发现。
         // 免责声明与权限引导期间不探，避免两个弹窗叠在一起抢。
         checkNetwork(promptOnOffline: true)
-        // 打开 App 检查更新：一天最多一次，有新版本弹「下载到本地 / 跳过此版本 / 稍后」。
+        // 每次冷启动检查更新：有新版本弹「下载到本地 / 跳过此版本 / 稍后」。
         checkUpdateOnLaunch()
     }
 

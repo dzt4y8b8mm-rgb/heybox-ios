@@ -561,9 +561,20 @@ struct QidianDriver: PlatformDriver {
             if sign.risk {
                 onStep?("checkin", .failed)
                 LogStore.warn("qidian", "签到被风控拦截")
-                return PlatformRunResult.failure(
-                    "起点读书 签到被风控拦截：需要在起点 App 里手动过一次验证码",
-                    kind: .riskBlocked
+                TaskPauseStore.pauseUntilEndOfDay(
+                    account: account.id, slot: "checkin",
+                    reason: "被风控拦截",
+                    guidance: "需要在起点 App 里手动过一次验证码；手动点「执行」仍可试一次"
+                )
+                let message = "起点读书 签到被风控拦截：需要在起点 App 里手动过一次验证码"
+                // 保留 .paused 让详情页标「暂停中」、开关置灰、不与已完成混淆；errorKind 仍走 .riskBlocked
+                // 让 notePause 同时记 RiskGuard 账号级暂停。
+                return PlatformRunResult(
+                    success: false,
+                    summary: message,
+                    tasks: ["checkin": .paused],
+                    error: message,
+                    errorKind: .riskBlocked
                 )
             }
             if sign.result != 0 {
@@ -609,6 +620,7 @@ struct QidianDriver: PlatformDriver {
         if let fragments { rewards["fragments"] = fragments }
 
         onStep?("checkin", .done)
+        TaskPauseStore.clear(account: account.id, slot: "checkin")
         return PlatformRunResult(
             success: true,
             summary: bits.joined(separator: " · "),

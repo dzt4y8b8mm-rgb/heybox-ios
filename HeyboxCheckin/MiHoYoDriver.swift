@@ -388,7 +388,6 @@ struct MiHoYoDriver: PlatformDriver {
         var roles = 0
         var done = 0
         var rewards: [String: Int64] = [:]
-        var manual: [String: String] = [:]
 
         let games = Game.allCases.filter { options.contains($0.rawValue) }
         let hasLToken = !(cookies["ltoken"] ?? cookies["ltoken_v2"] ?? "").isEmpty
@@ -440,59 +439,71 @@ struct MiHoYoDriver: PlatformDriver {
         }
 
         if options.contains("bbs") {
-            onStep?("bbs", .running)
-            switch await Self.communitySignIn(cookies) {
-            case .success(let already, let points):
-                anySuccess = true
-                tasks["bbs"] = .finish
-                onStep?("bbs", .done)
-                // 这一项跑通了，之前记的「要补 stoken」就该撤掉，不要再提示。
-                MiHoYoStokenNeed.clear(account.id)
-                if points > 0 { rewards["coin"] = points }
-                if already {
-                    notes.append("社区打卡 今日已打卡")
-                } else if points > 0 {
-                    notes.append("社区打卡 成功（米游币 +\(points)）")
-                } else {
-                    notes.append("社区打卡 成功")
+            if !RunOrigin.isManual,
+               let pause = TaskPauseStore.entry(account: account.id, slot: "bbs") {
+                // 人机验证暂停中：自动执行跳过，手动点「执行」仍可试一次。
+                tasks["bbs"] = .paused
+                onStep?("bbs", .failed)
+                notes.append("原神酒馆打卡暂停中（\(pause.reason)），\(TaskPauseStore.remainingText(untilMs: pause.until))")
+            } else {
+                onStep?("bbs", .running)
+                switch await Self.communitySignIn(cookies) {
+                case .success(let already, let points):
+                    anySuccess = true
+                    tasks["bbs"] = .finish
+                    onStep?("bbs", .done)
+                    TaskPauseStore.clear(account: account.id, slot: "bbs")
+                    // 这一项跑通了，之前记的「要补 stoken」就该撤掉，不要再提示。
+                    MiHoYoStokenNeed.clear(account.id)
+                    if points > 0 { rewards["coin"] = points }
+                    if already {
+                        notes.append("原神酒馆打卡 今日已打卡")
+                    } else if points > 0 {
+                        notes.append("原神酒馆打卡 成功（米游币 +\(points)）")
+                    } else {
+                        notes.append("原神酒馆打卡 成功")
+                    }
+                case .needCredentials:
+                    tasks["bbs"] = .waiting
+                    onStep?("bbs", .failed)
+                    notes.append("原神酒馆打卡 需要扫码补 stoken")
+                    // 记下来，首页才能马上把「去扫码」的入口亮出来。
+                    MiHoYoStokenNeed.mark(account.id)
+                case .sessionExpired:
+                    tasks["bbs"] = .waiting
+                    onStep?("bbs", .failed)
+                    notes.append("原神酒馆打卡 凭据已失效，请重新登录")
+                case .needManual(let message):
+                    tasks["bbs"] = .paused
+                    onStep?("bbs", .failed)
+                    notes.append("原神酒馆打卡 失败：\(message)")
+                    // 人机验证按槽暂停到当天结束：自动跳过、开关置灰、不进分母，手动执行仍可试一次。
+                    TaskPauseStore.pauseUntilEndOfDay(
+                        account: account.id, slot: "bbs", reason: "需要人机验证",
+                        guidance: "\(message)；手动点「执行」仍可试一次"
+                    )
+                case .failed(let message):
+                    tasks["bbs"] = .executed
+                    onStep?("bbs", .failed)
+                    notes.append("原神酒馆打卡 失败：\(message)")
                 }
-            case .needCredentials:
-                tasks["bbs"] = .waiting
-                onStep?("bbs", .failed)
-                notes.append("社区打卡 需要扫码补 stoken")
-                // 记下来，首页才能马上把「去扫码」的入口亮出来。
-                MiHoYoStokenNeed.mark(account.id)
-            case .sessionExpired:
-                tasks["bbs"] = .waiting
-                onStep?("bbs", .failed)
-                notes.append("社区打卡 凭据已失效，请重新登录")
-            case .needManual(let message):
-                tasks["bbs"] = .executed
-                onStep?("bbs", .failed)
-                notes.append("社区打卡 失败：\(message)")
-                // 游戏照样签成功时整次仍是成功，不能靠失败分类提示；单独记下来给详情页小卡片。
-                manual["bbs"] = message
-            case .failed(let message):
-                tasks["bbs"] = .executed
-                onStep?("bbs", .failed)
-                notes.append("社区打卡 失败：\(message)")
             }
         }
 
-        // 全 skip（没绑角色 / 缺 ltoken）不是失败：保留 tasks 让分母把它们剔掉，别把整次记成失败。
-        let allSkipped = !tasks.isEmpty && tasks.values.allSatisfy { $0 == .skip }
-        if !anySuccess && !allSkipped {
+        // 全 skip（没绑角色 / 缺 ltoken）/ 全暂停都不是失败：保留 tasks 让分母把它们剔掉，别把整次记成失败。
+        let allUnavailable = !tasks.isEmpty && tasks.values.allSatisfy { $0 == .skip || $0 == .paused }
+        if !anySuccess && !allUnavailable {
             let message = notes.isEmpty ? "签到失败" : notes.joined(separator: "；")
-            guard !manual.isEmpty else { return .failure(message, kind: .unknown) }
-            // 有需要手动处理的事：保留 tasks / manualActions，别让详情页小卡片被失败分支吞掉。
-            return PlatformRunResult(
-                success: false,
-                summary: message,
-                tasks: tasks,
-                error: message,
-                errorKind: .unknown,
-                manualActions: manual
-            )
+            if tasks.values.contains(.paused) {
+                return PlatformRunResult(
+                    success: false,
+                    summary: message,
+                    tasks: tasks,
+                    error: message,
+                    errorKind: .unknown
+                )
+            }
+            return .failure(message, kind: .unknown)
         }
 
         var summary = notes.joined(separator: " · ")
@@ -506,8 +517,7 @@ struct MiHoYoDriver: PlatformDriver {
             summary: summary,
             tasks: tasks,
             rewards: rewards,
-            refreshedCookies: cookies == account.cookies ? nil : cookies,
-            manualActions: manual
+            refreshedCookies: cookies == account.cookies ? nil : cookies
         )
     }
 
@@ -563,7 +573,7 @@ struct MiHoYoDriver: PlatformDriver {
         /// `message.contains("失效")` 反推过期——网络错误的描述里也可能带「失效」两字，
         /// 所以断网会被判成登录过期。现在给一个独立情形，不再靠文案猜。
         case sessionExpired
-        /// 人机验证之类必须用户去官方 App 手动处理一次的情况（会进详情页小卡片）。
+        /// 人机验证：必须用户去官方 App 手动处理一次。按槽暂停到当天结束，详情页出暂停卡片。
         case needManual(String)
         case failed(String)
     }
@@ -606,7 +616,7 @@ struct MiHoYoDriver: PlatformDriver {
             return .sessionExpired
         default:
             let message = response.string("message")
-            return .failed(message.isEmpty ? "社区打卡失败（\(response.int("retcode"))）" : message)
+            return .failed(message.isEmpty ? "原神酒馆打卡失败（\(response.int("retcode"))）" : message)
         }
     }
 
@@ -785,7 +795,7 @@ enum MiHoYoStokenNeed {
             let cookies = MiHoYoDriver.normalize(merged.cookies)
             let hasLToken = !(cookies["ltoken"] ?? cookies["ltoken_v2"] ?? "").isEmpty
             let message = hasLToken
-                ? "已补上 stoken 和 ltoken，社区打卡和游戏签到都能跑了"
+                ? "已补上 stoken 和 ltoken，原神酒馆打卡和游戏签到都能跑了"
                 : "已补上 stoken；没换到 ltoken，游戏签到还得网页登录一次"
             LogStore.info("mihoyo", "补登录成功 \(LogStore.maskId(before.accountId)) 有 ltoken=\(hasLToken)")
             return (true, message)
@@ -796,6 +806,7 @@ enum MiHoYoStokenNeed {
             PlatformAccountStore.remove(stray.id)
             PlatformTaskPrefs.remove(stray.id)
             ManualActionStore.clearAll(account: stray.id)
+            TaskPauseStore.clearAll(account: stray.id)
         }
         LogStore.warn("mihoyo", "补登录扫到别的账号，撤掉 \(strays.count) 条临时记录")
         return (false, "扫的是另一个米游社账号，和这个号不一样，这次没改动。要新增账号请回账号页点「+」。")

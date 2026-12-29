@@ -192,9 +192,16 @@ struct KuroDriver: PlatformDriver {
         var goodsTotal = Int64(0)
         var anySuccess = false
         var networkError = false
-        var manual: [String: String] = [:]
 
         for game in picked {
+            // 上次这个游戏人机验证 / 风控暂停了：自动执行跳过，手动点「执行」仍可试一次。
+            if !RunOrigin.isManual,
+               let pause = TaskPauseStore.entry(account: account.id, slot: game.slot) {
+                tasks[game.slot] = .paused
+                onStep?(game.slot, .failed)
+                notes.append("\(game.label) 暂停中（\(pause.reason)），\(TaskPauseStore.remainingText(untilMs: pause.until))")
+                continue
+            }
             onStep?(game.slot, .running)
             do {
                 switch try await Self.signGame(
@@ -207,6 +214,7 @@ struct KuroDriver: PlatformDriver {
                 case .done(let already, let summary, let goods, let label):
                     tasks[game.slot] = .finish
                     onStep?(game.slot, .done)
+                    TaskPauseStore.clear(account: account.id, slot: game.slot)
                     signed += 1
                     anySuccess = true
                     notes.append(summary)
@@ -224,15 +232,21 @@ struct KuroDriver: PlatformDriver {
             } catch KuroError.sessionExpired {
                 return .failure("登录已过期，请重新登录库街区", kind: .sessionExpired)
             } catch let error as KuroError {
-                tasks[game.slot] = .executed
                 onStep?(game.slot, .failed)
                 let text = error.errorDescription ?? "\(game.label) 失败"
                 notes.append(text)
-                // 人机验证 / 风控要用户去官方 App 手动处理一次：另一个游戏签成功时整次仍是成功，
-                // 单靠失败分类会丢，所以记进 manualActions 给详情页小卡片。
+                // 人机验证 / 风控：按槽记暂停到当天结束（自动执行跳过、开关置灰、不进分母），
+                // 不再写旧的手动处理卡片——和 B 站 / 米游社统一口径。
                 let kind = Self.failureKind(error)
                 if kind == .captcha || kind == .riskBlocked {
-                    manual[game.slot] = text
+                    tasks[game.slot] = .paused
+                    TaskPauseStore.pauseUntilEndOfDay(
+                        account: account.id, slot: game.slot,
+                        reason: kind == .captcha ? "需要人机验证" : "被风控拦截",
+                        guidance: "\(text)；手动点「执行」仍可试一次"
+                    )
+                } else {
+                    tasks[game.slot] = .executed
                 }
             } catch {
                 networkError = true
@@ -244,31 +258,31 @@ struct KuroDriver: PlatformDriver {
 
         if signed > 0 { rewards["signed"] = Int64(signed) }
         if goodsTotal > 0 { rewards["goods"] = goodsTotal }
-        // 全 skip（选中的游戏都没绑角色）不是失败：保留 tasks 让分母剔掉，别记成失败。
-        let allSkipped = !tasks.isEmpty && tasks.values.allSatisfy { $0 == .skip }
-        guard anySuccess || allSkipped else {
+        // 全 skip（没绑角色）/ 全暂停都不是失败：保留 tasks 让分母剔掉，别记成失败。
+        let allUnavailable = !tasks.isEmpty && tasks.values.allSatisfy { $0 == .skip || $0 == .paused }
+        guard anySuccess || allUnavailable else {
             if networkError {
                 return .failure("签到失败：网络异常，连不上库街区", kind: .network)
             }
             let message = notes.isEmpty ? "签到失败" : notes.joined(separator: " · ")
-            guard !manual.isEmpty else { return .failure(message, kind: .unknown) }
-            // 有需要手动处理的事：保留 tasks / manualActions，别让失败分支把小卡片吞掉。
-            return PlatformRunResult(
-                success: false,
-                summary: message,
-                tasks: tasks,
-                error: message,
-                errorKind: .unknown,
-                manualActions: manual
-            )
+            // 有槽暂停时保留 tasks，别让失败分支把暂停状态吞掉。
+            if tasks.values.contains(.paused) {
+                return PlatformRunResult(
+                    success: false,
+                    summary: message,
+                    tasks: tasks,
+                    error: message,
+                    errorKind: .unknown
+                )
+            }
+            return .failure(message, kind: .unknown)
         }
         return PlatformRunResult(
             success: true,
             summary: notes.joined(separator: " · "),
             tasks: tasks,
             rewards: rewards,
-            labels: labels,
-            manualActions: manual
+            labels: labels
         )
     }
 

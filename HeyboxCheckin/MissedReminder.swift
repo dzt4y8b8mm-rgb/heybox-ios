@@ -77,13 +77,24 @@ enum MissedReminder {
         }
 
         for account in PlatformAccountStore.enabled() {
-            // 分母剔除今天「不适用」的槽（资格检测判的 + 记录里跳过的），否则永远提示差一项。
+            // 分母剔除今天「不适用」的槽（资格检测判的 + 记录里跳过的）和暂停中的槽，
+            // 否则永远提示差一项。
             let notEligible = DailyCache.platformEligibility(account.id)?.notEligibleSlots ?? []
-            let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
-                .subtracting(notEligible)
+            let today = PlatformRecordStore.today(account: account.id)
+            let doneSlots = Set(
+                (today?.tasks ?? [:])
+                    .filter { $0.value == PlatformTaskState.finish.rawValue }
+                    .map { $0.key }
+            )
+            let paused = TaskPauseStore.pausedSlots(accountId: account.id, platform: account.platform)
+                .subtracting(doneSlots)
+            let slots = TaskPauseStore.countableSlots(
+                PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+                    .subtracting(notEligible),
+                excluding: paused
+            )
             guard !slots.isEmpty else { continue }
-            let p = PlatformRecordStore.today(account: account.id)?.progress(in: slots)
-                ?? (done: 0, total: slots.count)
+            let p = today?.progress(in: slots) ?? (done: 0, total: slots.count)
             if p.done < p.total {
                 let label = "\(account.platform.label)｜\(account.display)"
                 let detail = p.done == 0 ? "今天还没执行" : "还差 \(p.total - p.done) 项"

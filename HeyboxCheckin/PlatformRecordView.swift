@@ -100,10 +100,19 @@ struct PlatformRecordView: View {
     }
 
     private var todayStat: String {
-        // 今天「不适用」的槽（没开会员 / 没绑角色）不占分母，和今天页口径一致。
-        let todaySlots = slots.subtracting(DailyCache.platformEligibility(accountId)?.notEligibleSlots ?? [])
-        let p = PlatformRecordStore.today(account: accountId)?.progress(in: todaySlots)
-            ?? (done: 0, total: todaySlots.count)
+        // 今天「不适用」的槽（没开会员 / 没绑角色）和暂停中的槽都不占分母，和今天页口径一致。
+        let base = slots.subtracting(DailyCache.platformEligibility(accountId)?.notEligibleSlots ?? [])
+        let today = PlatformRecordStore.today(account: accountId)
+        let doneSlots = Set(
+            (today?.tasks ?? [:])
+                .filter { $0.value == PlatformTaskState.finish.rawValue }
+                .map { $0.key }
+        )
+        let paused: Set<String> = account.map {
+            TaskPauseStore.pausedSlots(accountId: $0.id, platform: $0.platform).subtracting(doneSlots)
+        } ?? []
+        let todaySlots = TaskPauseStore.countableSlots(base, excluding: paused)
+        let p = today?.progress(in: todaySlots) ?? (done: 0, total: todaySlots.count)
         return "\(p.done)/\(p.total)"
     }
 

@@ -93,10 +93,18 @@ enum PlatformCheckinService {
                     .filter { $0.value == PlatformTaskState.finish.rawValue }
                     .map(\.key)
             )
-            let options = wanted.subtracting(finished)
+            // 风控 / 人机验证暂停中的槽：自动执行跳过（暂停期过了自动恢复；手动执行仍可试一次）。
+            let paused = TaskPauseStore.pausedSlots(account: account, platform: account.platform)
+                .subtracting(finished)
+            let options = wanted.subtracting(finished).subtracting(paused)
             if options.isEmpty {
-                LogStore.info("平台", "跳过 \(account.platform.label)｜\(LogStore.maskId(account.accountId))：今日已完成")
-                lines.append("\(account.platform.label)｜\(LogStore.maskId(account.accountId))：今日已完成，跳过")
+                if wanted.subtracting(finished).isEmpty {
+                    LogStore.info("平台", "跳过 \(account.platform.label)｜\(LogStore.maskId(account.accountId))：今日已完成")
+                    lines.append("\(account.platform.label)｜\(LogStore.maskId(account.accountId))：今日已完成，跳过")
+                } else {
+                    LogStore.info("平台", "跳过 \(account.platform.label)｜\(LogStore.maskId(account.accountId))：任务暂停中")
+                    lines.append("\(account.platform.label)｜\(LogStore.maskId(account.accountId))：有暂停中的任务，本次跳过")
+                }
                 onAccountEnd?(account.id)
                 continue
             }
@@ -137,6 +145,7 @@ enum PlatformCheckinService {
             if !result.skipped {
                 PlatformRecordStore.merge(result, account: account.id)
                 ManualActionStore.merge(account: account.id, result: result)
+                TaskPauseStore.reconcile(account: account.id, result: result)
             }
             Self.notePause(result: result, account: account, onNeedsManual: onNeedsManual)
             let ms = Int(Date().timeIntervalSince(started) * 1000)
@@ -247,6 +256,7 @@ enum PlatformCheckinService {
         }
         PlatformRecordStore.merge(result, account: account.id)
         ManualActionStore.merge(account: account.id, result: result)
+        TaskPauseStore.reconcile(account: account.id, result: result)
         Self.notePause(result: result, account: account)
         let ms = Int(Date().timeIntervalSince(started) * 1000)
         LogStore.info("平台", "结束 \(account.platform.label)｜\(LogStore.maskId(account.accountId)) \(ms)ms success=\(result.success) tasks=\(Self.describe(result.tasks)) 摘要=\(result.summary.replacingOccurrences(of: "\n", with: " / "))")

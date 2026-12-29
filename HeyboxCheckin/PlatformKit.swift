@@ -149,7 +149,7 @@ enum PlatformKind: String, Codable, CaseIterable, Identifiable {
             return ["watch": "观看视频", "manga": "漫画签到", "vip": "大会员权益", "share": "分享视频"]
         case .mihoyo:
             return [
-                "bbs": "社区打卡", "genshin": "原神", "hkrpg": "崩铁",
+                "bbs": "原神酒馆打卡领米游币", "genshin": "原神", "hkrpg": "崩铁",
                 "zzz": "绝区零", "bh3": "崩坏3", "hyg": "星布谷地"
             ]
         case .kuro:
@@ -396,6 +396,9 @@ enum PlatformTaskState: String, Codable {
     /// 这一项今天跑不了（没开通大会员、没绑角色、任务被默认关掉）。
     /// 不算失败，也不该算进完成度的分母。
     case skip
+    /// 风控 / 人机验证暂停中：自动执行跳过，详情页开关置灰，完成度分母剔除。
+    /// 与 `.skip` 不同，`skip` 只表示资格不适用；暂停是临时状态，手动执行仍可试一次。
+    case paused
 
     var isDone: Bool { self == .finish }
 }
@@ -773,9 +776,16 @@ struct PlatformDailyRecord: Codable, Identifiable {
         tasks[slot] == PlatformTaskState.skip.rawValue
     }
 
-    /// 真正计入分母的槽：启用且今天没有标记跳过。
+    /// 风控 / 人机验证暂停中的槽，和跳过一样不占分母。
+    func isPaused(_ slot: String) -> Bool {
+        tasks[slot] == PlatformTaskState.paused.rawValue
+    }
+
+    /// 真正计入分母的槽：启用，且今天没有标记跳过或暂停。
+    /// 全被暂停时保留原槽，避免显示 0/0。
     func countedSlots(_ slots: Set<String>) -> Set<String> {
-        Set(slots.filter { !isSkipped($0) })
+        let applicable = Set(slots.filter { !isSkipped($0) })
+        return TaskPauseStore.countableSlots(applicable, excluding: Set(applicable.filter { isPaused($0) }))
     }
 
     /// 今日进度（分子/分母）。分母已经剔掉跳过的项。
@@ -846,6 +856,11 @@ enum PlatformRecordStore {
             for (slot, state) in result.tasks where state == .skip {
                 if record.tasks[slot] != PlatformTaskState.finish.rawValue {
                     record.tasks[slot] = PlatformTaskState.skip.rawValue
+                }
+            }
+            for (slot, state) in result.tasks where state == .paused {
+                if record.tasks[slot] != PlatformTaskState.finish.rawValue {
+                    record.tasks[slot] = PlatformTaskState.paused.rawValue
                 }
             }
             for (slot, state) in result.tasks where state == .executed {
@@ -958,7 +973,8 @@ enum ManualActionStore {
             var map = load(account)
             for (slot, state) in result.tasks {
                 switch state {
-                case .finish, .skip, .waiting:
+                case .finish, .skip, .waiting, .paused:
+                    // 暂停说明已经由 TaskPauseStore 的暂停卡片接管，手动处理卡片让位，避免同一件事写两遍。
                     map.removeValue(forKey: slot)
                 case .executed:
                     break

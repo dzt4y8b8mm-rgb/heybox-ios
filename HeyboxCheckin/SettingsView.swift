@@ -42,7 +42,7 @@ struct SettingsView: View {
                 reminderEnabled = MissedReminder.enabled
                 reminderTime = MissedReminder.timeDate
                 liveActivityEnabled = MissedActivityController.enabled
-                // 一天最多查一次；有新版本就把状态亮出来，不弹窗。
+                // 自动刷新沿用 24 小时缓存；有新版本就把状态亮出来，不弹窗。
                 Task { await runUpdateCheck(manual: false) }
             }
             .alert("发现新版本", isPresented: $showUpdateAlert) {
@@ -255,7 +255,7 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
         } footer: {
-            Text("打开 App 自动查最新版（一天最多一次），有新版本会弹窗；点这行随时再查。")
+            Text("每次重新打开 App 自动查最新版，有新版本会弹窗；点这行随时再查。")
         }
     }
 

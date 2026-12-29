@@ -15,7 +15,8 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 | `Checkin.swift` | 签到状态查询、签到提交、分享任务 |
 | `BilibiliDriver.swift` | B 站扫码 / 网页登录、任务执行、结果对账 |
 | `BilibiliGaia.swift` | B 站设备档案上报（`ExClimbWuzhi`）的 payload，分享前补档案用 |
-| `BiliShareGuard.swift` | B 站分享风控的本地记账（暂停 7 天）与「手动 / 自动」执行标记 |
+| `BiliShareGuard.swift` | B 站分享风控的本地记账（暂停 7 天，兼容旧键）与「手动 / 自动」执行标记 |
+| `TaskPauseStore.swift` | 槽级风控 / 人机验证暂停（按账号 + slot 存到期时间、原因、做法提示），含账号级 `RiskGuard` 合并口径与分母剔除工具 |
 | `KuroDriver.swift` | 库街区：月度签到（鸣潮 / 战双）、角色绑定检测、登录态探测 |
 | `KuroWebLogin.swift` | 库街区网页登录：桌面 UA + 读 `localStorage.auth_token`，脚本与上游一致 |
 | `TiebaDriver.swift` | 百度贴吧：`tbs` 探活、关注列表分页、逐吧签到（MD5 签名）、关注贴吧卡片 |
@@ -31,7 +32,7 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 | `ZaimanhuaDriver.swift` | 再漫画：`lginfo` / `addinfo` / `token` 三种 Cookie 解 JWT、`task/sign_in` 签到、`task/list` + `task/get_reward` 领签到积分 |
 | `OppoDriver.swift` | OPPO商城：`isLogin` 登录态三态、`advert/300003` → 活动页 `window.__DSL__` 解析签到组件 activityId、`cumulativeSignIn/signIn` 签到 + `getSignInDetail` / `drawCumulativeAward` 领累计奖、`infoDetail` 积分余额 |
 | `AddAccountFlow.swift` | 添加账号两级流程：平台 → 登录方式 → 独立登录页（短信 / 扫码 / 网页） |
-| `MiHoYoDriver.swift` | 米游社扫码 / stoken 换 ltoken / 社区打卡 / 四游戏签到 / 角色绑定检测 / DS 签名 |
+| `MiHoYoDriver.swift` | 米游社扫码 / stoken 换 ltoken / 原神酒馆打卡领米游币 / 四游戏签到 / 角色绑定检测 / DS 签名 |
 | `WebLoginSheet.swift` | 通用网页登录：WKWebView + 每秒读 cookie，凑齐凭据自动回写；另带「粘贴 Cookie」兜底 |
 | `PlatformKit.swift` | 平台抽象、账号存储、HTTP 层（超时 / 日志 / 脱敏） |
 | `SlotEligibility.swift` | 槽资格检测的三态模型（有资格 / 不适用+原因 / 未知）、一次检测的报告与卡片行、`PlatformKind.hasEligibilityCheck` |
@@ -256,10 +257,10 @@ WorkBuddy 是这批的第三个平台，登录方式和其它所有平台都不�
 ### 13.59 打开 App 更新提示（0.26.0）：每天最多一次，三选项
 
 - **数据**：`UpdateChecker.Prompt`（`version` / `pageURL` / `ipaURL`，Codable）。`check()` 查到新版把 Prompt 存进 `update-newer`（`cachedNewer` 读，getter 用 `isNewer(version, currentVersion)` 兜底，装上新版后自动作废）；查到最新就清掉这条。跳过版本记在 `update-skipped-version`（`skippedVersion` / `skip(version:)`，存的是归一化后的版本号）。
-- **该不该弹**：`promptIfNeeded()` = `checkIfStale()`（24 小时缓存，今天查过就 nil）→ 只在 `.newer` 时 → `shouldPrompt(version:skipped:)`（归一化后相同才不弹，更新的版本照样提示）。失败静默，不弹。
-- **谁触发**：`RootView.bootstrap()`（启动 / 引导走完）和 `scenePhase == .active`（回前台）都调 `checkUpdateOnLaunch()`；24 小时缓存没过期时什么都不做。
+- **该不该弹**：0.28.1 起 `promptIfNeeded()` 直接 `await check()`（不看 24 小时缓存，每次冷启动都查）→ 只在 `.newer` 时 → `shouldPrompt(version:skipped:)`（归一化后相同才不弹，更新的版本照样提示）。失败静默，不弹；`checkIfStale()` 留给设置页自动刷新。
+- **谁触发**：`RootView.bootstrap()`（冷启动 / 引导走完）调 `checkUpdateOnLaunch()`，`didCheckUpdateOnLaunch` 保证每次进程只查一次；`scenePhase == .active` 不再调（从后台回来不算冷启动，不检测、不弹窗）。
 - **根级弹窗**：挂在 `mainTabs` 上的 `.alert("发现新版本 x", isPresented:presenting:)`（与断网的 `.offlineAlert` 不是同一个视图节点，不抢）。三个按钮——**下载到本地**：`DownloadCenter.shared.download` 下进 `Documents/Downloads`，完成弹 `ShareSheet`（`updateShare`）交给 SideStore；正在下别的包用 `errorAlert` 说明；Release 没有 IPA 资产直接 `UIApplication.shared.open(pageURL)`。**跳过此版本**：`UpdateChecker.skip(version:)`，这一版以后不弹。**稍后**（`.cancel`）：什么都不记，缓存过期后明天再弹。
-- **设置页衔接**：`runUpdateCheck(manual: false)` 在 `checkIfStale()` 返回 nil（今天启动时已查过）时用 `cachedNewer` 把「有新版本」亮出来，不再打网络；手动点「检查更新」不受跳过影响，照样弹。
+- **设置页衔接**：`runUpdateCheck(manual: false)` 仍走 `checkIfStale()`，返回 nil（24 小时内查过）时用 `cachedNewer` 把「有新版本」亮出来，不再打网络；手动点「检查更新」不受跳过影响，照样弹。
 - **测试**：`VersionTests` 加 `shouldPrompt`（没跳 / 空串 / 同一版 / 带 v 前缀 / 更新版本 / 旧版本）与 `skippedVersion` 归一化存取。
 
 ### 13.60 OPPO商城：福利专区找活动、解析页面 DSL 再签到（0.27.0）
@@ -277,7 +278,7 @@ OPPO商城是上游 `81e1e548`（2026-12-29「接入 OPPO商城」）新接的�
 - **摘要**：`OPPO商城 签到成功 · +5 积分 · 累计 12 天 · 积分余额 268`（已签写「今日已签到」，领奖追记「· 领取 包邮券」）；当天记录 `rewards`：`signed=1`、`points`（>0）、`days`（>0）。累计奖与余额读不到不影响签到结论。
 - **失败分类**：HTTP 401/403、`code 403`、失效文案判 `sessionExpired`（OPPO 商城的 403 是 isLogin 回「未登录」，不是风控）；429 判 `rateLimited`；5xx 判 `serverChanged`；断网判 `network`；其余判 `unknown`。
 - **只做一槽**：每日签到 + 累计奖随签到一起领。福利专区里的任务中心、抽奖、浏览商品不做。无会员 / 绑定门槛，不接资格检测（`hasEligibilityCheck` 为 false）。
-- **注意**：上游自述「2026-12-28 按公开协议整理，尚未用真实账号验证」，本 App 同样**未真机验证**；首跑以日志里的 `code` / `message` 为准，跑不通按日志改协议。测试见 `OppoContractTests`（信封 JSON/XML、活动发现、DSL 括号配平、签到组件候选、累计奖命中、摘要、渠道 Cookie、失败分类、平台接线）。
+- **注意**：上游自述「2026-12-28 按公开协议整理，尚未用真实账号验证」；本 App 0.28.0 上真机测试，2026-12-29 用户确认「完整可用，结案」。测试见 `OppoContractTests`（信封 JSON/XML、活动发现、DSL 括号配平、签到组件候选、累计奖命中、摘要、渠道 Cookie、失败分类、平台接线）。
 
 ### 13.61 0.27.1 审查批次：skip 语义拆分、失败口径与日志统一脱敏
 
@@ -304,6 +305,18 @@ OPPO商城是上游 `81e1e548`（2026-12-29「接入 OPPO商城」）新接的�
 - **四页大标题统一**：`TodayView` / `RecordView` 去掉自定义 `Text("今天")` / `Text("记录")` 大标题与 `.toolbar(.hidden, for: .navigationBar)`，改挂 `.navigationTitle("今天")` / `.navigationTitle("记录")`（默认 large，与 `AccountView` / `SettingsView` 一致，上滑收缩成导航栏标题）；今天页顶部保留日期行小字。
 - **测试**：新增 `ManualActionTests`（`ManualActionStore.merge` 的 finish/skip/waiting 清槽、executed 保留、空文案不覆盖、失败结果照存、`clearAll` 只清指定账号）。
 - **未真机验证**：OPPO商城沿用 0.27.0 挂账；本版展示改动待用户真机验收。
+
+### 13.63 0.28.1 真机打回：风控暂停全平台同口径、暂停卡写清任务名、更新提示改每次冷启动
+
+- **B 站大会员权益能认出风控**：`BilibiliDriver.vipReceive` 由 `Bool` 改为 `VipOutcome`（`.ok` / `.blocked` / `.failed`），HTTP 403/412、code -403/-412、文案带「账号异常 / 风控」判 `.blocked`，不再吞成普通失败；`.blocked` 时 `tasks["vip"] = .paused` + `TaskPauseStore.pause(... until: +7 天, reason: "被 B 站风控拦截")`，自动执行跳过、开关置灰、分母剔除，手动执行仍可试一次。B 站分享也改记 `.paused`（旧键 `bili.share.blocked.<id>` 仍兼容），`overallSuccess` 把 `.paused` 视作非失败（和 `.skip` 一样）。
+- **统一 `TaskPauseStore`（新文件）**：`task.pause.<accountId>` 存 `[slot: TaskPause(until, reason, guidance)]`；`pausedSlots(accountId:platform:)` = 槽级暂停 + `BiliShareGuard` 兼容项 + 账号级 `RiskGuard` 暂停时所有启用槽。`countedSlots` / `PlatformDailyRecord.countedSlots` 都剔除暂停槽（全暂停时保留原槽避免 0/0）；`PlatformCheckinService.runAll` / `QuickCheckin` 自动路径减暂停槽；`reconcile` 在完成 / 不适用时清暂停，删除账号清全量。
+- **全平台接入**：库街区 `KuroError` 的 `.captcha` / `.riskBlocked`、米游社 `BbsOutcome.needManual`、百度网盘三槽 `PanError.risk`、起点读书 `sign.risk`、B 站 `vip` / `share` 都写 `TaskPauseStore` 并把槽记 `.paused`（不再用旧 `ManualActionStore` 新写）；其它驱动返回 `.riskBlocked` / `.captcha` 的仍由 `RiskGuard` 账号级暂停统一覆盖全部启用槽。`PlatformTaskState` 新增 `.paused`，`PlatformRecordStore.merge` 写入非完成槽的 `.paused`。
+- **分母全入口统一剔除 paused**：`TodayView.platformProgress` / `prepareSteps`、`PlatformDetailView.enabledSlots`、`PlatformRecordView.todayStat`、`PlatformWeekStrip`（只今天那格）、`RecordView.platformSubtitle`、`ReminderScheduler.completedTodayLocally`、`MissedReminder.check`、`QuickCheckin.runPlatform`、`PlatformCheckinService.runAll` 的 `wanted`；记录内部 `PlatformDailyRecord.countedSlots` 兜底。
+- **详情页暂停行与小卡片**：`PlatformDetailView` 用 `pausedSlotsNow`（槽级 + 记录 paused − 已完成）统一判定；命中行标「暂停中」、开关 `constant(enabled)` + 灰 + disabled。`manualActionItems` 按槽生成卡片，标题「任务名 · 原因」（如「分享 · 被 B 站风控拦截」「大会员权益 · 被 B 站风控拦截」「原神酒馆打卡领米游币 · 需要人机验证」），说明按 `guidance` 或默认「自动跳过 / 手动可试 / 恢复时间」；删掉旧「分享暂停中」笼统卡，旧 `ManualActionStore` 仍兼容显示但 `.paused` 会清掉旧条目。
+- **米游社任务名**：`PlatformKind.mihoyo.taskTitles["bbs"]` 从「社区打卡」改为「原神酒馆打卡领米游币」；相关扫码 / 补登录 / 今日页 / 驱动摘要文案同步。
+- **更新提示改每次冷启动**：`UpdateChecker.promptIfNeeded()` 每次直接 `check()`（不再用 24 小时缓存），仍按 `shouldPrompt(version:skipped:)` 排除「跳过此版本」；`RootView` 用 `didCheckUpdateOnLaunch` 保证每进程只查一次，`scenePhase == .active` 不再调用（回前台不检测不弹窗）；弹窗「稍后」改「下次重新打开 App 再提醒」。设置页自动刷新仍用 `checkIfStale` + `cachedNewer`。
+- **测试**：新增 `TaskPauseTests`（暂停分母、全暂停不为 0/0、存取与过期、旧分享键兼容、RiskGuard 覆盖启用槽、reconcile 清完成保暂停、恢复文案、countableSlots 兜底）；`ProgressDenominatorTests`、`ReviewFixTests`、`ManualActionTests` 补 `.paused` 用例。
+- **文档**：README 平台表 / 功能列表 / 已知限制（OPPO商城 2026-12-29 真机结案）、`DESIGN.md` 页面结构、`docs/IMPLEMENTATION.md` 13.59 / 13.60 / 新增 13.63、`CHANGELOG.md`；`project.yml` 0.28.1 (126)。
 
 ### 13.6 失败分类（FailureKind）：一种失败一种下一步
 

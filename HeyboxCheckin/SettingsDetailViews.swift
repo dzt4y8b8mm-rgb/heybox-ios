@@ -41,7 +41,7 @@ struct HelpDetailView: View {
 
     private var updateSection: some View {
         Section {
-            Text("从 GitHub Releases 查最新版本。打开 App 自动查一次，一天最多一次：有新版本会弹窗，三个选项——下载到本地 / 跳过此版本 / 稍后。选「跳过此版本」这一版以后不再弹；「稍后」明天打开 App 再提醒。点设置里的「检查更新」随时都能再查一遍。\n\n有新版本就下载到本机，再从分享面板交给 SideStore 安装，账号和记录都保留。如果这个版本的包之前已经下过，点「检查更新」会先问你要不要直接分享给 SideStore，不用再下一次。")
+            Text("从 GitHub Releases 查最新版本。每次重新打开 App 都会自动查一次（从后台切回来不算）：有新版本会弹窗，三个选项——下载到本地 / 跳过此版本 / 稍后。选「跳过此版本」这一版以后不再弹；「稍后」下次重新打开 App 再提醒。点设置里的「检查更新」随时都能再查一遍。\n\n有新版本就下载到本机，再从分享面板交给 SideStore 安装，账号和记录都保留。如果这个版本的包之前已经下过，点「检查更新」会先问你要不要直接分享给 SideStore，不用再下一次。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         } header: {

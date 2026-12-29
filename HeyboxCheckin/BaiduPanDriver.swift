@@ -644,12 +644,22 @@ struct BaiduPanDriver: PlatformDriver {
                 onStep?("growth", .skipped)
             }
         } catch {
-            if Self.failureKind(error) == .sessionExpired {
+            let kind = Self.failureKind(error)
+            if kind == .sessionExpired {
                 onStep?("growth", .failed)
                 return Self.sessionExpired()
             }
-            if Self.failureKind(error) == .network { networkIncomplete = true }
-            tasks["growth"] = .executed
+            if kind == .network { networkIncomplete = true }
+            if kind == .riskBlocked || kind == .captcha {
+                tasks["growth"] = .paused
+                TaskPauseStore.pauseUntilEndOfDay(
+                    account: account.id, slot: "growth",
+                    reason: kind == .captcha ? "需要人机验证" : "被风控拦截",
+                    guidance: "\(error.localizedDescription)；手动点「执行」仍可试一次"
+                )
+            } else {
+                tasks["growth"] = .executed
+            }
             lastError = error.localizedDescription
             onStep?("growth", .failed)
         }
@@ -700,12 +710,22 @@ struct BaiduPanDriver: PlatformDriver {
                 onStep?("answer", .skipped)
             }
         } catch {
-            if Self.failureKind(error) == .sessionExpired {
+            let kind = Self.failureKind(error)
+            if kind == .sessionExpired {
                 onStep?("answer", .failed)
                 return Self.sessionExpired()
             }
-            if Self.failureKind(error) == .network { networkIncomplete = true }
-            tasks["answer"] = .executed
+            if kind == .network { networkIncomplete = true }
+            if kind == .riskBlocked || kind == .captcha {
+                tasks["answer"] = .paused
+                TaskPauseStore.pauseUntilEndOfDay(
+                    account: account.id, slot: "answer",
+                    reason: kind == .captcha ? "需要人机验证" : "被风控拦截",
+                    guidance: "\(error.localizedDescription)；手动点「执行」仍可试一次"
+                )
+            } else {
+                tasks["answer"] = .executed
+            }
             lastError = error.localizedDescription
             onStep?("answer", .failed)
         }
@@ -753,12 +773,22 @@ struct BaiduPanDriver: PlatformDriver {
                 onStep?("points", .failed)
             }
         } catch {
-            if Self.failureKind(error) == .sessionExpired {
+            let kind = Self.failureKind(error)
+            if kind == .sessionExpired {
                 onStep?("points", .failed)
                 return Self.sessionExpired()
             }
-            if Self.failureKind(error) == .network { networkIncomplete = true }
-            tasks["points"] = .executed
+            if kind == .network { networkIncomplete = true }
+            if kind == .riskBlocked || kind == .captcha {
+                tasks["points"] = .paused
+                TaskPauseStore.pauseUntilEndOfDay(
+                    account: account.id, slot: "points",
+                    reason: kind == .captcha ? "需要人机验证" : "被风控拦截",
+                    guidance: "\(error.localizedDescription)；手动点「执行」仍可试一次"
+                )
+            } else {
+                tasks["points"] = .executed
+            }
             lastError = error.localizedDescription
             onStep?("points", .failed)
         }
@@ -768,8 +798,18 @@ struct BaiduPanDriver: PlatformDriver {
 
         let anyDone = tasks["growth"] == .finish || tasks["answer"] == .finish || tasks["points"] == .finish
         guard anyDone else {
+            let message = lastError.isEmpty ? "百度网盘签到失败" : lastError
+            if tasks.values.contains(.paused) && !networkIncomplete {
+                return PlatformRunResult(
+                    success: false,
+                    summary: message,
+                    tasks: tasks,
+                    error: message,
+                    errorKind: .unknown
+                )
+            }
             return PlatformRunResult.failure(
-                lastError.isEmpty ? "百度网盘签到失败" : lastError,
+                message,
                 kind: networkIncomplete ? .network : .unknown
             )
         }
@@ -787,7 +827,10 @@ struct BaiduPanDriver: PlatformDriver {
         if let days { parts.append("连签 \(days) 天") }
         if let pointsBalance { parts.append("积分 \(pointsBalance)") }
         if tasks["points"] == .finish && pointsBalance == nil { parts.append("积分已签") }
-        if tasks["points"] == .executed { parts.append("（积分签到待重试）") }
+        if tasks["points"] == .paused { parts.append("（积分签到暂停中）") }
+        else if tasks["growth"] == .paused { parts.append("（成长值签到暂停中）") }
+        else if tasks["answer"] == .paused { parts.append("（每日答题暂停中）") }
+        else if tasks["points"] == .executed { parts.append("（积分签到待重试）") }
         else if tasks["growth"] == .executed { parts.append("（成长值签到待重试）") }
 
         var labels: [String: String] = [:]

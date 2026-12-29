@@ -162,10 +162,17 @@ struct RecordView: View {
     private func platformSubtitle(_ account: PlatformAccount) -> String {
         let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
         if let today = PlatformRecordStore.today(account: account.id) {
-            // 今天分母和今天页同口径：资格检测判的「不适用」槽与记录里的 skip 都不占分母
-            // （skip 由 progress 里的 countedSlots 剔掉）。
+            // 今天分母和今天页同口径：资格检测判的「不适用」槽、暂停中的槽与记录里的 skip 都不占分母
+            // （skip / paused 由 progress 里的 countedSlots 再兜一层）。
             let notEligible = DailyCache.platformEligibility(account.id)?.notEligibleSlots ?? []
-            let counted = slots.subtracting(notEligible)
+            let doneSlots = Set(
+                today.tasks.filter { $0.value == PlatformTaskState.finish.rawValue }.map { $0.key }
+            )
+            let paused = TaskPauseStore.pausedSlots(accountId: account.id, platform: account.platform)
+                .subtracting(doneSlots)
+            let counted = TaskPauseStore.countableSlots(
+                slots.subtracting(notEligible), excluding: paused
+            )
             let p = today.progress(in: counted)
             return (p.total > 0 && p.done >= p.total) ? "今天已完成 \(p.done)/\(p.total)" : "今天完成 \(p.done)/\(p.total)"
         }

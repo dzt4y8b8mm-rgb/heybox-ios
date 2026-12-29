@@ -39,7 +39,7 @@ final class ManualActionTests: XCTestCase {
     }
 
     func testMergeClearsOnSkipAndWaiting() {
-        for state in [PlatformTaskState.skip, .waiting] {
+        for state in [PlatformTaskState.skip, .waiting, .paused] {
             var first = PlatformRunResult(success: true, summary: "")
             first.manualActions = ["bbs": "去手动打卡一次"]
             ManualActionStore.merge(account: account, result: first)
