@@ -29,6 +29,7 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 | `QuarkCrypto.swift` | 夸克网盘的凭据信封：AES-128-CBC + `0x3714` 头、UOP 通道签名、本地现算 `kps` / `sign` / `vcode` |
 | `VivoDriver.swift` | vivo 社区：`auth/auth` 登录态三态、`signIn/querySignInfo` 签到、积分与连签天数解析 |
 | `ZaimanhuaDriver.swift` | 再漫画：`lginfo` / `addinfo` / `token` 三种 Cookie 解 JWT、`task/sign_in` 签到、`task/list` + `task/get_reward` 领签到积分 |
+| `OppoDriver.swift` | OPPO商城：`isLogin` 登录态三态、`advert/300003` → 活动页 `window.__DSL__` 解析签到组件 activityId、`cumulativeSignIn/signIn` 签到 + `getSignInDetail` / `drawCumulativeAward` 领累计奖、`infoDetail` 积分余额 |
 | `AddAccountFlow.swift` | 添加账号两级流程：平台 → 登录方式 → 独立登录页（短信 / 扫码 / 网页） |
 | `MiHoYoDriver.swift` | 米游社扫码 / stoken 换 ltoken / 社区打卡 / 四游戏签到 / 角色绑定检测 / DS 签名 |
 | `WebLoginSheet.swift` | 通用网页登录：WKWebView + 每秒读 cookie，凑齐凭据自动回写；另带「粘贴 Cookie」兜底 |
@@ -260,6 +261,23 @@ WorkBuddy 是这批的第三个平台，登录方式和其它所有平台都不�
 - **设置页衔接**：`runUpdateCheck(manual: false)` 在 `checkIfStale()` 返回 nil（今天启动时已查过）时用 `cachedNewer` 把「有新版本」亮出来，不再打网络；手动点「检查更新」不受跳过影响，照样弹。
 - **测试**：`VersionTests` 加 `shouldPrompt`（没跳 / 空串 / 同一版 / 带 v 前缀 / 更新版本 / 旧版本）与 `skippedVersion` 归一化存取。
 
+### 13.60 OPPO商城：福利专区找活动、解析页面 DSL 再签到（0.27.0）
+
+OPPO商城是上游 `81e1e548`（2026-12-29「接入 OPPO商城」）新接的第 18 个平台。协议没有签名、没有设备指纹，难点全在「活动 id 每月轮换，不能写死」。
+
+- **登录**：只走网页登录。停欢太账号登录页 `https://id.oppo.com/v3/auth/login?callback=https%3A%2F%2Fhd.opposhop.cn%2Fbp%2Fb371ce270f7509f0`，`callback` 指回积分商城活动页——登录完靠这一跳把会话 Cookie 落到 `hd.opposhop.cn` / `msec.opposhop.cn`。读 `hd.opposhop.cn`、`id.oppo.com`、`msec.opposhop.cn` 三个域的 Cookie。**登录凭据不看 Cookie 名**（会话 Cookie 名上游没公开核实过）：`WebLoginSheet.credentialCheck` 只看主域 `hd.opposhop.cn` 上有没有下发 Cookie（`credentialDomains`）；`id.oppo.com` 未登录时也会发匿名 Cookie，不能算数。登录页是响应式的，手机 UA / 手机视口只出手机版，照上游用桌面 UA + `desktopViewportWidth = 1200`：页面加载完用脚本改写 viewport meta 再缩进屏幕，页面脚本跑之前注入 `navigator.userAgentData` 桌面假对象。
+- **账号信息**：`GET {WEB}/api/cn/oapi/users/web/member/check?unpaid=0`，`code == 200` 且 `data` 有值才算解析成功；账号 id 依次取 `userId` / `userid` / `id` / `memberId` / `uid` / `openId`，都取不到用会员名兜底；昵称取 `name` / `nickName` / `nickname` / `userName`。
+- **登录态探测**：`GET {WEB}/api/cn/oapi/marketing/task/isLogin`，`code == 200` 正常、`code == 403`（HTTP 401/403 同理）或失效文案判过期；断网、429、5xx 判「未知/失败」不判过期。`inspect` / `status` 只判登录态，不猜今天签没签（`getSignInDetail` 要先知道当月 activityId，上游也没拿它当状态接口）。
+- **活动发现**：`GET {MSEC}/configs/web/advert/300003` 遍历配置树收集 `/bp/` 链接，优先链接含「积分商城」→ 标题含「积分商城 / 签到」→ 第一个；拉不到就用兜底活动页 `{WEB}/bp/b371ce270f7509f0`。活动页 HTML 用大括号配平取 `window.__DSL__` / `window.__APP__`（字符串里的括号与转义也认）。签到的 activityId 从 `cmps` 里含 `SignIn` 的组件名（普卡 / 银卡 / 金钻，最多 3 个）→ `byId[名称].attr.activityInfo.activityId`；`__APP__` 里的 `business` 与 `scoreId.creditsAddActionId` 有就带进请求体。
+- **签到**：`POST {WEB}/api/cn/oapi/marketing/cumulativeSignIn/signIn`，body `{activityId, business?, creditsAddActionId?}`，候选 activityId 按顺序试，第一个 `code == 200`（或文案说今日已签到）的算数。**「今日已签到」即使 `code == 200` 也不算新签到**：`points`（`data.awardValue`）不记，摘要写「今日已签到」。
+- **累计奖**：`GET getSignInDetail?activityId=` 取 `data.signInDayNum` 与 `cumulativeAwards[].signDayNum`，**正好相等**才 `POST drawCumulativeAward {activityId, awardId}`（返回 `data.awardValue` 作为领取的奖品名）。
+- **余额**：`GET {MSEC}/users/web/member/infoDetail` 的 `data.userCredit`。
+- **渠道 Cookie**：缺/空就补 `source_type=504`、`s_channel=h5_m`（已有值不覆盖）。
+- **摘要**：`OPPO商城 签到成功 · +5 积分 · 累计 12 天 · 积分余额 268`（已签写「今日已签到」，领奖追记「· 领取 包邮券」）；当天记录 `rewards`：`signed=1`、`points`（>0）、`days`（>0）。累计奖与余额读不到不影响签到结论。
+- **失败分类**：HTTP 401/403、`code 403`、失效文案判 `sessionExpired`（OPPO 商城的 403 是 isLogin 回「未登录」，不是风控）；429 判 `rateLimited`；5xx 判 `serverChanged`；断网判 `network`；其余判 `unknown`。
+- **只做一槽**：每日签到 + 累计奖随签到一起领。福利专区里的任务中心、抽奖、浏览商品不做。无会员 / 绑定门槛，不接资格检测（`hasEligibilityCheck` 为 false）。
+- **注意**：上游自述「2026-12-28 按公开协议整理，尚未用真实账号验证」，本 App 同样**未真机验证**；首跑以日志里的 `code` / `message` 为准，跑不通按日志改协议。测试见 `OppoContractTests`（信封 JSON/XML、活动发现、DSL 括号配平、签到组件候选、累计奖命中、摘要、渠道 Cookie、失败分类、平台接线）。
+
 ### 13.6 失败分类（FailureKind）：一种失败一种下一步
 
 在这一批之前，失败只有「一句文案 + 一个 `sessionExpired` 布尔」，于是同一件事在不同平台写法各异，最典型的是**断网被写成「登录已过期」**（0.24.1、0.24.2 各修过一次，还有几处没修）。现在所有失败都必须落到下面 9 类之一。
@@ -330,6 +348,10 @@ WorkBuddy 是这批的第三个平台，登录方式和其它所有平台都不�
 | 再漫画 | `errno 99`、`session` 标志、失效文案 | `sessionExpired` |
 | | 断网 / 5xx | `network` / `serverChanged`（不判过期） |
 | | `errno 1` / 已签文案 | `notApplicable` |
+| OPPO商城 | HTTP 401/403、`code 403`、失效文案 | `sessionExpired`（403 是 isLogin 回「未登录」，与上游 `OppoClient.kt` 一致，不是风控） |
+| | HTTP 429 | `rateLimited` |
+| | 5xx | `serverChanged` |
+| | 断网 / 其它 | `network` / `unknown` |
 
 **第二批还没做**：自动重试（仅 `network` / `rateLimited`，带上限退避）、`riskBlocked` 后暂停、`captcha` 的手动引导、`VERIFY` 独立成一类。第一批只把分类与「谁给重登」钉死。
 
@@ -431,3 +453,7 @@ iOS 不允许 App 在后台准点醒来，但**允许提前预约未来的本地
 | 夸克网盘 | 扫码 | 扫码 | 照上游：CAS 二维码换 `service_ticket`，签到时本地现算 `kps` / `sign` / `vcode`；票据过期先用 UOP 通道续，续不到才要重扫 |
 | 再漫画 | 网页登录（手机版 `m.zaimanhua.com/pages/user/user-login`） | 网页登录 | 照上游 `1045d7f`：手机版登录页，账号密码 / 手机验证码都在这一页完成；读 `lginfo` / `addinfo` / `token` 里任一（都是同一枚 Bearer JWT），uid 与昵称再用 `userInfo/get` 查一次；不判「重复登录」，凭据齐了但解析不出 uid 就继续等 |
 | vivo社区 | 网页登录（`vivo` 通行证授权页） | 网页登录 | 照上游：停 `passport.vivo.com.cn/v3/web/login/authorize?client_id=10&response_type=code&redirect_uri=…/newbbs/`，带 `redirect_uri` 才会跳回社区、社区会话才落得下来；读 `refresh_token`（HttpOnly）或 `BBS-CSRF-TOKEN`，uid 与昵称再用 `auth/auth` 查一次；登录页在手机 UA 下排版溢出，用桌面 UA 打开 |
+| 百度网盘 | 网页登录（同一套百度通行证）+ 无扫码入口 | 网页登录 | 和贴吧共用 `BDUSS`：停百度登录页读回后立即存账号；三条通道（成长值签到 / 每日答题 / 积分签到）按业务码与会员身份接口判资格 |
+| 起点读书 | 粘贴凭据（`QDInfo` / `SDKSign` / `ywkey` / `ywguid`，无网页可登） | 粘贴凭据 | 从抓包整段粘贴（cURL / 请求头 / 单行 Cookie 都行），App 自己拆出四项；每次签到用 3DES 现算 `QDInfo` 与 `SDKSign`，只换时间戳 |
+| WorkBuddy | 插件授权（申请 `state` → 网页点授权 → 自动带回令牌） | 插件授权 | 照上游 `WorkBuddyLoginScreen`：先申请一次性 `state` 再打开授权页，轮询拿 `accessToken` / `refreshToken` / `domain`，再查 `uid` / `nickname`；不发 Cookie |
+| OPPO商城 | 网页登录（`id.oppo.com` 欢太账号登录页） | 网页登录 | 照上游 `PlatformAuthenticator.kt`：停 `id.oppo.com/v3/auth/login?callback=…/bp/b371ce270f7509f0`，读 `hd.opposhop.cn` / `id.oppo.com` / `msec.opposhop.cn` 三域 Cookie；凭据判定只看主域 `hd.opposhop.cn`（`id.oppo.com` 未登录也发匿名 Cookie）；桌面 UA + 1200px 桌面视口（改写 viewport meta + `navigator.userAgentData`）；uid 与昵称由 `member/check` 解析 |

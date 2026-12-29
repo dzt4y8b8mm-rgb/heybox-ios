@@ -130,6 +130,19 @@ Copyright (c) 2026 盒签 iOS contributors
    SHA256 派生设备头的做法，以及 `WorkBuddyContractTest.kt` 的用例（改写为 Swift 测试）。
 
 --------------------------------------------------------------------------
+补充（0.27.0）：OPPO商城的登录、活动发现与签到照上游 huututu939/heybox-checkin
+   （MIT）的 core/platform/oppo/OppoClient.kt 移植：
+   `configs/web/advert/300003` 找「积分商城」活动页、活动页 HTML 里
+   `window.__DSL__` / `window.__APP__` 的解析、`marketing/task/isLogin`、
+   `users/web/member/check`、`cumulativeSignIn/{signIn,getSignInDetail,drawCumulativeAward}`
+   与 `users/web/member/infoDetail` 六条路径、渠道 Cookie（source_type / s_channel）、
+   以及 `OppoContractTest.kt` 的纯逻辑用例（改写为 Swift 测试）。
+   上游注释写明「OPPO商城的登录、活动发现与签到按商城官网公开请求实现」，
+   没有新增外部参考项目；上游亦自述尚未用真实账号验证。
+   登录页的桌面 UA + 1200px 桌面视口做法照上游 PlatformLoginScreen.kt 的 desktopViewportWidth
+   与 DESKTOP_USER_AGENT_JS（WebLoginSheet.swift 的 desktopViewportWidth / desktopUserAgentJS）。
+
+--------------------------------------------------------------------------
 本项目新增、非移植的部分：
   - 全部 iOS / Swift 实现：SwiftUI 界面、AppIntents 快捷指令动作、
     ActivityKit 实时活动、WidgetKit 锁屏与灵动岛界面

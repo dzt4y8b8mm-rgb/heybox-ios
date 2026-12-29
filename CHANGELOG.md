@@ -1,3 +1,18 @@
+## 0.27.0
+
+**新平台：OPPO商城（第 18 个平台）。网页登录 → 找当前「积分商城」活动 → 签每日签到 + 领累计签到奖。**
+
+- **OPPO商城（`OppoDriver.swift`）**：照上游 `huututu939/heybox-checkin` 的 `OppoClient.kt`（`81e1e548`，2026-12-29 接入）1:1 移植。
+  - **登录**：只走网页登录。停欢太账号登录页 `id.oppo.com/v3/auth/login?callback=…/bp/b371ce270f7509f0`，读 `hd.opposhop.cn` / `id.oppo.com` / `msec.opposhop.cn` 三域 Cookie；登录凭据**不猜 Cookie 名**，只看主域 `hd.opposhop.cn` 上有没有下发 Cookie（`id.oppo.com` 未登录也发匿名 Cookie，不算数）。登录页是响应式的，照上游用桌面 UA + 1200px 桌面视口（加载完改写 viewport meta 再缩进屏幕，页面脚本前注入 `navigator.userAgentData` 桌面对象）。
+  - **活动发现**：`msec.opposhop.cn/configs/web/advert/300003` 找「积分商城」入口（拿不到回退固定活动页），解析活动页 HTML 的 `window.__DSL__` 取签到组件的 activityId（普卡 / 银卡 / 金钻最多 3 个候选依次试），`window.__APP__` 的 `business` / `creditsAddActionId` 有就带上。
+  - **签到与累计奖**：`cumulativeSignIn/signIn` 签到；`code 200` 但文案说「今日已签到」不算新签到（不记积分）；`getSignInDetail` 的累计天数正好命中某一档才 `drawCumulativeAward` 领奖；积分余额读 `users/web/member/infoDetail` 的 `userCredit`。摘要形如 `OPPO商城 签到成功 · +5 积分 · 累计 12 天 · 积分余额 268`，领奖追记「· 领取 包邮券」。
+  - **探测与失败分类**：`isLogin` 三态（`code 403` 判过期、断网 / 429 / 5xx 不判过期）；`inspect` / `status` 只判登录态（不猜今天签没签）。403 判 `sessionExpired`（不是风控），429 判 `rateLimited`，5xx 判 `serverChanged`，断网判 `network`。
+  - **能力开关一次接全**：`PlatformKind` 枚举 / 标签「OPPO商城」/ 图标 `cart.fill` / 绿色 / 槽 `checkin`「每日签到」/ 余额单位「积分」/ 默认开 / 登录方式 `[.web]` / `PlatformRegistry` / `inspect` 与 `status` / 平台详情页今日获得与余额展示。无会员或绑定门槛，不接资格检测。
+  - **通用网页登录增强（`WebLoginSheet`）**：新增 `credentialCheck`（凭据判定可自定义，不再只认 Cookie 名）、`credentialDomains`（只看指定域的 Cookie）、`desktopViewportWidth`（桌面布局视口）；粘贴 Cookie 的提示与草稿存取同步适配。
+- **测试**：新增 `OppoContractTests`（16 条纯逻辑：JSON / XML 信封、数字与字符串解析、活动发现与相对链接、DSL 括号配平、签到组件候选、累计奖命中、请求体、摘要、奖励、渠道 Cookie、失效文案、失败分类、平台接线）；`PlatformFailureMappingTests` 补齐百度网盘 / 起点读书 / WorkBuddy / OPPO商城 四个映射，总数 14 → 18。
+- **文档**：README（首行平台列表、平台表新增 OPPO商城 行、已知限制 17 → 18 个平台 + OPPO商城未真机验证说明、免责声明补齐百度网盘 / 起点读书 / WorkBuddy / OPPO商城）、`docs/IMPLEMENTATION.md`（文件表、13.60 小节、登录方式表补 4 行、失败分类表）、`UPSTREAM.md`（基线推进到 `81e1e548`、平台行、变更记录）、`NOTICE`（0.27.0 补充）。
+- **未真机验证**：上游自述「2026-12-28 按公开协议整理，尚未用真实账号验证」，本版同样未真机验证；首跑以日志里的 `code` / `message` 为准。
+
 ## 0.26.1
 
 **修 0.26.0 真机打回的三处：网易云黑胶乐签没资格检测、百度网盘资格误判「超级会员已开通」、资格卡复述状态检测。**

@@ -24,9 +24,13 @@ final class PlatformFailureMappingTests: XCTestCase {
         ("夸克网盘", QuarkDriver.failureKind),
         ("vivo社区", VivoDriver.failureKind),
         ("再漫画", ZaimanhuaDriver.failureKind),
+        ("百度网盘", BaiduPanDriver.failureKind),
+        ("起点读书", QidianDriver.failureKind),
+        ("WorkBuddy", WorkBuddyDriver.failureKind),
+        ("OPPO商城", OppoDriver.failureKind),
     ]
 
-    /// 断网、超时、DNS 失败：14 个平台全部只能落到 `.network`，且都不给重登入口。
+    /// 断网、超时、DNS 失败：18 个平台全部只能落到 `.network`，且都不给重登入口。
     func testEveryPlatformTreatsNetworkErrorAsNetwork() {
         let networkErrors: [Error] = [
             URLError(.notConnectedToInternet),
@@ -49,8 +53,8 @@ final class PlatformFailureMappingTests: XCTestCase {
     /// 覆盖表的平台数必须与 `PlatformKind` 一致（少一个就是漏接）。
     func testMapperTableCoversAllPlatforms() {
         XCTAssertEqual(
-            Self.mappers.count, 14,
-            "平台数变了（当前 PlatformKind 有 14 个平台），分类映射表要同步补/删"
+            Self.mappers.count, 18,
+            "平台数变了（当前 PlatformKind 有 18 个平台），分类映射表要同步补/删"
         )
     }
 

@@ -70,6 +70,8 @@ extension PlatformKind {
         // 起点读书没有可用的网页签到入口，只能粘抓包凭据。
         case .qidian: return [.paste]
         case .workbuddy: return [.web]
+        // OPPO 商城照上游只走网页登录：欢太账号手机号 + 短信验证码，登完读商城 Cookie。
+        case .oppo: return [.web]
         // 夸克照上游走官方扫码：扫完换 service_ticket，签到时本地现算签名。
         case .quark: return [.qr]
         default: return []
@@ -449,6 +451,31 @@ struct AddAccountLoginView: View {
                         writeZaimanhuaAccount(cookies: cookies, accountId: accountId)
                     }
                 )
+            } else if platform == .oppo {
+                WebLoginSheet(
+                    platform: .oppo,
+                    // 照上游：欢太账号登录页带 callback 指回积分商城活动页，登录完商城借这一跳把
+                    // 会话 Cookie 落到 hd.opposhop.cn / msec.opposhop.cn 上。
+                    startURL: URL(string: OppoDriver.loginURL)!,
+                    // 会话 Cookie 名上游没公开核实过：不猜名字，只看主域 hd.opposhop.cn 上有没有 Cookie
+                    // （id.oppo.com 未登录时也会下发匿名 Cookie，不能当登录态）。
+                    requiredCookieKeys: [],
+                    accountIdKeys: [],
+                    cookieDomains: OppoDriver.cookieDomains,
+                    initialHint: "手机号 + 短信验证码登录欢太账号，登完自动跳回积分商城",
+                    // 登录页是响应式的：手机 UA / 手机视口宽度只出手机版（没有账号登录入口），
+                    // 照上游用电脑版 UA + 1200px 桌面视口。
+                    useDesktopUA: true,
+                    resolve: { cookies in await OppoDriver.resolveProfile(cookies) },
+                    diagnose: { cookies in await OppoDriver.resolveFailureText(cookies) },
+                    credentialCheck: { cookies in !cookies.isEmpty },
+                    credentialDomains: [OppoDriver.credentialDomain],
+                    desktopViewportWidth: 1200,
+                    reloginId: reloginPlatformId,
+                    onSuccess: { cookies, accountId in
+                        writeOppoAccount(cookies: cookies, accountId: accountId)
+                    }
+                )
             } else if platform == .bilibili {
                 WebLoginSheet(
                     platform: .bilibili,
@@ -561,6 +588,35 @@ struct AddAccountLoginView: View {
         LogStore.info("zaimanhua", "网页登录写入账号 \(LogStore.maskId(accountId))")
         Task {
             if let profile = await ZaimanhuaDriver.resolveProfile(clean),
+               let name = profile.name, !name.isEmpty {
+                PlatformAccountStore.rename(saved.id, name)
+            }
+        }
+        onFinished(saved.display)
+    }
+
+    /// OPPO 商城账号落库：商城 Cookie 是登录态，uid 与会员名由 resolve（member/check）给出，昵称后台再补一次。
+    private func writeOppoAccount(cookies: [String: String], accountId: String) {
+        let clean = cookies.filter { !$0.value.isEmpty }
+        let account = PlatformAccount(
+            platform: .oppo,
+            accountId: accountId,
+            displayName: "OPPO商城账号",
+            cookies: clean,
+            addedAt: Date(),
+            enabled: true
+        )
+        guard let saved = PlatformAccountStore.upsert(account) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        guard PlatformAccountStore.setCookies(saved.id, clean) else {
+            errorText = Self.writeFailedText
+            return
+        }
+        LogStore.info("oppo", "网页登录写入账号 \(LogStore.maskId(accountId))")
+        Task {
+            if let profile = await OppoDriver.resolveProfile(clean),
                let name = profile.name, !name.isEmpty {
                 PlatformAccountStore.rename(saved.id, name)
             }

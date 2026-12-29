@@ -186,6 +186,17 @@ struct WebLoginSheet: View {
     /// 从登录后落地的 URL 里取账号 id 的 query 键名（vivo 用 `openid`）。
     /// 服务端解析读不到 id 时，这里还有第二条路，不至于彻底卡死。
     var urlAccountIdKeys: [String] = []
+    /// 「登录凭据到了没有」的自定义判定，传了它就优先于 `requiredCookieKeys`。
+    /// OPPO 商城的会话 Cookie 名没有公开核实过（上游只用主域 Cookie 集合指纹判「登录页变了」），
+    /// 不能猜 Cookie 名：只认 `credentialDomains`（默认看 `cookieDomains` 全部）上读到的 Cookie。
+    var credentialCheck: (([String: String]) -> Bool)? = nil
+    /// `credentialCheck` 判定时只看这些域的 Cookie（不传就看 `cookieDomains` 全部）。
+    /// OPPO 商城传主域 `hd.opposhop.cn`：`id.oppo.com` 未登录时也下发匿名 Cookie，不算登录。
+    var credentialDomains: [String]? = nil
+    /// 把 WKWebView 的布局视口钉成桌面宽度（CSS px）。OPPO 商城登录页是响应式的：
+    /// 只换 UA 字符串仍按视口宽度出手机版，照上游 `desktopViewportWidth = 1200` 在页面
+    /// 加载完后改写 viewport meta，再用 initial-scale 把整页缩进屏幕。
+    var desktopViewportWidth: Int? = nil
     /// 从账号详情页「重新登录」进来时带上目标账号的 id（`平台:账号`）：
     /// 同一个号登回来是**刷新凭据**，不是重复添加，不能弹「已经添加过了」。
     var reloginId: String? = nil
@@ -228,6 +239,9 @@ struct WebLoginSheet: View {
     @State private var stalledReasonAt: Date?
     /// 最近一次读到的凭据：用户点「用当前凭据直接完成」时用它写账号。
     @State private var lastCookies: [String: String] = [:]
+    /// 最近的凭据是不是已经过了「登录凭据」这一关（`credentialCheck` 平台存草稿用：
+    /// 只打开过登录页、主域还没下发会话时，读到的匿名 Cookie 不算，不存草稿）。
+    @State private var credentialReadyEver = false
     @State private var pasteText = ""
     @State private var pasteError: String?
 
@@ -277,7 +291,12 @@ struct WebLoginSheet: View {
                 .padding(.vertical, 10)
                 .background(Color(.secondarySystemBackground))
 
-                WebView(url: startURL, configuration: session.configuration, desktop: useDesktopUA) { url in
+                WebView(
+                    url: startURL,
+                    configuration: session.configuration,
+                    desktop: useDesktopUA,
+                    desktopViewportWidth: desktopViewportWidth
+                ) { url in
                     landedURL = url
                 }
                     .ignoresSafeArea(edges: .bottom)
@@ -338,7 +357,7 @@ struct WebLoginSheet: View {
     private var pasteSheet: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                Text("在浏览器里登录 \(platform.label)，把 Cookie 整段复制进来。至少要有 \(requiredCookieKeys.joined(separator: " / "))。")
+                Text(pasteHint)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
 
@@ -369,10 +388,40 @@ struct WebLoginSheet: View {
         }
     }
 
+    private var pasteHint: String {
+        if requiredCookieKeys.isEmpty {
+            return "在浏览器里登录 \(platform.label)，把登录后的 Cookie 整段复制进来。"
+        }
+        return "在浏览器里登录 \(platform.label)，把 Cookie 整段复制进来。至少要有 \(requiredCookieKeys.joined(separator: " / "))。"
+    }
+
+    /// 这堆 Cookie 里有没有「登录凭据」：默认看 `requiredCookieKeys` 里至少一枚在，
+    /// 传了 `credentialCheck` 就按它判（OPPO 商城不猜 Cookie 名）。
+    private func credentialPresent(in cookies: [String: String]) -> Bool {
+        if let credentialCheck { return credentialCheck(cookies) }
+        return requiredCookieKeys.contains { !(cookies[$0] ?? "").isEmpty }
+    }
+
+    /// 登录凭据到没到（异步版）：传了 `credentialCheck` 就只看 `credentialDomains` 上的 Cookie——
+    /// `id.oppo.com` 未登录时也会发匿名 Cookie，拿它当登录态会在登录页刚打开就误报「凭据有了」。
+    private func credentialReady(cookies: [String: String]) async -> Bool {
+        guard let credentialCheck else { return credentialPresent(in: cookies) }
+        let domains = credentialDomains ?? cookieDomains
+        let scoped: [String: String]
+        if domains == cookieDomains {
+            scoped = cookies
+        } else {
+            scoped = await session.readCookies(domains: domains)
+        }
+        return credentialCheck(scoped)
+    }
+
     private func applyPaste() {
         let cookies = Self.parseCookies(pasteText)
-        guard requiredCookieKeys.contains(where: { !(cookies[$0] ?? "").isEmpty }) else {
-            pasteError = "没找到 \(requiredCookieKeys.joined(separator: " / "))，检查一下是不是复制全了。"
+        guard credentialPresent(in: cookies) else {
+            pasteError = requiredCookieKeys.isEmpty
+                ? "没找到可用的登录 Cookie，检查一下是不是复制全了。"
+                : "没找到 \(requiredCookieKeys.joined(separator: " / "))，检查一下是不是复制全了。"
             return
         }
         if let resolve {
@@ -426,9 +475,17 @@ struct WebLoginSheet: View {
             logProgress(cookies: cookies, stage: "目标域下一条 cookie 都没有（可能还停在登录前，或凭据落在父域）")
             return
         }
-        let presentKeys = requiredCookieKeys.filter { !(cookies[$0] ?? "").isEmpty }
-        guard !presentKeys.isEmpty else {
-            logProgress(cookies: cookies, stage: "cookie 有了，但 \(requiredCookieKeys.joined(separator: "/")) 都不在里面")
+        let ready = await credentialReady(cookies: cookies)
+        if ready { credentialReadyEver = true }
+        guard ready else {
+            let stage: String
+            if requiredCookieKeys.isEmpty {
+                let domain = credentialDomains?.joined(separator: "/") ?? "目标域"
+                stage = "cookie 有了，但主域 \(domain) 上还没读到登录会话"
+            } else {
+                stage = "cookie 有了，但 \(requiredCookieKeys.joined(separator: "/")) 都不在里面"
+            }
+            logProgress(cookies: cookies, stage: stage)
             return
         }
         if credentialSince == nil { credentialSince = Date() }
@@ -568,9 +625,16 @@ struct WebLoginSheet: View {
         let saved = WebLoginDraft.load(platform)
         guard !saved.isEmpty else { return }
         // 至少要有一枚我们认的凭据，否则这堆 cookie 没有续用价值。
-        guard requiredCookieKeys.contains(where: { !(saved[$0] ?? "").isEmpty })
-            || accountIdKeys.contains(where: { !(saved[$0] ?? "").isEmpty })
-            || WebLoginURL.accountId(url: landedURL, keys: urlAccountIdKeys) != nil else {
+        // credentialCheck 平台（OPPO 商城）只在过了主域检查后才存草稿，存下来的就是有效的。
+        let hasCredential: Bool
+        if credentialCheck != nil {
+            hasCredential = true
+        } else {
+            hasCredential = requiredCookieKeys.contains(where: { !(saved[$0] ?? "").isEmpty })
+        }
+        let hasAccountId = accountIdKeys.contains(where: { !(saved[$0] ?? "").isEmpty })
+            || WebLoginURL.accountId(url: landedURL, keys: urlAccountIdKeys) != nil
+        guard hasCredential || hasAccountId else {
             WebLoginDraft.clear(platform)
             return
         }
@@ -581,7 +645,11 @@ struct WebLoginSheet: View {
     /// 关页面时把已读到的凭据存进钥匙串草稿，别让用户白跑一遍验证码。
     private func saveDraftIfNeeded() {
         guard !found, !lastCookies.isEmpty else { return }
-        guard requiredCookieKeys.contains(where: { !(lastCookies[$0] ?? "").isEmpty }) else { return }
+        if credentialCheck != nil {
+            guard credentialReadyEver else { return }
+        } else {
+            guard credentialPresent(in: lastCookies) else { return }
+        }
         WebLoginDraft.save(lastCookies, platform)
         LogStore.info("weblogin", "\(platform.label) 页面关闭，已存凭据草稿 \(lastCookies.count) 个")
     }
@@ -665,10 +733,23 @@ private struct WebView: UIViewRepresentable {
     let configuration: WKWebViewConfiguration
     /// 桌面 UA：只给那些「手机 UA 下拿不到登录框」的平台用，默认还是手机 UA。
     var desktop: Bool = false
+    /// 桌面视口宽度（CSS px）：响应式登录页只换 UA 仍按视口宽度出手机版，
+    /// 照上游在页面加载完后改写 viewport meta 再缩进屏幕（OPPO 商城用）。
+    var desktopViewportWidth: Int? = nil
     /// 每条页面加载完回调一次落地 URL：完成判定卡住时用它兜底取账号 id。
     var onNavigation: ((URL) -> Void)? = nil
 
     func makeUIView(context: Context) -> WKWebView {
+        if desktopViewportWidth != nil {
+            // 页面脚本跑之前就把「我是电脑浏览器」写好（上游 DESKTOP_USER_AGENT_JS 同款）：
+            // 响应式登录页判移动端常看 navigator.userAgentData.mobile，WebKit 没这个 API，补一个。
+            let script = WKUserScript(
+                source: Self.desktopUserAgentJS,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+            configuration.userContentController.addUserScript(script)
+        }
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.customUserAgent = desktop
             ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -678,6 +759,7 @@ private struct WebView: UIViewRepresentable {
         view.allowsBackForwardNavigationGestures = true
         view.navigationDelegate = context.coordinator
         context.coordinator.onNavigation = onNavigation
+        context.coordinator.viewportWidth = desktopViewportWidth
         view.load(URLRequest(url: url))
         return view
     }
@@ -686,8 +768,61 @@ private struct WebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
+    /// 上游 `DESKTOP_USER_AGENT_JS`：让 `navigator.userAgentData` 看起来是桌面 Chrome。
+    static let desktopUserAgentJS = """
+    (function(){
+      try {
+        var brands = [
+          {brand: 'Chromium', version: '120'},
+          {brand: 'Google Chrome', version: '120'},
+          {brand: 'Not:A-Brand', version: '8'}
+        ];
+        Object.defineProperty(Navigator.prototype, 'userAgentData', {
+          configurable: true,
+          get: function() {
+            return {
+              mobile: false,
+              platform: 'Windows',
+              brands: brands,
+              getHighEntropyValues: function() {
+                return Promise.resolve({
+                  mobile: false,
+                  platform: 'Windows',
+                  platformVersion: '10.0.0',
+                  architecture: 'x86',
+                  bitness: '64',
+                  model: '',
+                  uaFullVersion: '120.0.0.0',
+                  fullVersionList: brands,
+                  wow64: false
+                });
+              }
+            };
+          }
+        });
+      } catch (e) {}
+    })();
+    """
+
+    /// 上游页面加载完后的桌面视口脚本：把 viewport meta 改成桌面宽度，
+    /// 用 initial-scale 把整页缩进屏幕，放开双指放大；只在内容真的变了时才写。
+    static func viewportFitJS(_ width: Int) -> String {
+        "(function(){var target=\(width);"
+            + "function fit(){var m=document.querySelector('meta[name=viewport]');"
+            + "if(!m){m=document.createElement('meta');m.setAttribute('name','viewport');"
+            + "document.head.appendChild(m);}"
+            + "var sw=(window.screen&&window.screen.width)||window.innerWidth||target;"
+            + "var scale=Math.min(1,sw/target);"
+            + "var want='width='+target+', initial-scale='+(Math.round(scale*1000)/1000)+"
+            + "', maximum-scale=5.0, user-scalable=yes';"
+            + "if((m.getAttribute('content')||'')!==want){m.setAttribute('content',want);}}"
+            + "fit();if(!window.__hxVpTimer){window.__hxVpTimer=setInterval(fit,500);}"
+            + "window.setTimeout(fit,300);})()"
+    }
+
     final class Coordinator: NSObject, WKNavigationDelegate {
         var onNavigation: ((URL) -> Void)?
+        var viewportWidth: Int?
 
         func webView(_ webView: WKWebView,
                      decidePolicyFor navigationAction: WKNavigationAction,
@@ -706,6 +841,9 @@ private struct WebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             LogStore.info("weblogin", "页面加载完 \(LogStore.safePath(webView.url?.absoluteString ?? ""))")
             if let url = webView.url { onNavigation?(url) }
+            if let width = viewportWidth {
+                webView.evaluateJavaScript(WebView.viewportFitJS(width), completionHandler: nil)
+            }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

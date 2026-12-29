@@ -21,9 +21,9 @@
 | 项 | 值 |
 | --- | --- |
 | 上游仓库 | `huututu939/heybox-checkin`（MIT） |
-| 本轮核对到的上游提交 | `5d90c2136b`（2026-12-28，上游接入起点读书 / 百度网盘 / WorkBuddy） |
-| 核对范围 | 最近 200 条提交（第 1–2 页）+`5d90c2136b` 三个新平台源码 |
-| 核对日期 | 2026-12-28（对应本仓库 0.25.0 的三平台接入） |
+| 本轮核对到的上游提交 | `81e1e548`（2026-12-29，上游接入 OPPO商城） |
+| 核对范围 | 最近 200 条提交（第 1–2 页）+`5d90c2136b` 三个新平台源码 + `81e1e548` OPPO商城源码 |
+| 核对日期 | 2026-12-29（对应本仓库 0.27.0 的 OPPO商城接入） |
 
 > 说明：更早的提交（七平台首发 `f75098f` 之前的小黑盒单平台历史）没有逐条回看，因为那一阶段的实现已经通过 24 组黄金向量与真机验证锁住；需要时按 `f75098f` 往前翻即可。
 
@@ -70,6 +70,7 @@
 | 百度网盘 | `core/platform/baidupan/BaiduPanClient.kt` | `5d90c2136b`（2026-12-28）接入平台，652 行 | **已移植** 0.25.0：三通道（成长值 / 答题 / 积分）、业务码 421001 / 421003 / 9502、UA 与 Referer 口径、getinfo 昵称、20 条契约用例；上游自述未真机验证。**0.26.1 修资格判据**：非超会 `signinlist` 也回 0（上游「非会员成长值签到无权限跳过」夹具 `growth_status_unsigned`），改用会员身份接口（`gettemplatevariable` 的 `is_svip` / `is_evip`、`membership/user?method=query` 的 `vip_type` —— 上游 `member_info.json` 的 `vip_type: 2`）判超会；答题按 `dailyQuestion` 自己的回应判 |
 | 起点读书 | `core/platform/qidian/QidianClient.kt` + `QidianCredentials.kt` | `5d90c2136b`（2026-12-28）接入平台，549 行 | **已移植** 0.25.0：`QDInfo` / `SDKSign` 双 3DES 重签、`normParams` 归一化、UA 拼装、`checkin/detail` + `checkin` 两段、风险回执口径、粘贴三种形态解析、25 条契约用例；余额按排期不展示 |
 | WorkBuddy | `core/platform/workbuddy/WorkBuddyClient.kt` | `5d90c2136b`（2026-12-28）接入平台，988 行 | **已移植（只做签到）** 0.25.0：插件授权三步（state / token / account）、令牌临期续期、`billing/meter` 状态与领取五档回执、设备指纹派生、余额两条路径、单测；`WorkBuddyGrowthClient.kt`（成长中心六个动态槽）**未移植**，见待办 |
+| OPPO商城 | `core/platform/oppo/OppoClient.kt` | `81e1e548`（2026-12-29）接入平台 | **已移植** 0.27.0：`OppoDriver.swift` + `OppoContractTests.swift`。网页登录（欢太账号，桌面 UA + 1200px 桌面视口）、`isLogin` 三态探测、`advert/300003` 找「积分商城」→ 活动页 `window.__DSL__` 的 SignIn 组件 activityId、`cumulativeSignIn/signIn` 签到（「今日已签到」不算新签到）+ `getSignInDetail` / `drawCumulativeAward` 领累计奖、`infoDetail` 积分余额、渠道 Cookie 补 `source_type=504` / `s_channel=h5_m`。无签名无设备指纹，无会员 / 绑定门槛，不接资格检测；上游自述未用真实账号验证，本 App **未真机验证**；上游无新增外部参考项目 |
 ## 待办
 
 | # | 事项 | 依据 | 影响 | 建议时机 |
@@ -82,6 +83,7 @@
 
 | 日期 | 改动 |
 | --- | --- |
+| 2026-12-29 | 上游 `81e1e548` 接入 OPPO商城；本仓库 0.27.0 移植（`OppoDriver` + 通用 `WebLoginSheet` 的凭据判定 / 桌面视口能力）。基线推进到 `81e1e548`。 |
 | 2026-12-29 | 0.26.1：资格检测补网易云（黑胶 VIP）；百度网盘资格判据从「signinlist ok」改为会员身份接口（上游夹具 `growth_status_unsigned` 证明非超会也回 0）；资格卡只在没资格时显示。非上游变更。 |
 | 2026-12-28 | 0.26.0 补网易云「黑胶乐签」（`vipSign`）：`WeApi.kt` → `NeteaseWeApi.swift`（两层 AES-128-CBC + RSA 纯模幂）、`signVipDaily` 四步 + 一键领成长值；待办 #1 结清。 |
 | 2026-12-28 | 上游 `5d90c2136b` 接入三个新平台；本仓库 0.25.0 全量移植：百度网盘（`BaiduPanDriver`）、起点读书（`QidianDriver`）、WorkBuddy（`WorkBuddyDriver`，只做签到）。基线推进到 `5d90c2136b`。 |

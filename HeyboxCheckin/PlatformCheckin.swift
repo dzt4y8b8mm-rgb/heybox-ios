@@ -348,6 +348,11 @@ enum PlatformCheckinService {
             // 任务列表里 id=8 的 status 哪一档算「已签」上游也没实测，这里不猜，只判登录态。
             let probe = await ZaimanhuaDriver.probe(account.cookies)
             return Inspection(probe)
+        case .oppo:
+            // OPPO 商城只读接口能看登录态（isLogin），但读不到「今天签没签」：
+            // getSignInDetail 要先知道当月活动的 activityId，上游也没拿它当状态接口，这里只判登录。
+            let probe = await OppoDriver.probe(account.cookies)
+            return Inspection(probe)
         case .bilibili:
             guard let nav = try? await BilibiliDriver.nav(cookies: account.cookies) else {
                 return Inspection(.failed("网络异常"))
@@ -413,6 +418,8 @@ enum PlatformCheckinService {
             let outcome = await WorkBuddyDriver.probeOutcome(account.cookies)
             if let fresh = outcome.refreshed { PlatformAccountStore.setCookies(account.id, fresh) }
             return outcome.status
+        case .oppo:
+            return await OppoDriver.probe(account.cookies)
         default:
             return .unknown
         }
