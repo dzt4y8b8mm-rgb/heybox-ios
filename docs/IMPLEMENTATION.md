@@ -325,7 +325,8 @@ OPPO商城是上游 `81e1e548`（2026-12-29「接入 OPPO商城」）新接的�
 - **资格检测**：`BilibiliDriver.eligibility` 改走纯逻辑 `vipEligibility(isLogin:isVip:vipType:vipLabel:)`：未登录 / 查不到 → 空报告（unknown，不算不适用）；没开大会员 → `.notEligible("需要大会员")`；开了但非年度 → `.notEligible("需要年度大会员")`；年度及以上 → `.eligible`。资格卡行 `bound=false` 只在没资格时出现，详情页任务行由通用 `notApplicable` 逻辑标「不适用」、开关关闭置灰点不动、不改写用户存的开关值。
 - **执行兜底**：`runDaily` 大会员分支 `if !nav.isAnnualVip` → `tasks["vip"] = .skip`、`onStep(.skipped)`、清 `TaskPauseStore`、备注「大会员权益需要年度大会员」（未开大会员仍是「大会员权益未生效」）；手动执行也不打接口。`VipOutcome` 新增 `.notEligible(String)`：`vipOutcome` 把 code `6034010`（上游注释：没会员领权益会回「会员状态异常」）及文案含「年度大会员 / 仅年」归为 `.notEligible("需要年度大会员")`，`runDaily` 收到后记 `.skip`、`.skipped`、清暂停、备注「大会员权益不适用（需要年度大会员）」，不再记失败；风控（403/412、-403/-412、账号异常 / 风控）仍走 `.blocked` 暂停 7 天。
 - **测试**：`EligibilityTests` 新增 `testBilibiliAnnualVipOnlyEligibility`（月度不适用 / 年度可领 / 未开大会员 / label 兜底 / 未登录空报告）与 `testBilibiliNavParsesVipTypeAndLabel`；`TaskPauseTests.testBilibiliVipOutcomeSeparatesRiskFromFailure` 补 `6034010` 与「仅年度大会员可领取」→ `.notEligible`。
-- **文档**：README 平台表 / 资格检测功能 / 已知限制（B 站）、`docs/IMPLEMENTATION.md` 13.58 与新增 13.64、`CHANGELOG.md`；`project.yml` 0.28.2 (127)。
+- **今天页详情跳账号页（同版本）**：`AppState` 新增 `AccountRoute`（`.heybox(id)` / `.platform(id)`）与 `accountPath: [AccountRoute]`；`AccountView` 的 `NavigationStack(path: $state.accountPath)` 改为 value 路由 + `navigationDestination(for:)`，列表行同步用 `NavigationLink(value:)`。`AccountDetailView` / `PlatformDetailView` 在 `fromToday == true` 时底部显示「如需调整任务开关，点击跳转」按钮，点击设置 `state.accountPath = [对应路由]` 后 `state.tab = 2`，直接切到「账号」页并打开同一个账号详情（可编辑任务开关）；从「账号」页进入的详情页不显示该按钮。
+- **文档**：README 平台表 / 资格检测功能 / 已知限制（B 站）、`DESIGN.md`、`docs/IMPLEMENTATION.md` 13.58 与新增 13.64、`CHANGELOG.md`；`project.yml` 0.28.2 (127)。
 
 ### 13.6 失败分类（FailureKind）：一种失败一种下一步
 

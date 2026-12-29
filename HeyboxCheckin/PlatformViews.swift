@@ -440,6 +440,25 @@ struct PlatformDetailView: View {
                             .padding(14)
                             .background(CardStyle.background)
                     }
+                    if fromToday {
+                        Button {
+                            state.accountPath = [.platform(accountId)]
+                            state.tab = 2
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("如需调整任务开关，点击跳转")
+                                    .font(.subheadline)
+                                Spacer(minLength: 8)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .foregroundStyle(.orange)
+                            .padding(14)
+                            .background(CardStyle.background)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 } else {
                     Text("账号已被删除").foregroundStyle(.secondary).padding(20)
                 }

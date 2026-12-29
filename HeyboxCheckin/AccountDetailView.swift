@@ -74,6 +74,26 @@ struct AccountDetailView: View {
                         .background(CardStyle.background)
                 }
 
+                if fromToday {
+                    Button {
+                        state.accountPath = [.heybox(accountId)]
+                        state.tab = 2
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("如需调整任务开关，点击跳转")
+                                .font(.subheadline)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .foregroundStyle(.orange)
+                        .padding(14)
+                        .background(CardStyle.background)
+                    }
+                    .buttonStyle(.plain)
+                }
+
             }
             .padding(20)
         }

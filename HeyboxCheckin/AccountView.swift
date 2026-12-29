@@ -19,7 +19,7 @@ struct AccountView: View {
     @State private var storeError: String?
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $state.accountPath) {
             List {
                 if accounts.isEmpty && platformAccounts.isEmpty {
                     emptyState
@@ -37,9 +37,7 @@ struct AccountView: View {
                 ForEach(otherPlatforms, id: \.self) { kind in
                     Section {
                         ForEach(platformAccounts.filter { $0.platform == kind }) { account in
-                            NavigationLink {
-                                PlatformDetailView(accountId: account.id, editable: true)
-                            } label: {
+                            NavigationLink(value: AccountRoute.platform(account.id)) {
                                 platformRow(account)
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -78,6 +76,14 @@ struct AccountView: View {
                 }
             }
             .navigationTitle("账号")
+            .navigationDestination(for: AccountRoute.self) { route in
+                switch route {
+                case .heybox(let id):
+                    AccountDetailView(accountId: id, editable: true)
+                case .platform(let id):
+                    PlatformDetailView(accountId: id, editable: true)
+                }
+            }
             .toolbar {
                 // 刷新 + 加号放一组，系统会把相邻的工具栏按钮收进同一个胶囊里。
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -303,9 +309,7 @@ struct AccountView: View {
     private func row(_ account: StoredAccount) -> some View {
         let status = state.accountStatus[account.id] ?? .unknown
 
-        return NavigationLink {
-            AccountDetailView(accountId: account.id, editable: true)
-        } label: {
+        return NavigationLink(value: AccountRoute.heybox(account.id)) {
             HStack(spacing: 12) {
                 statusDot(status)
 

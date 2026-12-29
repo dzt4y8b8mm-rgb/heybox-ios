@@ -38,6 +38,12 @@ struct HeyboxCheckinApp: App {
     }
 }
 
+/// 「账号」页的二级详情路由：今天页详情底部「去调整任务开关」可跨 Tab 直达对应详情。
+enum AccountRoute: Hashable {
+    case heybox(String)
+    case platform(String)
+}
+
 /// 全局状态：主页的四个任务状态 + 跨页刷新信号。
 @MainActor
 final class AppState: ObservableObject {
@@ -50,6 +56,8 @@ final class AppState: ObservableObject {
     @Published var recordVersion = 0
     /// 当前选中的标签页（0 今天 / 1 记录 / 2 账号 / 3 设置），空态里的按钮靠它跳页。
     @Published var tab = 0
+    /// 「账号」页的导航栈（可跨 Tab 直达某个账号详情）。
+    @Published var accountPath: [AccountRoute] = []
     /// 账号页 / 今天页刷新信号（新增、删除、切换账号后自增）
     @Published var accountVersion = 0
     /// 各账号的在线状态，key 是 heybox_id
