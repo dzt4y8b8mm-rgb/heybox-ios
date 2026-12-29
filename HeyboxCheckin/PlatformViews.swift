@@ -1245,27 +1245,33 @@ struct PlatformWeekStrip: View {
 
     private var total: Int { slots.count }
 
+    /// 今天「不适用」的槽不占格子；今天暂停中的槽也不占格子（和今天页同口径）。
+    /// 以前的日期照旧按记录里的 skip / paused 算。
+    private func daySlots(for day: Date, record: PlatformDailyRecord?) -> Set<String> {
+        let isToday = Calendar.current.isDateInToday(day)
+        var result = isToday
+            ? slots.subtracting(DailyCache.platformEligibility(account)?.notEligibleSlots ?? [])
+            : slots
+        if isToday {
+            let doneSlots = Set(
+                (record?.tasks ?? [:])
+                    .filter { $0.value == PlatformTaskState.finish.rawValue }
+                    .map { $0.key }
+            )
+            let paused = TaskPauseStore.pausedSlots(accountId: account, platform: platform)
+                .subtracting(doneSlots)
+            result = TaskPauseStore.countableSlots(result, excluding: paused)
+        }
+        return result
+    }
+
     var body: some View {
         HStack(spacing: 6) {
             ForEach(days, id: \.self) { day in
                 let key = PlatformRecordStore.todayKey(day)
                 let record = records.first { $0.account == account && $0.day == key }
                 let isToday = Calendar.current.isDateInToday(day)
-                // 今天「不适用」的槽不占格子；今天暂停中的槽也不占格子（和今天页同口径）。
-                // 以前的日期照旧按记录里的 skip / paused 算。
-                var daySlots = isToday
-                    ? slots.subtracting(DailyCache.platformEligibility(account)?.notEligibleSlots ?? [])
-                    : slots
-                if isToday {
-                    let doneSlots = Set(
-                        (record?.tasks ?? [:])
-                            .filter { $0.value == PlatformTaskState.finish.rawValue }
-                            .map { $0.key }
-                    )
-                    let paused = TaskPauseStore.pausedSlots(accountId: account, platform: platform)
-                        .subtracting(doneSlots)
-                    daySlots = TaskPauseStore.countableSlots(daySlots, excluding: paused)
-                }
+                let daySlots = daySlots(for: day, record: record)
                 let p = record?.progress(in: daySlots) ?? (done: 0, total: daySlots.count)
                 let done = p.total > 0 && p.done >= p.total
 

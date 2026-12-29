@@ -94,7 +94,7 @@ enum PlatformCheckinService {
                     .map(\.key)
             )
             // 风控 / 人机验证暂停中的槽：自动执行跳过（暂停期过了自动恢复；手动执行仍可试一次）。
-            let paused = TaskPauseStore.pausedSlots(account: account, platform: account.platform)
+            let paused = TaskPauseStore.pausedSlots(account: account)
                 .subtracting(finished)
             let options = wanted.subtracting(finished).subtracting(paused)
             if options.isEmpty {

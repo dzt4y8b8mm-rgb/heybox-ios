@@ -200,7 +200,7 @@ enum QuickCheckin {
                 .map(\.key)
         )
         // 暂停中的槽（风控 / 人机验证）：快捷指令算自动执行，跳过不占 20 秒预算。
-        let paused = TaskPauseStore.pausedSlots(account: account, platform: account.platform)
+        let paused = TaskPauseStore.pausedSlots(account: account)
             .subtracting(finished)
         let options = wanted.subtracting(finished).subtracting(paused)
         guard !options.isEmpty else { return nil }
