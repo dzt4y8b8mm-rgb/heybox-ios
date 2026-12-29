@@ -18,7 +18,7 @@ struct CheckinStep: Sendable {
 
 /// 一次完整执行的结果，界面与快捷指令共用。
 struct CheckinOutcome {
-    let ok: Bool
+    var ok: Bool
     var message: String
     var coin: Int64 = 0
     var exp: Int64 = 0
@@ -165,17 +165,17 @@ enum CheckinService {
                         emit(kind, .failed, "上报成功但没等到完成状态")
                     }
                 } catch {
-                    let kind = HeyboxError.failureKind(of: error)
-                    outcome.errorKind = outcome.errorKind ?? kind
+                    let failureKind = HeyboxError.failureKind(of: error)
+                    outcome.errorKind = outcome.errorKind ?? failureKind
                     // 登录失效 / 人机验证：后面的分享也不用试了，带着分类交给外层统一报。
-                    if kind == .sessionExpired || kind == .captcha { throw error }
+                    if failureKind == .sessionExpired || failureKind == .captcha { throw error }
                     let text = error.localizedDescription
                     outcome.results[kind] = .failed
                     outcome.notes[kind] = text
                     emit(kind, .failed, text)
 
                     // 撞限流时后面的分享也没戏，直接收手。
-                    if kind == .rateLimited {
+                    if failureKind == .rateLimited {
                         for rest in TaskKind.runOrder where rest != .sign {
                             guard outcome.results[rest] == .pending else { continue }
                             outcome.results[rest] = .failed
