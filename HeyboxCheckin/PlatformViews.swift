@@ -407,8 +407,6 @@ struct PlatformDetailView: View {
     @State private var noticeBody: String?
     /// 今天的资格检测结果（会员 / 绑定）：不适用槽的行上写「不适用」，不进分母。
     @State private var eligibility = EligibilityReport()
-    /// 是否至少检测过一次：区分「还没查」和「查了但确实没绑」。
-    @State private var eligibilityChecked = false
     @State private var checkingEligibility = false
 
     private var platform: PlatformKind { account?.platform ?? .bilibili }
@@ -426,7 +424,7 @@ struct PlatformDetailView: View {
                     if account.platform == .mihoyo {
                         mihoyoLoginCard(account)
                     }
-                    if account.platform.hasEligibilityCheck {
+                    if showsEligibilityCard {
                         eligibilityCard
                     }
 
@@ -519,53 +517,40 @@ struct PlatformDetailView: View {
         .toolbar(.hidden, for: .tabBar)
     }
 
-    /// 资格卡片：今天是不是会员 / 绑没绑角色 / 有没有签到活动，先把能不能做摆到明面上。
-    /// 判了「不适用」的槽不进分母、自动跳过；还没检测过时把「检测一下」放进空态里当唯一入口。
+    /// 资格卡片只摆「没资格」的行（未绑定 / 没开会员 / 没活动 / 没查到）说明原因；
+    /// 有资格就不显示——签没签、有没有角色这些事任务行本身已经说了，不重复（0.26.1 全平台统一）。
+    /// 判了「不适用」的槽不进分母、自动跳过。
     private var eligibilityCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(eligibilityCardTitle)
                     .font(.subheadline.weight(.semibold))
                 Spacer(minLength: 0)
-                if !eligibility.rows.isEmpty {
-                    Button {
-                        Task { await checkEligibility() }
-                    } label: {
-                        if checkingEligibility {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Text("重新检测").font(.footnote.weight(.medium))
-                        }
+                Button {
+                    Task { await checkEligibility() }
+                } label: {
+                    if checkingEligibility {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text("重新检测").font(.footnote.weight(.medium))
                     }
-                    .disabled(checkingEligibility)
                 }
+                .disabled(checkingEligibility)
             }
 
-            if eligibility.rows.isEmpty {
-                Text(eligibilityChecked ? eligibilityEmptyText : "还没检测过")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                SecondaryButton(checkingEligibility
-                                ? "检测中…"
-                                : (eligibilityChecked ? "再检测一次" : "检测一下"),
-                                enabled: !checkingEligibility) {
-                    Task { await checkEligibility() }
-                }
-            } else {
-                ForEach(eligibility.rows) { row in
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: row.bound ? "checkmark.circle.fill" : "circle.dashed")
-                            .foregroundStyle(row.bound ? Color.green : Color.secondary)
-                            .font(.footnote)
-                            .padding(.top, 2)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(row.label).font(.footnote.weight(.medium))
-                            Text(row.detail)
-                                .font(.caption)
-                                .foregroundStyle(row.bound ? Color.secondary : Color.orange)
-                        }
-                        Spacer(minLength: 0)
+            ForEach(eligibilityProblems) { row in
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "circle.dashed")
+                        .foregroundStyle(Color.secondary)
+                        .font(.footnote)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(row.label).font(.footnote.weight(.medium))
+                        Text(row.detail)
+                            .font(.caption)
+                            .foregroundStyle(Color.orange)
                     }
+                    Spacer(minLength: 0)
                 }
             }
 
@@ -579,19 +564,22 @@ struct PlatformDetailView: View {
         .background(CardStyle.background)
     }
 
+    /// 资格卡里的行：只留没资格的（`bound == false`）。有资格的行不显示。
+    private var eligibilityProblems: [EligibilityRow] {
+        eligibility.rows.filter { !$0.bound }
+    }
+
+    /// 资格卡什么时候出现：有没资格的行要说明，或缺 ltoken 查不到要提示。
+    private var showsEligibilityCard: Bool {
+        guard platform.hasEligibilityCheck else { return false }
+        return !eligibilityProblems.isEmpty || eligibility.needsStoken
+    }
+
     private var eligibilityCardTitle: String {
         switch platform {
         case .tieba: return "关注贴吧"
         case .mihoyo, .kuro, .skland: return "角色绑定"
         default: return "任务资格"
-        }
-    }
-
-    private var eligibilityEmptyText: String {
-        switch platform {
-        case .mihoyo, .kuro, .skland: return "没查到绑定的角色"
-        case .tieba: return "没查到关注的贴吧"
-        default: return "没查到资格信息"
         }
     }
 
@@ -619,10 +607,7 @@ struct PlatformDetailView: View {
     private func checkEligibility() async {
         guard let account, !checkingEligibility else { return }
         checkingEligibility = true
-        defer {
-            checkingEligibility = false
-            eligibilityChecked = true
-        }
+        defer { checkingEligibility = false }
         let report = await PlatformCheckinService.eligibility(account)
         guard !Task.isCancelled else { return }
         let previous = state.platformEligibility[account.id]
@@ -687,7 +672,6 @@ struct PlatformDetailView: View {
         // 随后再后台重查一遍（刚开会员 / 刚绑角色当天就能恢复）。
         if eligibility.slots.isEmpty, let cached = state.platformEligibility[accountId] {
             eligibility = cached
-            eligibilityChecked = true
         }
         if let account, account.platform.hasEligibilityCheck {
             Task { await checkEligibility() }
@@ -887,7 +871,10 @@ struct PlatformDetailView: View {
         // 今天「不适用」：资格检测判的（没开会员 / 没绑角色）或今天记录里服务端标的跳过。
         // 它不进分母、自动执行跳过，行上标「不适用」，开关直接关掉置灰不给操作。
         // 不能画绿勾：0.25.1 的「三项全绿却显示 2/2」就是这么来的。
-        let notApplicable = notApplicableSlots.contains(slot) && !done
+        // 资格检测说不适用就一律「不适用」——哪怕今天记录里还有 finish（上一版跑出来的，比如非会员签过的黑胶乐签）；
+        // 服务端标的跳过那条，后面手动执行成了 finish 就恢复显示。
+        let notApplicable = eligibility.notEligibleSlots.contains(slot)
+            || (recordSkippedSlots.contains(slot) && !done)
 
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
@@ -958,6 +945,8 @@ struct PlatformDetailView: View {
             return ["growth", "answer"].contains(slot) ? "需要超级会员" : nil
         case .bilibili:
             return slot == "vip" ? "需要大会员" : nil
+        case .netease:
+            return slot == "vip" ? "需要黑胶 VIP" : nil
         default:
             return nil
         }

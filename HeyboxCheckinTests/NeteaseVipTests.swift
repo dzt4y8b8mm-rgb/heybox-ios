@@ -77,6 +77,41 @@ final class NeteaseVipTests: XCTestCase {
         XCTAssertNil(NeteaseDriver.vipSigned(in: list, today: 28))
     }
 
+    // MARK: - 会员判据与资格检测（0.26.1：没开黑胶 VIP → `vip` 槽不适用）
+
+    private func dict(_ text: String) -> [String: Any] {
+        let data = Data(text.utf8)
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    func testIsVipUserLevelMatchesUpstreamFixtures() {
+        // 上游夹具 vipBasic：黑胶 vipType 100 / latestVipType 100 / latestVipStatus 1
+        XCTAssertTrue(NeteaseDriver.isVipUserLevel(dict(#"{"vipType":100,"latestVipType":100,"latestVipStatus":1}"#)))
+        // 非黑胶：vipType -2 / latestVipType 100 / latestVipStatus 0
+        XCTAssertFalse(NeteaseDriver.isVipUserLevel(dict(#"{"vipType":-2,"latestVipType":100,"latestVipStatus":0}"#)))
+        // 状态是 1 但两个类型都不大于 0：不算黑胶
+        XCTAssertFalse(NeteaseDriver.isVipUserLevel(dict(#"{"vipType":0,"latestVipType":-1,"latestVipStatus":1}"#)))
+        // 没有 userLevel（有些账号 / 接口版本不回）：按非黑胶
+        XCTAssertFalse(NeteaseDriver.isVipUserLevel(nil))
+        XCTAssertFalse(NeteaseDriver.isVipUserLevel([:]))
+    }
+
+    func testEligibilityReportForVipSlot() {
+        let vip = NeteaseDriver.eligibilityReport(vip: true)
+        XCTAssertEqual(vip.slots["vip"], .eligible)
+        XCTAssertEqual(vip.notEligibleSlots, [])
+
+        let normal = NeteaseDriver.eligibilityReport(vip: false)
+        XCTAssertEqual(normal.slots["vip"], .notEligible(reason: "需要黑胶 VIP"))
+        XCTAssertEqual(normal.notEligibleSlots, ["vip"])
+        XCTAssertEqual(normal.rows.count, 1)
+        XCTAssertEqual(normal.rows.first?.bound, false)
+
+        let unknown = NeteaseDriver.eligibilityReport(vip: nil)
+        XCTAssertFalse(unknown.hasVerdicts, "没查成不写结论，不能判不适用")
+        XCTAssertTrue(unknown.rows.isEmpty)
+    }
+
     // MARK: - 槽位
 
     func testNeteaseVipSlotIsOffByDefault() {

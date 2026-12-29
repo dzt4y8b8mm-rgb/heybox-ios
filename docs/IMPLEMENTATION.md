@@ -131,9 +131,10 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 - **成长值**：`GET api/point/dailyTask?type=1`（安卓端 `type=0` 已停用）。必须看到 `point` 才算签上——服务端关掉入口时也给 `code=200`，只拿 `msg` 说「功能暂不支持」，不能当成功；`-2` 是今日已签，`301` 是登录过期。
 - **云贝**：`POST api/pointmall/user/sign`，`data.yunbeiNum` 是当天云贝。
 - **黑胶乐签（0.26.0 补）**：槽 `vip`「黑胶乐签」，**默认关**（照上游 `vipSign` 默认 false），详情页开关打开才跑。请求全走 weapi：`NeteaseWeApi.swift` 照上游 `WeApi.kt` 1:1 搬——`secret` 16 位随机串、固定 key `0CoJUm6Qyw8W8jud` 先 AES-128-CBC 一遍、再用 `secret` 第二遍得 `params`；`secret` 倒序后 RSA 纯模幂（`SecKeyCreateEncryptedData(.rsaEncryptionRaw)`，公钥 SPKI 剥掉 `03 81 8D 00` 头）得 `encSecKey`。
-  - 四步流程（`NeteaseDriver.signVipDaily`）：① `vipnewcenter/app/level/growhpoint/basic` 读会员状态（`data.userLevel`，**不在 data 下面**；`latestVipStatus == 1 && (vipType > 0 || latestVipType > 0)` 才算会员；没有 `userLevel` 也照签）；② `vipnewcenter/app/minidesk/music/sign/pc` 查今天签没签（`data.signInfoList` 里 `today` 标了看它、没标按「N日」文字认，认不出返回 nil 不能当已签）；③ `vip-center-bff/task/sign` 签到（`data == true` 才算签上），签完 `vipnewcenter/app/level/user/checkin/history/detail` 拉当日详情（带毫秒 `signDayTime`、`type:"1"`）；④ 再去 `…/sign/pc` 回查确认。会员且非满级才 `vipnewcenter/app/level/task/reward/getall` 一键领成长值（领前领后各查一次 `growthPoint` 相减，可能比乐签本身多，因为会一起领掉别的已完成任务）。
+  - 四步流程（`NeteaseDriver.signVipDaily`）：① `vipnewcenter/app/level/growhpoint/basic` 读会员状态（`data.userLevel`，**不在 data 下面**；`latestVipStatus == 1 && (vipType > 0 || latestVipType > 0)` 才算黑胶 VIP，见 `isVipUserLevel`；0.26.1 起不是黑胶 VIP 在 `runDaily` 就记 skip、走不到这里）；② `vipnewcenter/app/minidesk/music/sign/pc` 查今天签没签（`data.signInfoList` 里 `today` 标了看它、没标按「N日」文字认，认不出返回 nil 不能当已签）；③ `vip-center-bff/task/sign` 签到（`data == true` 才算签上），签完 `vipnewcenter/app/level/user/checkin/history/detail` 拉当日详情（带毫秒 `signDayTime`、`type:"1"`）；④ 再去 `…/sign/pc` 回查确认。会员且非满级才 `vipnewcenter/app/level/task/reward/getall` 一键领成长值（领前领后各查一次 `growthPoint` 相减，可能比乐签本身多，因为会一起领掉别的已完成任务）。
   - 失败语义照上游：查会员状态失败 / 签到接口非 200 → 失败；`data != true` 且回查没签上 → 没签成；签了但回查没确认 → `executed`（不算成功）；缺 `__csrf` → 失败。摘要：`黑胶 +N` / `黑胶签到失败` / `黑胶今日已签` / `黑胶乐签已签`。
-  - 单测 `NeteaseVipTests`：两层 AES 与 RSA 的参考向量（Python cryptography 按同一口径独立算）、请求体拼接与转义、卡片 `today` / `dayText` 两种读法、槽位默认关。
+  - **资格检测（0.26.1 补）**：`NeteaseDriver.eligibility` → `vipMembership(cookies)`：拿 `__csrf` 走 weapi POST `vipnewcenter/app/level/growhpoint/basic`，`code == 200` 且 `data` 是字典 → `isVipUserLevel(data.userLevel)`；缺 `__csrf` / 请求失败 / 非 200 / 没回 data → `nil`（空报告，unknown，不判不适用）；`data` 在但没有 `userLevel`（上游说有些账号 / 接口版本不回）→ 按非黑胶。判据只此一份，`eligibility` 和 `runDaily` 共用：不是黑胶 VIP → `vip` 槽 `.notEligible("需要黑胶 VIP")`，`runDaily` 记 `skip`、摘要「黑胶乐签不适用」（0.26.1 产品口径：只给黑胶 VIP 做；上游是非会员也能签乐签、只是领不了成长值）。
+  - 单测 `NeteaseVipTests`：两层 AES 与 RSA 的参考向量（Python cryptography 按同一口径独立算）、请求体拼接与转义、卡片 `today` / `dayText` 两种读法、槽位默认关、`isVipUserLevel`（上游黑胶 / 非黑胶夹具）、`eligibilityReport(vip:)` 三态。
 
 ### 11. 天翼云盘：官方扫码 + 每日签到
 
@@ -231,23 +232,24 @@ WorkBuddy 是这批的第三个平台，登录方式和其它所有平台都不�
 
 ### 13.58 槽资格检测（0.26.0）：会员 / 绑定先只读判一遍
 
-有的槽不是人人都能做：没开大会员领不了 B 站大会员权益，没开超级会员做不了百度网盘成长值 / 每日答题，没绑角色的游戏签不了，企业 WorkBuddy 账号没有个人签到。以前要么等执行一次才知道（执行时记 `skip`、不进分母），要么只在详情页的「角色绑定」卡片里看得到，今天页没跑过还是按全槽算（米游社默认 5 槽显示 `0/5`）。0.26.0 起统一成「先只读检测资格，再决定分母和要不要跑」。
+有的槽不是人人都能做：没开大会员领不了 B 站大会员权益，没开黑胶 VIP 不做网易云黑胶乐签（0.26.1 起），没开超级会员做不了百度网盘成长值签到，没绑角色的游戏签不了，企业 WorkBuddy 账号没有个人签到。以前要么等执行一次才知道（执行时记 `skip`、不进分母），要么只在详情页的「角色绑定」卡片里看得到，今天页没跑过还是按全槽算（米游社默认 5 槽显示 `0/5`）。0.26.0 起统一成「先只读检测资格，再决定分母和要不要跑」。
 
 - **三态**（`SlotEligibility`）：`eligible` 有资格（照常进分母、照常跑）／`notEligible(reason:)` 不适用（不进分母、自动跳过、开关置灰关闭）／`unknown` 还没检测或这次没查到（**不判不适用**，照旧进分母、照旧跑）。一次检测的结果是 `EligibilityReport`（`slots` 槽 → 三态、`rows` 资格卡片行、`needsStoken`、`notEligibleSlots`）。
-- **谁有资格检测**：`PlatformKind.hasEligibilityCheck` 与 `PlatformCheckinService.eligibility` 的 switch 一一对应，共 7 个：米游社 / 库街区 / 贴吧 / 森空岛（绑定类）+ B 站 / 百度网盘 / WorkBuddy（会员 / 活动类）。其余平台无门槛，不检测。
+- **谁有资格检测**：`PlatformKind.hasEligibilityCheck` 与 `PlatformCheckinService.eligibility` 的 switch 一一对应，共 8 个：米游社 / 库街区 / 贴吧 / 森空岛（绑定类）+ B 站 / 百度网盘 / WorkBuddy / 网易云音乐（会员 / 活动类，网易云 0.26.1 补）。其余平台无门槛，不检测。
 - **逐平台判据**
   - 米游社：`MiHoYoDriver.roleBindings` 逐游戏查角色，`bound == false` → `.notEligible("未绑定角色")`。**查失败（缺 ltoken / 登录过期）打 `BindingReport.failed = true` → `.unknown`**，不能当「没绑」（0.26.0 之前这里会误判成不适用）。
   - 库街区：`KuroDriver.roleBindings` 的 `game.slot`（wuthering / pgr）→ 与米游社同口径；整个接口抛错就返回空报告（全 unknown）。
   - 森空岛：`SklandDriver.roleBindings` 的 `game.rawValue`（arknights / endfield）。
   - 贴吧：`TiebaDriver.bindings` 的关注贴吧 → 落到 **`sign` 槽**（以前卡片行的 id 写死 `"forums"`，和槽位对不上，`notApplicableSlots` 里永远剔不掉；这次统一成槽 id）。
   - B 站：`BilibiliDriver.nav` 的 `isLogin && !isVip` → `vip` 槽 `.notEligible("需要大会员")`；读不到 nav 或未登录 → 空报告（unknown）。
-  - 百度网盘：`growthStatus`（成长值 `signinlist`）和 `dailyQuestion` 两个只读接口的业务码判据——`10001` / 文案 `not vip` / `421003` / `signin not allow`（`BaiduPanDriver.notVip`）→ `growth` / `answer` 槽 `.notEligible("需要超级会员")`；`-6` 登录过期、没见过的码、断网 → 留 unknown。`points` 槽无门槛，不写结论。
+  - 百度网盘（**0.26.1 重写判据**）：0.26.0 的「`signinlist` / 题目接口回 `error_code == 0` 就当已开通超会」是错的——非超会 `signinlist` 也回 0（上游「非会员成长值签到无权限跳过」夹具 `growth_status_unsigned` + `growth_sign_not_allowed`），真机就出现「没开超会却显示已开通、三项全开、0/3」。现在：**成长值签到**用会员身份接口判（`BaiduPanDriver.superVip`）——先网页端模板变量 `GET /api/gettemplatevariable?channel=chunlei&web=1&app_id=250528&clienttype=0&fields=["username","loginstate","is_vip","is_svip","is_evip"]`（URL 编码；`templateSuperVip` 读 `result.is_svip || result.is_evip`，f4pan / urldb 同款用法），拿不到（无字段 / 请求失败 / `errno == -6`）再看 `rest/2.0/membership/user?method=query`（`memberSuperVip`：`vip_type` 0 普通 / 1 普通会员 / 2 超级会员 / 3 至尊会员 → `>= 2` 才算；Web 端 `current_product.detail_cluster == "svip"`；`product_infos` 里有效期内（`end_time` > now）的 svip；业务码 `10001 / not vip` → false）；两路都没结论才退回 `growthStatus` 业务码（10001 / not vip → 不适用，`ok` 不算结论），仍看不出留 unknown。**每日答题**不是超会门槛（0.25.1 真机同一非超会账号答题照常完成、2/2），按 `dailyQuestion` 自己的回应判：`ok` → eligible；`10001 / not vip` → `.notEligible("需要超级会员")`；`-6` / 其它 → unknown。`points` 槽无门槛，不写结论。
   - WorkBuddy：`fetchStatusQuietly` → `.enterprise` → `.notEligible("企业账号不支持个人签到")`、`.noActivity` → `.notEligible("当前没有签到活动")`、`.active` → `eligible`；`nil`（断网 / 登录过期）→ 空报告。
+  - 网易云音乐（0.26.1）：`NeteaseDriver.eligibility` → `vipMembership`（weapi `vipnewcenter/app/level/growhpoint/basic` 的 `data.userLevel`，`isVipUserLevel` 同 `signVipDaily`）→ 不是黑胶 VIP → `vip` 槽 `.notEligible("需要黑胶 VIP")`；查不到 → 空报告。
 - **缓存**：`DailyCache.platformEligibility(id)` 按天整份存 `EligibilityReport`（key `daily-pf-elig-<day>-<id>`，跨天自动作废），`AppState.platformEligibility` 冷启动加载。**空报告（一个槽都没查到）不覆盖当天已有结论**——一次断网不该把「不适用」冲回分母（`EligibilityReport.hasVerdicts`）。
 - **哪里减**：`TodayView.platformProgress`、`PlatformRecordView.todayStat`、`PlatformWeekStrip`（只今天那格）、`MissedReminder.check`、`QuickCheckin.runPlatform`、`PlatformCheckinService.runAll` 的 `wanted` 都减去 `notEligibleSlots`；进今天页刷新（`refreshPlatforms`）和进详情页（`checkEligibility`）都把结果写回 `AppState` + `DailyCache`。**`PlatformCheckinService.run`（手动执行）不剔**——可能刚开会员 / 刚绑角色，以服务端这次结果为准。
-- **界面**：详情页任务行，不适用槽写「不适用」+ 原因小字（`eligibility.slots[slot]?.reason`，没检测到时按平台兜底「需要超级会员」/「需要大会员」）；`editable` 时开关 **`Toggle("", isOn: .constant(false)).disabled(true).tint(Color(.systemGray3))`**，直接关闭置灰不可操作，**不改写 `PlatformTaskPrefs` 里存的开关值**（资格恢复就照原样回来）。所有平台共用 `taskRow` 这一处，不会改了左没改右。资格卡片挂在 `hasEligibilityCheck` 的平台上，标题按平台（角色绑定 / 关注贴吧 / 任务资格），「重新检测」顺便对判成 `eligible` 的槽 `clearSkip`（刚开会员当天恢复）。
+- **界面**：详情页任务行，不适用槽写「不适用」+ 原因小字（`eligibility.slots[slot]?.reason`，没检测到时按平台兜底「需要超级会员」/「需要大会员」）；`editable` 时开关 **`Toggle("", isOn: .constant(false)).disabled(true).tint(Color(.systemGray3))`**，直接关闭置灰不可操作，**不改写 `PlatformTaskPrefs` 里存的开关值**（资格恢复就照原样回来）。所有平台共用 `taskRow` 这一处，不会改了左没改右。**0.26.1**：`taskRow` 的 `notApplicable` = 资格检测说 `notEligible`（一律「不适用」，哪怕今天记录里还有上一版跑出来的 `finish`） ∪ 今天记录里服务端标的 `skip`（后来手动执行成 `finish` 就恢复显示）。**资格卡片只在没资格时出现**（`showsEligibilityCard` = `eligibility.rows` 里 `bound == false` 的行非空，或 `needsStoken`），有资格整张卡不显示（签没签 / 绑了谁任务行自己会说，不复述）；卡里只列没资格的行 + 「重新检测」，「还没检测过 + 检测一下」的空态已去掉（进页自动检测）。标题按平台（角色绑定 / 关注贴吧 / 任务资格），「重新检测」顺便对判成 `eligible` 的槽 `clearSkip`（刚开会员当天恢复）。
 - **和 0.25.1 的衔接**：0.25.1 的「未开放」文案统一回「不适用」（上游 `BaiduPanTaskRows` 的 skipped 就是 不适用 口径）；0.25.1 改掉的 `TaskStateMark` 不画绿勾保持不变。记录里已经写了 `skip` 的槽（执行过才知道的那种）仍进 `notApplicableSlots`，进页面不做检测也照样标不适用。
-- **测试**：`EligibilityTests` 锁三态语义、`notEligibleSlots` 不含 unknown、`hasVerdicts`、`EligibilityReport` Codable 往返、7 个平台的 `hasEligibilityCheck`、百度网盘 `notVip` 业务码。
+- **测试**：`EligibilityTests` 锁三态语义、`notEligibleSlots` 不含 unknown、`hasVerdicts`、`EligibilityReport` Codable 往返、8 个平台的 `hasEligibilityCheck`、百度网盘 `notVip` 业务码、`templateSuperVip` / `memberSuperVip`（含「signinlist ok 不算超会」的各形态）；`NeteaseVipTests` 锁 `isVipUserLevel` 与 `eligibilityReport(vip:)`。
 
 ### 13.59 打开 App 更新提示（0.26.0）：每天最多一次，三选项
 

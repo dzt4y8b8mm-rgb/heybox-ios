@@ -1,12 +1,12 @@
 import Foundation
 import CryptoKit
 
-/// 网易云音乐协议层：照上游 `NeteaseClient.kt` 的网页端部分搬。
+/// 网易云音乐协议层：照上游 `NeteaseClient.kt` 搬。
 ///
 /// 网页登录拿 `MUSIC_U`（登录态）与 `__csrf`；每日签到走网页端
 /// `GET /api/point/dailyTask?type=1`，再单独去云贝中心领一次云贝。
-/// 黑胶乐签那套 weapi 加密接口（`weapi/vip-center-bff/...`）本版没移植，
-/// 见 README「已知限制」。
+/// 黑胶乐签走 weapi 加密接口（`NeteaseWeApi.swift`）；0.26.1 起按产品口径
+/// 只给黑胶 VIP 做——资格检测判没开黑胶的号 `vip` 槽「不适用」，开关置灰、自动执行跳过。
 struct NeteaseDriver: PlatformDriver {
 
     static let platform: PlatformKind = .netease
@@ -198,21 +198,31 @@ struct NeteaseDriver: PlatformDriver {
             }
         }
 
-        // 三、黑胶乐签：另一套成长值体系。开了开关才跑；非会员也能签，只有领成长值才看会员。
+        // 三、黑胶乐签：黑胶 VIP 的每日乐签（0.26.1 起按产品口径只给会员做）。
+        // 和 B 站「大会员权益」槽同一处理：先只读查一次会员状态，不是会员就记 skip——
+        // 不进分母、不弹「已签」；这次没查到（nil）照旧跑，服务端说了算。
         if options.contains("vip") {
-            onStep?("vip", .running)
-            let vip = await Self.signVipDaily(jar)
-            tasks["vip"] = vip.state == .finish ? .finish : .executed
-            if vip.amount > 0 { rewards["vip_points"] = vip.amount }
-            if vip.amount > 0 {
-                parts.append("黑胶 +\(vip.amount)")
-            } else if let why = vip.failed {
-                parts.append("黑胶签到失败")
-                LogStore.warn("netease", "黑胶乐签没签成：\(why)")
-            } else if vip.state == .finish {
-                parts.append(vip.already ? "黑胶今日已签" : "黑胶乐签已签")
+            let vipMember = await Self.vipMembership(jar)
+            if vipMember == false {
+                tasks["vip"] = .skip
+                onStep?("vip", .skipped)
+                parts.append("黑胶乐签不适用")
+                LogStore.info("netease", "黑胶乐签不适用：账号不是黑胶 VIP，跳过")
+            } else {
+                onStep?("vip", .running)
+                let vip = await Self.signVipDaily(jar)
+                tasks["vip"] = vip.state == .finish ? .finish : .executed
+                if vip.amount > 0 { rewards["vip_points"] = vip.amount }
+                if vip.amount > 0 {
+                    parts.append("黑胶 +\(vip.amount)")
+                } else if let why = vip.failed {
+                    parts.append("黑胶签到失败")
+                    LogStore.warn("netease", "黑胶乐签没签成：\(why)")
+                } else if vip.state == .finish {
+                    parts.append(vip.already ? "黑胶今日已签" : "黑胶乐签已签")
+                }
+                onStep?("vip", vip.state == .finish ? .done : .failed)
             }
-            onStep?("vip", vip.state == .finish ? .done : .failed)
         }
 
         if !jar.isEmpty, jar != account.cookies { refreshed = jar }
@@ -274,10 +284,55 @@ extension NeteaseDriver {
         return byDate
     }
 
+    /// 会员判据，照上游 `NeteaseClient.signVipDaily` 的 isVip：`data.userLevel` 里
+    /// `latestVipStatus == 1` 且 `vipType` / `latestVipType` 有一个大于 0。
+    /// 上游夹具：黑胶 `vipType: 100, latestVipType: 100, latestVipStatus: 1`；
+    /// 非黑胶 `vipType: -2, latestVipType: 100, latestVipStatus: 0`。
+    static func isVipUserLevel(_ level: [String: Any]?) -> Bool {
+        guard let level else { return false }
+        guard JsonText.int(level, "latestVipStatus") == 1 else { return false }
+        return (JsonText.int(level, "vipType") ?? 0) > 0 || (JsonText.int(level, "latestVipType") ?? 0) > 0
+    }
+
+    /// 只读查一次是不是黑胶 VIP：true 是 / false 不是 / nil 没查成（缺 csrf、接口异常、没回 data）。
+    /// 判据和 `signVipDaily` 第 1 步同一份（`vipnewcenter/app/level/growhpoint/basic`）。
+    /// `data` 在但没有 `userLevel`（上游说有些账号 / 接口版本不回）按非黑胶处理，不挡住「不适用」。
+    static func vipMembership(_ cookies: [String: String]) async -> Bool? {
+        let csrf = cookies["__csrf"] ?? ""
+        guard !csrf.isEmpty else { return nil }
+        let payload = "{\"csrf_token\":\"\(escapeJson(csrf))\"}"
+        guard let basic = await weapiPost(vipBasicPath, payload: payload, cookies: cookies) else { return nil }
+        guard JsonText.int(basic, "code") == 200, let data = basic["data"] as? [String: Any] else { return nil }
+        return isVipUserLevel(data["userLevel"] as? [String: Any])
+    }
+
+    /// 资格报告（纯逻辑，单测覆盖）：黑胶 VIP → `vip` 槽 eligible；不是 → 不适用 + 一行原因；
+    /// nil（没查成）→ 空报告（unknown，不判不适用）。
+    static func eligibilityReport(vip: Bool?) -> EligibilityReport {
+        guard let vip else { return EligibilityReport() }
+        var report = EligibilityReport()
+        report.slots["vip"] = vip ? .eligible : .notEligible(reason: "需要黑胶 VIP")
+        report.rows = [EligibilityRow(
+            id: "vip",
+            label: "黑胶 VIP",
+            bound: vip,
+            detail: vip ? "已开通：黑胶乐签可做" : "未开通：黑胶乐签不适用"
+        )]
+        return report
+    }
+
+    /// 只读资格检测：黑胶乐签按产品口径只给黑胶 VIP 做（0.26.1）。
+    /// 不是黑胶 VIP → `vip` 槽「不适用」；查不到（nil）留空 → unknown，不判不适用。
+    static func eligibility(_ cookies: [String: String]) async -> EligibilityReport {
+        let vip = await vipMembership(cookies)
+        return eligibilityReport(vip: vip)
+    }
+
     /// 黑胶乐签：日常的音乐打卡，单独一套成长值体系。
     ///
     /// 照桌面端的流程走，一共四步，少一步都不算签上：
-    /// 1. 问会员状态（`data.userLevel`）——会员身份只决定能不能领成长值，乐签本身非会员也能签；
+    /// 1. 问会员状态（`data.userLevel`）——上游是「会员身份只决定能不能领成长值，乐签本身非会员也能签」；
+    ///    0.26.1 起按产品口径只给黑胶 VIP 做，非会员在 `runDaily` 就记 skip，走不到这里。这里仍按上游判 isVip 领成长值；
     /// 2. 查今天签没签，签过的不再动；
     /// 3. 签到（`data == true` 才是签上了，光 `code == 200` 不算），签完拉一次当日详情——
     ///    桌面端签完就是这么做的，缺了这一步乐签不生效；
@@ -295,9 +350,7 @@ extension NeteaseDriver {
         }
         // 会员状态在 data.userLevel 下面，不在 data 下面；没有 userLevel 也照签，只是领不了成长值
         let level = (basic["data"] as? [String: Any])?["userLevel"] as? [String: Any] ?? [:]
-        let isVip = !level.isEmpty
-            && JsonText.int(level, "latestVipStatus") == 1
-            && ((JsonText.int(level, "vipType") ?? 0) > 0 || (JsonText.int(level, "latestVipType") ?? 0) > 0)
+        let isVip = isVipUserLevel(level)
 
         if await vipSignedToday(cookies: cookies, csrf: csrf) == true {
             return VipResult(already: true, state: .finish)

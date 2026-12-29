@@ -49,7 +49,7 @@
 | 杉果 | 同上 | `283b0eb`（2026-12-13）按 Web 客户端方式刷新令牌（一次性轮换） | **已移植** 0.24.1：轮换出的新 `refresh_token` 立刻写回 |
 | 杉果 | 同上 | `338ce5e`（2026-12-13）网络失败 ≠ 掉登录 | **已对齐**：`RefreshResult{ok, rejected, unreachable}` |
 | 什么值得买 | `core/platform/smzdm/` | `e6a4220`（2026-12-23）新增平台 + release audit 修复 | **已移植**；同提交 audit 已逐条核对（结论见下一行 `e6a4220`） |
-| 网易云音乐 | `core/platform/netease/` | `68c0c0f`（12-18）、`39529e0`（12-19）、`93d07ea`（12-22） | **已移植** 0.26.0：黑胶乐签（`vipSign`，`NeteaseWeApi.swift` + `NeteaseDriver.signVipDaily`，槽 `vip` 默认关，照上游 `WeApi.kt` 1:1 搬） |
+| 网易云音乐 | `core/platform/netease/` | `68c0c0f`（12-18）、`39529e0`（12-19）、`93d07ea`（12-22） | **已移植** 0.26.0：黑胶乐签（`vipSign`，`NeteaseWeApi.swift` + `NeteaseDriver.signVipDaily`，槽 `vip` 默认关，照上游 `WeApi.kt` 1:1 搬）。**0.26.1 本地产品口径**：只给黑胶 VIP 做——上游是非会员也能签乐签、只是领不了成长值，本 App 资格检测（`data.userLevel` 同一判据）判非黑胶 → `vip` 槽不适用、`runDaily` 记 skip |
 | 天翼云盘 | `core/platform/cloud189/` | `5eba7b1`（2026-12-21）新增平台 | **已移植**；0.24.1 补了探测写回 |
 | 夸克网盘 | `core/platform/quark/` | `e89d890`（2026-12-24）扫码登录 + 本地现算 `kps/sign/vcode` | **已移植** 0.23.0（`QuarkCrypto.swift` + `QuarkDriver.swift`） |
 | vivo 社区 | `core/platform/vivo/` | `d817c86`（2026-12-26）新增平台 | **已移植** 0.24.0 |
@@ -67,7 +67,7 @@
 | `5f4931b`（2026-12-15） | 每个平台的奖励明细与趋势图 | **部分移植**：奖励明细有；趋势图没有，iOS 用账号页「最近七天」格子代替 |
 | `e6a4220`（2026-12-23） | SMZDM 平台 + release audit findings | **已核对，4 项里 2 项已跟上、2 项不适用**：① 日志脱敏键表补 `sess`/`smzdm_id`/`user_smzdm_id`、账号 ID 类字段 → 已跟上（0.24.4 换成「精确键表 + 片段匹配」，见下）；② `PlatformHttp` 允许 Cookie 保留空值（SMZDM 的 `device_type`）→ 已跟上（`SmzdmDriver` 手动拼 `device_type=`）；③ WebView 多域取凭据、**主域优先**（登录域上的同名临时 Cookie 会让接口判未登录）→ **0.24.4 跟上**（`WebLoginSheet.readCookies` 按 `domains` 顺序取、靠前优先）；④ proguard keep 规则 → Android 专有，不适用 |
 
-| 百度网盘 | `core/platform/baidupan/BaiduPanClient.kt` | `5d90c2136b`（2026-12-28）接入平台，652 行 | **已移植** 0.25.0：三通道（成长值 / 答题 / 积分）、业务码 421001 / 421003 / 9502、UA 与 Referer 口径、getinfo 昵称、20 条契约用例；上游自述未真机验证 |
+| 百度网盘 | `core/platform/baidupan/BaiduPanClient.kt` | `5d90c2136b`（2026-12-28）接入平台，652 行 | **已移植** 0.25.0：三通道（成长值 / 答题 / 积分）、业务码 421001 / 421003 / 9502、UA 与 Referer 口径、getinfo 昵称、20 条契约用例；上游自述未真机验证。**0.26.1 修资格判据**：非超会 `signinlist` 也回 0（上游「非会员成长值签到无权限跳过」夹具 `growth_status_unsigned`），改用会员身份接口（`gettemplatevariable` 的 `is_svip` / `is_evip`、`membership/user?method=query` 的 `vip_type` —— 上游 `member_info.json` 的 `vip_type: 2`）判超会；答题按 `dailyQuestion` 自己的回应判 |
 | 起点读书 | `core/platform/qidian/QidianClient.kt` + `QidianCredentials.kt` | `5d90c2136b`（2026-12-28）接入平台，549 行 | **已移植** 0.25.0：`QDInfo` / `SDKSign` 双 3DES 重签、`normParams` 归一化、UA 拼装、`checkin/detail` + `checkin` 两段、风险回执口径、粘贴三种形态解析、25 条契约用例；余额按排期不展示 |
 | WorkBuddy | `core/platform/workbuddy/WorkBuddyClient.kt` | `5d90c2136b`（2026-12-28）接入平台，988 行 | **已移植（只做签到）** 0.25.0：插件授权三步（state / token / account）、令牌临期续期、`billing/meter` 状态与领取五档回执、设备指纹派生、余额两条路径、单测；`WorkBuddyGrowthClient.kt`（成长中心六个动态槽）**未移植**，见待办 |
 ## 待办
@@ -82,6 +82,7 @@
 
 | 日期 | 改动 |
 | --- | --- |
+| 2026-12-29 | 0.26.1：资格检测补网易云（黑胶 VIP）；百度网盘资格判据从「signinlist ok」改为会员身份接口（上游夹具 `growth_status_unsigned` 证明非超会也回 0）；资格卡只在没资格时显示。非上游变更。 |
 | 2026-12-28 | 0.26.0 补网易云「黑胶乐签」（`vipSign`）：`WeApi.kt` → `NeteaseWeApi.swift`（两层 AES-128-CBC + RSA 纯模幂）、`signVipDaily` 四步 + 一键领成长值；待办 #1 结清。 |
 | 2026-12-28 | 上游 `5d90c2136b` 接入三个新平台；本仓库 0.25.0 全量移植：百度网盘（`BaiduPanDriver`）、起点读书（`QidianDriver`）、WorkBuddy（`WorkBuddyDriver`，只做签到）。基线推进到 `5d90c2136b`。 |
 | 2026-12-27 | 上游 2.11.0（`118caf2`）：移植再漫画（`0b54f6d` + `1045d7f`），基线推进到 `118caf2`。 |

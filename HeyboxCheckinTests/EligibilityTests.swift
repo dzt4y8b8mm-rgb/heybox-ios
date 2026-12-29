@@ -59,8 +59,10 @@ final class EligibilityTests: XCTestCase {
 
     // MARK: - 平台覆盖
 
-    func testHasEligibilityCheckCoversExactlySevenPlatforms() {
-        let expected: [PlatformKind] = [.mihoyo, .kuro, .tieba, .skland, .bilibili, .baidupan, .workbuddy]
+    func testHasEligibilityCheckCoversExactlyEightPlatforms() {
+        let expected: [PlatformKind] = [
+            .mihoyo, .kuro, .tieba, .skland, .bilibili, .baidupan, .workbuddy, .netease,
+        ]
         for platform in PlatformKind.allCases {
             XCTAssertEqual(platform.hasEligibilityCheck, expected.contains(platform),
                            "\(platform.rawValue) 的资格检测开关和 PlatformCheckinService.eligibility 要对得上")
@@ -80,5 +82,88 @@ final class EligibilityTests: XCTestCase {
         XCTAssertFalse(BaiduPanDriver.notVip(code: -6, message: "账户已过期"))
         XCTAssertFalse(BaiduPanDriver.notVip(code: 500, message: "系统繁忙"))
         XCTAssertFalse(BaiduPanDriver.notVip(code: nil, message: ""))
+    }
+
+    // MARK: - 百度网盘「还是不是超级会员」的判据（0.26.1：不能用 signinlist 的 error_code == 0 判超会）
+
+    private func dict(_ text: String) -> [String: Any] {
+        let data = Data(text.utf8)
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    func testBaiduPanTemplateSuperVip() {
+        // gettemplatevariable 的 result.is_svip / is_evip（f4pan / urldb 同款用法）
+        XCTAssertEqual(
+            BaiduPanDriver.templateSuperVip(dict(#"{"errno":0,"result":{"loginstate":1,"is_vip":"0","is_svip":"1"}}"#)),
+            true
+        )
+        XCTAssertEqual(
+            BaiduPanDriver.templateSuperVip(dict(#"{"errno":0,"result":{"is_vip":"0","is_svip":"0","is_evip":"0"}}"#)),
+            false
+        )
+        XCTAssertEqual(
+            BaiduPanDriver.templateSuperVip(dict(#"{"errno":0,"result":{"is_vip":1,"is_svip":0}}"#)),
+            false,
+            "普通会员不是超级会员"
+        )
+        XCTAssertEqual(BaiduPanDriver.templateSuperVip(dict(#"{"errno":0,"result":{"is_evip":"1"}}"#)), true)
+        XCTAssertNil(
+            BaiduPanDriver.templateSuperVip(dict(#"{"errno":0,"result":{}}"#)),
+            "响应里没有会员身份字段 → 看不出，不能当成不是超会"
+        )
+    }
+
+    func testBaiduPanMemberSuperVip() {
+        // 上游 member_info 夹具：vip_type 2 = 超级会员
+        XCTAssertEqual(
+            BaiduPanDriver.memberSuperVip(dict(
+                #"{"error_code":0,"data":{"level_info":{"current_level":7,"current_value":34567},"vip_type":2}}"#
+            )),
+            true
+        )
+        // 非超级会员：vip_type 0 / 1
+        XCTAssertEqual(
+            BaiduPanDriver.memberSuperVip(dict(
+                #"{"error_code":0,"data":{"level_info":{"current_level":0,"current_value":0},"vip_type":0}}"#
+            )),
+            false
+        )
+        XCTAssertEqual(BaiduPanDriver.memberSuperVip(dict(#"{"error_code":0,"data":{"vip_type":1}}"#)), false)
+        // Web 端口径：current_product.detail_cluster
+        XCTAssertEqual(
+            BaiduPanDriver.memberSuperVip(dict(#"{"error_code":0,"current_product":{"detail_cluster":"svip"}}"#)),
+            true
+        )
+        XCTAssertEqual(
+            BaiduPanDriver.memberSuperVip(dict(#"{"error_code":0,"current_product":{"detail_cluster":"vip"}}"#)),
+            false
+        )
+        // product_infos：有效期内的 svip 才算
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(
+            BaiduPanDriver.memberSuperVip(
+                dict(#"{"error_code":0,"product_infos":[{"detail_cluster":"svip","end_time":1800000100}]}"#),
+                now: now
+            ),
+            true
+        )
+        XCTAssertEqual(
+            BaiduPanDriver.memberSuperVip(
+                dict(#"{"error_code":0,"product_infos":[{"detail_cluster":"svip","end_time":1700000000}]}"#),
+                now: now
+            ),
+            false
+        )
+        XCTAssertEqual(
+            BaiduPanDriver.memberSuperVip(dict(#"{"error_code":0,"product_infos":[]}"#), now: now),
+            false,
+            "会员接口答了、没有任何会员产品 → 不是超会"
+        )
+        // 业务码明说不是：10001 not vip → false
+        XCTAssertEqual(BaiduPanDriver.memberSuperVip(dict(#"{"error_code":10001,"error_msg":"not vip"}"#)), false)
+        // 看不出（空 data / 登录过期 / 没见过的码）→ nil，不判「不适用」
+        XCTAssertNil(BaiduPanDriver.memberSuperVip(dict(#"{"error_code":0,"data":{}}"#)))
+        XCTAssertNil(BaiduPanDriver.memberSuperVip(dict(#"{"error_code":-6,"error_msg":"请先登录"}"#)))
+        XCTAssertNil(BaiduPanDriver.memberSuperVip(dict(#"{"error_code":500,"error_msg":"系统繁忙"}"#)))
     }
 }

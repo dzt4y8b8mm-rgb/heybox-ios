@@ -438,52 +438,129 @@ struct BaiduPanDriver: PlatformDriver {
         return text.contains("not vip") || text.contains("signin not allow")
     }
 
-    /// 只读资格检测：成长值签到 / 每日答题是超级会员才有的任务。
-    /// 判据就是执行时那两个业务码；查不到（断网 / -6 登录过期 / 没见过的码）不算「不适用」。
-    static func eligibility(_ cookies: [String: String]) async -> EligibilityReport {
-        var report = EligibilityReport()
-        var vip: Bool?
+    /// 网页端模板变量接口的会员字段：`is_vip` / `is_svip` / `is_evip` 直接给会员身份
+    /// （f4pan / urldb 同款用法；`fields` 要 URL 编码后带在 query 里）。
+    static let templateVipFields = "[\"username\",\"loginstate\",\"is_vip\",\"is_svip\",\"is_evip\"]"
 
-        do {
-            let status = try await growthStatus(cookies)
-            if status.loginExpired {
-                // 登录过期：两个槽都留 unknown，交给登录态那条线去判
-                LogStore.warn("baidupan", "资格检测：登录已过期")
-                return report
+    /// 模板变量返回 → 是否超级会员。nil = 响应里没有会员身份字段（查不到，不判）。
+    static func templateSuperVip(_ json: [String: Any]) -> Bool? {
+        guard let result = json["result"] as? [String: Any],
+              result["is_svip"] != nil || result["is_evip"] != nil else { return nil }
+        return flag(result["is_svip"]) || flag(result["is_evip"])
+    }
+
+    /// 会员接口（`membership/user?method=query`）返回 → 是否超级会员。nil = 看不出来。
+    /// `vip_type`：0 普通 / 1 普通会员 / 2 超级会员 / 3 至尊会员（多个开源脚本的口径）；
+    /// 另兼容 Web 端的 `current_product.detail_cluster` 与 `product_infos`（detail_cluster + end_time）。
+    static func memberSuperVip(_ json: [String: Any], now: Date = Date()) -> Bool? {
+        let env = envelope(json)
+        if env.loginExpired { return nil }
+        if let code = env.code, code != 0 {
+            return notVip(code: code, message: env.message) ? false : nil
+        }
+        let data = env.data ?? [:]
+        for box in [data, json] {
+            if let type = int64(box["vip_type"]) { return type >= 2 }
+            if let product = box["current_product"] as? [String: Any],
+               let cluster = product["detail_cluster"] as? String {
+                return cluster.lowercased() == "svip"
             }
-            if status.ok {
-                vip = true
-                report.slots["growth"] = .eligible
-            } else if notVip(code: status.code, message: status.message) {
-                vip = false
-                report.slots["growth"] = .notEligible(reason: "需要超级会员")
+        }
+        if let infos = (data["product_infos"] ?? json["product_infos"]) as? [[String: Any]] {
+            let stamp = Int64(now.timeIntervalSince1970)
+            return infos.contains { info in
+                (info["detail_cluster"] as? String)?.lowercased() == "svip"
+                    && (int64(info["end_time"]) ?? 0) > stamp
+            }
+        }
+        return nil
+    }
+
+    /// 只读查一次「是不是超级会员」：先模板变量，再会员接口；两路都没结论返回 nil（不判「不适用」）。
+    static func superVip(_ cookies: [String: String]) async -> Bool? {
+        do {
+            let response = try await PlatformHTTP.get(
+                "\(api)/api/gettemplatevariable?channel=chunlei&web=1&app_id=250528&clienttype=0"
+                    + "&fields=\(PlatformHTTP.formEncode(templateVipFields))",
+                cookies: cookies,
+                headers: mobileHeaders("https://pan.baidu.com/disk/home")
+            )
+            let json = try json(response)
+            if int64(json["errno"]) != -6, let verdict = templateSuperVip(json) {
+                return verdict
             }
         } catch {
-            LogStore.warn("baidupan", "资格检测 growth 失败：\(error.localizedDescription)")
+            LogStore.warn("baidupan", "超会判定（模板变量）失败：\(error.localizedDescription)")
+        }
+        do {
+            let response = try await PlatformHTTP.get(
+                "\(api)/rest/2.0/membership/user?\(webQuery)&method=query",
+                cookies: cookies,
+                headers: mobileHeaders(growthReferer)
+            )
+            return memberSuperVip(try json(response))
+        } catch {
+            LogStore.warn("baidupan", "超会判定（会员接口）失败：\(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// 只读资格检测：成长值签到是超级会员才有的任务（0.25.1 真机：非超会 signin 回 421003 signin not allow）。
+    /// 0.26.0 拿 `signinlist` 的 `error_code == 0` 当「已开通」是错的——非超会的 signinlist 也回 0
+    /// （上游「非会员成长值签到无权限跳过」夹具就是 `growth_status_unsigned`）；现在改用会员身份接口判。
+    /// 每日答题不是超会门槛（0.25.1 真机同一非超会账号答题照常完成、2/2），按题目接口自己的回应判。
+    /// 查不到（断网 / 登录过期 / 没见过的响应）一律不判「不适用」。
+    static func eligibility(_ cookies: [String: String]) async -> EligibilityReport {
+        var report = EligibilityReport()
+
+        if let vip = await superVip(cookies) {
+            report.slots["growth"] = vip ? .eligible : .notEligible(reason: "需要超级会员")
+        } else {
+            // 会员身份两个接口都没查成：退回成长值接口的业务码（10001 / not vip 才判不适用）
+            do {
+                let status = try await growthStatus(cookies)
+                if status.loginExpired {
+                    LogStore.warn("baidupan", "资格检测：登录已过期")
+                    return report
+                }
+                if !status.ok, notVip(code: status.code, message: status.message) {
+                    report.slots["growth"] = .notEligible(reason: "需要超级会员")
+                }
+            } catch {
+                LogStore.warn("baidupan", "资格检测 growth 失败：\(error.localizedDescription)")
+            }
         }
 
+        // 每日答题：有题就能答；只有接口明说 not vip（10001）才判不适用
         do {
             let question = try await dailyQuestion(cookies)
             if question.code == -6 {
                 // 登录过期：answer 留 unknown
             } else if question.ok {
-                if vip == nil { vip = true }
                 report.slots["answer"] = .eligible
             } else if notVip(code: question.code, message: question.message) {
-                if vip == nil { vip = false }
                 report.slots["answer"] = .notEligible(reason: "需要超级会员")
             }
         } catch {
             LogStore.warn("baidupan", "资格检测 answer 失败：\(error.localizedDescription)")
         }
 
-        if let vip {
-            report.rows = [EligibilityRow(
+        // 资格卡只摆没资格的：成长值不适用 → 一行说明原因
+        if report.slots["growth"]?.isNotEligible == true {
+            report.rows.append(EligibilityRow(
                 id: "vip",
                 label: "超级会员",
-                bound: vip,
-                detail: vip ? "已开通：成长值签到、每日答题都能做" : "未开通：成长值签到、每日答题不适用"
-            )]
+                bound: false,
+                detail: "未开通：成长值签到不适用"
+            ))
+        }
+        if report.slots["answer"]?.isNotEligible == true {
+            report.rows.append(EligibilityRow(
+                id: "answer",
+                label: "每日答题",
+                bound: false,
+                detail: "当前账号不能答题"
+            ))
         }
         return report
     }

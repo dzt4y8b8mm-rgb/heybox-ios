@@ -513,6 +513,9 @@ extension PlatformCheckinService {
         case .workbuddy:
             return await WorkBuddyDriver.eligibility(cookies)
 
+        case .netease:
+            return await NeteaseDriver.eligibility(cookies)
+
         default:
             return EligibilityReport()
         }
