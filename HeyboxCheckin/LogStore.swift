@@ -348,7 +348,7 @@ enum LogStore {
             } else {
                 // colon..<valueStart 含冒号、空白和值的起始引号；值本身先洗掉 URL 查询参数。
                 let rawValue = String(rest[valueStart..<valueEnd])
-                result += rest[colon..<valueStart] + scrubURLQueryValues(rawValue) + "\""
+                result += String(rest[colon..<valueStart]) + scrubURLQueryValues(rawValue) + "\""
             }
             rest = rest[rest.index(after: valueEnd)...]
         }
