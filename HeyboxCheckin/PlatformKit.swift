@@ -429,6 +429,10 @@ struct PlatformRunResult {
     /// **不是失败**——调用方看到它不能写当天记录、不能进完成度分母、不能挂锁屏实时活动、
     /// 不能记风控暂停；界面上按「网络未连接」弹一句就完事。
     var offline: Bool = false
+    /// 需要用户去官方 App 手动处理的事：槽 → 给用户的一句话
+    /// （如社区打卡要人机验证，去米游社 App 手动打卡一次）。
+    /// 不算失败也不进摘要弹窗，持久化后显示在详情页「每日任务」下方的小卡片。
+    var manualActions: [String: String] = [:]
 
     /// 带分类的失败。第一批起新代码都走这个。
     static func failure(_ message: String, kind: FailureKind) -> PlatformRunResult {
@@ -911,6 +915,64 @@ enum PlatformRecordStore {
             day = day.addingTimeInterval(-86_400)
         }
         return count
+    }
+}
+
+// MARK: - 手动处理事项（详情页小卡片）
+
+/// 「需要你手动处理」的持久化事项：槽 → 一句话。
+///
+/// 和 `RiskGuard`（账号级当日暂停）、`BiliShareGuard`（B 站分享 7 天暂停）分工：
+/// 这里存 driver 在**一次成功/部分成功的结果里**带出来的槽级人工步骤，
+/// 比如米游社社区打卡要人机验证（其它游戏照样签成功，结果不是失败，所以不能靠失败分类弹窗）。
+/// 按账号持久化、跨天保留；对应槽成功 / 不适用 / 待补凭据（finish / skip / waiting）或账号删除时清掉。
+enum ManualActionStore {
+
+    /// 存储后端：生产是 UserDefaults，测试换 `MemoryBackend`。
+    static var backend: StoreBackend = UserDefaultsBackend()
+    private static let prefix = "platform-manual-actions-"
+    private static let queue = DispatchQueue(label: "cn.heybox.store.manual-actions")
+
+    /// 这个账号当前所有手动处理事项（槽 → 文案）。
+    static func all(account: String) -> [String: String] {
+        queue.sync { load(account) }
+    }
+
+    private static func load(_ account: String) -> [String: String] {
+        guard let data = backend.read(prefix + account),
+              let map = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return map
+    }
+
+    private static func save(_ map: [String: String], account: String) {
+        if map.isEmpty {
+            backend.delete(prefix + account)
+        } else if let data = try? JSONEncoder().encode(map) {
+            _ = backend.write(data, account: prefix + account)
+        }
+    }
+
+    /// 合并一次执行结果：成功 / 不适用 / 待补凭据的槽清掉旧提示，新带出来的手动事项写进去。
+    static func merge(account: String, result: PlatformRunResult) {
+        queue.sync {
+            var map = load(account)
+            for (slot, state) in result.tasks {
+                switch state {
+                case .finish, .skip, .waiting:
+                    map.removeValue(forKey: slot)
+                case .executed:
+                    break
+                }
+            }
+            for (slot, text) in result.manualActions where !text.isEmpty {
+                map[slot] = text
+            }
+            save(map, account: account)
+        }
+    }
+
+    static func clearAll(account: String) {
+        queue.sync { save([:], account: account) }
     }
 }
 

@@ -292,6 +292,19 @@ OPPO商城是上游 `81e1e548`（2026-12-29「接入 OPPO商城」）新接的�
 - **百度答题过期文案**：`BaiduPanDriver.eligibility` 的答题不适用原因改为「当前账号不能答题」；`PlatformViews.notApplicableNote` 的百度兜底只给 `growth` 写「需要超级会员」，`answer` 写「今天没有题目」。
 - **测试**：`EligibilityTests` 平台数 8 → 9；`LogRedactTests` 加 `sanitize` 用例；新增 `ReviewFixTests`（B 站全失败 / 部分成功 / 全 skip）。
 
+### 13.62 0.28.0 展示改版：删今天页结果大卡、详情页手动处理小卡片、风控暂停开关置灰、四页大标题统一
+
+- **今天页去掉全账号结果大卡**：`TodayView.performRunAll` 正常跑完不再把 `heyboxText + platformText` 拼进 `message` 贴卡片（每账号结果由账号行 / 详情页承载）；只有跑到一半断网中止的摘要仍留 `message`（异常结果，不是常规汇总），扫码补 stoken 的结果弹窗照旧。`message` 卡片结构只服务这两处异常消息。
+- **详情页「每日任务」下方手动处理小卡片**：`PlatformRunResult.manualActions: [String: String]`（槽 → 一句话）＋ `ManualActionStore`（`platform-manual-actions-<accountId>`，按账号持久化、跨天保留）。`PlatformCheckinService.runAll` / `run`（手动与快捷指令共用）在 `PlatformRecordStore.merge` 后调 `ManualActionStore.merge`：`finish / skip / waiting` 清该槽旧提示，`executed` 保留，再写入新 `manualActions`；删除账号与清理 strays 时 `ManualActionStore.clearAll`。
+  - `MiHoYoDriver`：`BbsOutcome.needManual(String)` 拆出社区打卡人机验证（`需要人机验证，去米游社 App 手动打卡一次`），`runDaily` 记 `manual["bbs"]`；有 `manual` 的失败分支保留 `tasks / manualActions`（成功分支也带 `manualActions`）。
+  - `KuroDriver`：`catch KuroError` 里 `failureKind` 为 `.captcha` / `.riskBlocked` 时记 `manual[game.slot] = errorDescription`；全失败但有 `manual` 时同样保留 `tasks / manualActions`。
+  - 账号级 `RiskGuard` 暂停（`reason` 为 `.captcha` / `.riskBlocked`）与 B 站分享 7 天暂停（`BiliShareGuard.isPaused` + `pausedDays`）不落库，由 `PlatformDetailView.manualActionItems` 每次从守卫状态动态生成；槽级 `manualNotes` 来自 `reload()` 里的 `ManualActionStore.all(account:)`，按 `platform.taskSlots` 顺序且只展示当前仍启用的槽。
+  - 卡片样式：`hand.raised.fill` 橙色图标 + 槽标题（或「需要人机验证」/「风控暂停中」/「分享暂停中」）+ 一句话说明，`CardStyle.background`，间距走 `Space`。
+- **B 站分享风控暂停 7 天开关置灰**：`PlatformDetailView.taskRow` 对 `platform == .bilibili && slot == "share" && BiliShareGuard.isPaused(account.id)` 的行右侧标「暂停中」；`editable` 时开关用 `Toggle("", isOn: .constant(enabled)).tint(Color(.systemGray3)).disabled(true)`，不改写 `PlatformTaskPrefs` 里存的开关值，暂停到期自动恢复原状态。
+- **四页大标题统一**：`TodayView` / `RecordView` 去掉自定义 `Text("今天")` / `Text("记录")` 大标题与 `.toolbar(.hidden, for: .navigationBar)`，改挂 `.navigationTitle("今天")` / `.navigationTitle("记录")`（默认 large，与 `AccountView` / `SettingsView` 一致，上滑收缩成导航栏标题）；今天页顶部保留日期行小字。
+- **测试**：新增 `ManualActionTests`（`ManualActionStore.merge` 的 finish/skip/waiting 清槽、executed 保留、空文案不覆盖、失败结果照存、`clearAll` 只清指定账号）。
+- **未真机验证**：OPPO商城沿用 0.27.0 挂账；本版展示改动待用户真机验收。
+
 ### 13.6 失败分类（FailureKind）：一种失败一种下一步
 
 在这一批之前，失败只有「一句文案 + 一个 `sessionExpired` 布尔」，于是同一件事在不同平台写法各异，最典型的是**断网被写成「登录已过期」**（0.24.1、0.24.2 各修过一次，还有几处没修）。现在所有失败都必须落到下面 9 类之一。

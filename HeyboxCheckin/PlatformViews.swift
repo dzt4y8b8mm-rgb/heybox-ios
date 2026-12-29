@@ -408,6 +408,9 @@ struct PlatformDetailView: View {
     /// 今天的资格检测结果（会员 / 绑定）：不适用槽的行上写「不适用」，不进分母。
     @State private var eligibility = EligibilityReport()
     @State private var checkingEligibility = false
+    /// 需要用户手动处理的事项（槽 → 文案），如社区打卡要人机验证、风控拦截等。
+    /// 存在 `ManualActionStore` 里跨天保留，这里读出来在「每日任务」下方画小卡片。
+    @State private var manualNotes: [String: String] = [:]
 
     private var platform: PlatformKind { account?.platform ?? .bilibili }
 
@@ -421,6 +424,7 @@ struct PlatformDetailView: View {
                     }
                     balanceCard(account)
                     tasksCard(account)
+                    manualActionCards(account)
                     if account.platform == .mihoyo {
                         mihoyoLoginCard(account)
                     }
@@ -668,6 +672,7 @@ struct PlatformDetailView: View {
         account = PlatformAccountStore.find(accountId)
         record = PlatformRecordStore.today(account: accountId)
         slots = PlatformTaskPrefs.enabledSlots(platform, account: accountId)
+        manualNotes = ManualActionStore.all(account: accountId)
         // 先用当天缓存把「不适用」摆出来，不然进页面那几秒分母还是全量、行上也没标签；
         // 随后再后台重查一遍（刚开会员 / 刚绑角色当天就能恢复）。
         if eligibility.slots.isEmpty, let cached = state.platformEligibility[accountId] {
@@ -877,6 +882,8 @@ struct PlatformDetailView: View {
         // 服务端标的跳过那条，后面手动执行成了 finish 就恢复显示。
         let notApplicable = eligibility.notEligibleSlots.contains(slot)
             || (recordSkippedSlots.contains(slot) && !done)
+        // 风控暂停 7 天的任务（B 站分享）：暂停期间开关锁定置灰，不改写存着的开关值。
+        let sharePaused = platform == .bilibili && slot == "share" && BiliShareGuard.isPaused(account.id)
 
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
@@ -898,6 +905,11 @@ struct PlatformDetailView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.trailing, editable ? 6 : 0)
+            } else if sharePaused {
+                Text("暂停中")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, editable ? 6 : 0)
             } else {
                 TaskStateMark(phase: phase, done: done, enabled: enabled)
                     .padding(.trailing, editable ? 6 : 0)
@@ -908,6 +920,13 @@ struct PlatformDetailView: View {
                     // 不适用的任务选项：直接关闭、置灰、点不动；不改写用户存着的开关值，
                     // 等开了会员 / 绑了角色（资格恢复）就照原样回来。
                     Toggle("", isOn: .constant(false))
+                        .labelsHidden()
+                        .tint(Color(.systemGray3))
+                        .disabled(true)
+                } else if sharePaused {
+                    // 风控暂停期间一直置灰锁定（连开/关都不让改），暂停结束自动恢复；
+                    // 存的开关值不动，所以恢复后还是原来的选择。
+                    Toggle("", isOn: .constant(enabled))
                         .labelsHidden()
                         .tint(Color(.systemGray3))
                         .disabled(true)
@@ -936,6 +955,72 @@ struct PlatformDetailView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
+    }
+
+    // MARK: - 需要手动处理的小卡片（每日任务下方）
+
+    private struct ManualCardItem: Identifiable {
+        let id: String
+        let title: String
+        let text: String
+    }
+
+    /// 需要用户去官方 App 手动处理的事：账号级风控/人机验证暂停、B 站分享 7 天暂停、driver 带回来的槽级提示。
+    private func manualActionItems(_ account: PlatformAccount) -> [ManualCardItem] {
+        var items: [ManualCardItem] = []
+        if RiskGuard.isPaused(account.id) {
+            let reason = RiskGuard.reason(account.id)
+            items.append(ManualCardItem(
+                id: "risk",
+                title: reason == .captcha ? "需要人机验证" : "风控暂停中",
+                text: "去对应平台 App 手动签一次或过一次验证；今天不再自动重试，明天 0 点自动恢复。"
+            ))
+        }
+        if account.platform == .bilibili, slots.contains("share"), BiliShareGuard.isPaused(account.id) {
+            let days = BiliShareGuard.pausedDays(account.id)
+            let tail = days > 0 ? "约 \(days) 天后恢复" : "暂停期快结束了"
+            items.append(ManualCardItem(
+                id: "share-paused",
+                title: "分享暂停中",
+                text: "被 B 站风控拦了，\(tail)；暂停期间自动执行会跳过分享。"
+            ))
+        }
+        for slot in account.platform.taskSlots {
+            guard slots.contains(slot), let text = manualNotes[slot], !text.isEmpty else { continue }
+            items.append(ManualCardItem(
+                id: "slot-\(slot)",
+                title: account.platform.taskTitles[slot] ?? slot,
+                text: text
+            ))
+        }
+        return items
+    }
+
+    @ViewBuilder
+    private func manualActionCards(_ account: PlatformAccount) -> some View {
+        let items = manualActionItems(account)
+        if !items.isEmpty {
+            VStack(spacing: Space.sm) {
+                ForEach(items) { item in
+                    HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                        Image(systemName: "hand.raised.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: Space.xxs) {
+                            Text(item.title)
+                                .font(.footnote.weight(.semibold))
+                            Text(item.text)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(Space.md)
+                    .background(CardStyle.background)
+                }
+            }
+        }
     }
 
     /// 「不适用」那一行为什么不适用：优先用资格检测给的原因，没检测到时按平台兜底
@@ -1019,6 +1104,7 @@ struct PlatformDetailView: View {
             for stray in strays {
                 PlatformAccountStore.remove(stray.id)
                 PlatformTaskPrefs.remove(stray.id)
+                ManualActionStore.clearAll(account: stray.id)
             }
             message = "扫的是另一个米游社账号，和这个账号不一样，这次没改。要新增请回账号页点「+」。"
             noticeTitle = "这次没改动"

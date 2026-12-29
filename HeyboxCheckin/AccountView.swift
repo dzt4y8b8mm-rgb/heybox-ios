@@ -46,6 +46,7 @@ struct AccountView: View {
                                 Button(role: .destructive) {
                                     if !PlatformAccountStore.remove(account.id) { storeError = Self.storeFailedText }
                                     PlatformTaskPrefs.remove(account.id)
+                                    ManualActionStore.clearAll(account: account.id)
                                     reload()
                                     state.accountVersion += 1
                                 } label: {

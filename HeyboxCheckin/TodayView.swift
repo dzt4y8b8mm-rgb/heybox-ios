@@ -92,7 +92,7 @@ struct TodayView: View {
                 .padding(20)
             }
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationTitle("今天")
             .refreshable {
                 // 用独立任务跑，别让刷新手势的取消把网络请求一起掐掉。
                 // 整个刷新在主线程上跑：`reload()` 写的是 @State，跑到后台线程会被丢掉，
@@ -180,15 +180,10 @@ struct TodayView: View {
         .accessibilityHint("到设置里看怎么用快捷指令定时")
     }
     private var header: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("今天")
-                .font(.largeTitle.bold())
-            Text(TodayFormat.dateLine())
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.top, 6)
-        .padding(.bottom, 4)
+        Text(TodayFormat.dateLine())
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .padding(.bottom, 4)
     }
 
     /// 所有启用账号都做完了。
@@ -538,8 +533,10 @@ struct TodayView: View {
             reload()
             await TodayRefresher.refreshAll(state, force: true)
             DailyCache.markAutoRefreshed()
+            // 正常跑完不再往今天页贴全账号结果大卡：各账号结果在账号行和详情页看，
+            // 需要手动处理的事在对应账号详情页「每日任务」下方有小卡片。
+            // 只有跑到一半断网这种异常中止才把摘要留在页面上（下面 offline 分支）。
             let parts = [heyboxText, platformText].filter { !$0.isEmpty }
-            message = parts.joined(separator: "\n")
 
             // 跑完就把锁屏 / 灵动岛对齐一次：全完成直接收掉，还有没做完的就更新成最新数字。
             let missed = await MissedReminder.check()

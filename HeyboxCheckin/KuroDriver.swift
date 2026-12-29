@@ -192,6 +192,7 @@ struct KuroDriver: PlatformDriver {
         var goodsTotal = Int64(0)
         var anySuccess = false
         var networkError = false
+        var manual: [String: String] = [:]
 
         for game in picked {
             onStep?(game.slot, .running)
@@ -225,7 +226,14 @@ struct KuroDriver: PlatformDriver {
             } catch let error as KuroError {
                 tasks[game.slot] = .executed
                 onStep?(game.slot, .failed)
-                notes.append(error.errorDescription ?? "\(game.label) 失败")
+                let text = error.errorDescription ?? "\(game.label) 失败"
+                notes.append(text)
+                // 人机验证 / 风控要用户去官方 App 手动处理一次：另一个游戏签成功时整次仍是成功，
+                // 单靠失败分类会丢，所以记进 manualActions 给详情页小卡片。
+                let kind = Self.failureKind(error)
+                if kind == .captcha || kind == .riskBlocked {
+                    manual[game.slot] = text
+                }
             } catch {
                 networkError = true
                 tasks[game.slot] = .executed
@@ -239,16 +247,28 @@ struct KuroDriver: PlatformDriver {
         // 全 skip（选中的游戏都没绑角色）不是失败：保留 tasks 让分母剔掉，别记成失败。
         let allSkipped = !tasks.isEmpty && tasks.values.allSatisfy { $0 == .skip }
         guard anySuccess || allSkipped else {
-            return networkError
-                ? .failure("签到失败：网络异常，连不上库街区", kind: .network)
-                : .failure(notes.isEmpty ? "签到失败" : notes.joined(separator: " · "), kind: .unknown)
+            if networkError {
+                return .failure("签到失败：网络异常，连不上库街区", kind: .network)
+            }
+            let message = notes.isEmpty ? "签到失败" : notes.joined(separator: " · ")
+            guard !manual.isEmpty else { return .failure(message, kind: .unknown) }
+            // 有需要手动处理的事：保留 tasks / manualActions，别让失败分支把小卡片吞掉。
+            return PlatformRunResult(
+                success: false,
+                summary: message,
+                tasks: tasks,
+                error: message,
+                errorKind: .unknown,
+                manualActions: manual
+            )
         }
         return PlatformRunResult(
             success: true,
             summary: notes.joined(separator: " · "),
             tasks: tasks,
             rewards: rewards,
-            labels: labels
+            labels: labels,
+            manualActions: manual
         )
     }
 

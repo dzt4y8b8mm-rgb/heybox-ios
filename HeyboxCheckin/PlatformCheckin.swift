@@ -136,6 +136,7 @@ enum PlatformCheckinService {
             // 走的是 driver 直调，不会返回 skipped；这里保留判断，防止以后改成调 run() 时漏掉。
             if !result.skipped {
                 PlatformRecordStore.merge(result, account: account.id)
+                ManualActionStore.merge(account: account.id, result: result)
             }
             Self.notePause(result: result, account: account, onNeedsManual: onNeedsManual)
             let ms = Int(Date().timeIntervalSince(started) * 1000)
@@ -245,6 +246,7 @@ enum PlatformCheckinService {
             PlatformAccountStore.setCookies(account.id, cookies)
         }
         PlatformRecordStore.merge(result, account: account.id)
+        ManualActionStore.merge(account: account.id, result: result)
         Self.notePause(result: result, account: account)
         let ms = Int(Date().timeIntervalSince(started) * 1000)
         LogStore.info("平台", "结束 \(account.platform.label)｜\(LogStore.maskId(account.accountId)) \(ms)ms success=\(result.success) tasks=\(Self.describe(result.tasks)) 摘要=\(result.summary.replacingOccurrences(of: "\n", with: " / "))")

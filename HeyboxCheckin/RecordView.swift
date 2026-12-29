@@ -38,10 +38,6 @@ struct RecordView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("记录")
-                        .font(.largeTitle.bold())
-                        .padding(.top, 6)
-
                     chips
 
                     if accounts.isEmpty && platformAccounts.isEmpty {
@@ -92,7 +88,7 @@ struct RecordView: View {
                 .padding(20)
             }
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationTitle("记录")
             .onAppear { reload() }
             .onChange(of: state.recordVersion) { _ in reload() }
             .onChange(of: state.accountVersion) { _ in reload() }

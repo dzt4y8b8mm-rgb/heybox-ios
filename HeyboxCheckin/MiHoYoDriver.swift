@@ -351,7 +351,7 @@ struct MiHoYoDriver: PlatformDriver {
             switch outcome {
             case .needCredentials, .sessionExpired:
                 return .expired
-            case .failed(let message):
+            case .failed(let message), .needManual(let message):
                 // 只有服务端明确判失效才算过期（上面那个分支）。
                 // 其它失败（含断网、人机验证、接口异常）都不动登录态。
                 return .failed(message)
@@ -388,6 +388,7 @@ struct MiHoYoDriver: PlatformDriver {
         var roles = 0
         var done = 0
         var rewards: [String: Int64] = [:]
+        var manual: [String: String] = [:]
 
         let games = Game.allCases.filter { options.contains($0.rawValue) }
         let hasLToken = !(cookies["ltoken"] ?? cookies["ltoken_v2"] ?? "").isEmpty
@@ -465,6 +466,12 @@ struct MiHoYoDriver: PlatformDriver {
                 tasks["bbs"] = .waiting
                 onStep?("bbs", .failed)
                 notes.append("社区打卡 凭据已失效，请重新登录")
+            case .needManual(let message):
+                tasks["bbs"] = .executed
+                onStep?("bbs", .failed)
+                notes.append("社区打卡 失败：\(message)")
+                // 游戏照样签成功时整次仍是成功，不能靠失败分类提示；单独记下来给详情页小卡片。
+                manual["bbs"] = message
             case .failed(let message):
                 tasks["bbs"] = .executed
                 onStep?("bbs", .failed)
@@ -476,7 +483,16 @@ struct MiHoYoDriver: PlatformDriver {
         let allSkipped = !tasks.isEmpty && tasks.values.allSatisfy { $0 == .skip }
         if !anySuccess && !allSkipped {
             let message = notes.isEmpty ? "签到失败" : notes.joined(separator: "；")
-            return .failure(message, kind: .unknown)
+            guard !manual.isEmpty else { return .failure(message, kind: .unknown) }
+            // 有需要手动处理的事：保留 tasks / manualActions，别让详情页小卡片被失败分支吞掉。
+            return PlatformRunResult(
+                success: false,
+                summary: message,
+                tasks: tasks,
+                error: message,
+                errorKind: .unknown,
+                manualActions: manual
+            )
         }
 
         var summary = notes.joined(separator: " · ")
@@ -490,7 +506,8 @@ struct MiHoYoDriver: PlatformDriver {
             summary: summary,
             tasks: tasks,
             rewards: rewards,
-            refreshedCookies: cookies == account.cookies ? nil : cookies
+            refreshedCookies: cookies == account.cookies ? nil : cookies,
+            manualActions: manual
         )
     }
 
@@ -546,6 +563,8 @@ struct MiHoYoDriver: PlatformDriver {
         /// `message.contains("失效")` 反推过期——网络错误的描述里也可能带「失效」两字，
         /// 所以断网会被判成登录过期。现在给一个独立情形，不再靠文案猜。
         case sessionExpired
+        /// 人机验证之类必须用户去官方 App 手动处理一次的情况（会进详情页小卡片）。
+        case needManual(String)
         case failed(String)
     }
 
@@ -582,7 +601,7 @@ struct MiHoYoDriver: PlatformDriver {
         case alreadySigned, bbsAlready:
             return .success(already: true, points: 0)
         case bbsCaptcha:
-            return .failed("需要人机验证，去米游社 App 手动打卡一次")
+            return .needManual("需要人机验证，去米游社 App 手动打卡一次")
         case -100, 10001:
             return .sessionExpired
         default:
@@ -776,6 +795,7 @@ enum MiHoYoStokenNeed {
         for stray in strays {
             PlatformAccountStore.remove(stray.id)
             PlatformTaskPrefs.remove(stray.id)
+            ManualActionStore.clearAll(account: stray.id)
         }
         LogStore.warn("mihoyo", "补登录扫到别的账号，撤掉 \(strays.count) 条临时记录")
         return (false, "扫的是另一个米游社账号，和这个号不一样，这次没改动。要新增账号请回账号页点「+」。")

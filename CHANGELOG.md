@@ -1,3 +1,15 @@
+## 0.28.0
+
+**展示改版（用户四项要求）：今天页删全账号结果大卡、详情页「每日任务」下方出手动处理小卡片、风控暂停 7 天的任务开关置灰锁定、今天/记录页大标题与账号/设置页统一。**
+
+- **今天页删全账号结果大卡**：`TodayView.performRunAll` 正常跑完不再把各平台汇总拼进 `message` 贴成卡片；各账号结果看账号行 / 详情页。跑到一半断网中止的摘要与扫码补 stoken 结果仍留页面（异常提示，不是常规汇总）。
+- **详情页手动处理小卡片**：新增 `PlatformRunResult.manualActions` + `ManualActionStore`（按账号持久化，跨天保留；槽完成 / 不适用 / 待补凭据自动清，删账号一起清）。`PlatformCheckinService.runAll` / `run` 自动合并。米游社社区打卡人机验证改走独立 `BbsOutcome.needManual`，库街区槽级人机验证 / 风控记 `manual[slot]`，失败分支也保留 `tasks / manualActions`；账号级 `RiskGuard` 暂停与 B 站分享暂停从守卫状态动态生成。小卡片只展示当前启用槽，按 `platform.taskSlots` 顺序排在「每日任务」下面，没有事项不显示。
+- **B 站分享暂停开关置灰**：`BiliShareGuard.isPaused(account.id)` 期间分享行标「暂停中」，从账号页进入时开关 `constant(enabled)` + 灰色 + `disabled(true)`，不改写存的开关值，7 天到期自动恢复。
+- **四页大标题统一**：`TodayView` / `RecordView` 去掉自定义大标题与隐藏导航栏，改挂 `.navigationTitle("今天")` / `.navigationTitle("记录")`，和账号页、设置页一样用系统大标题，上滑收缩成导航栏标题。
+- **测试**：新增 `ManualActionTests`（merge 清槽 / 保留 / 覆盖、失败结果照存、clearAll 隔离账号）。
+- **文档**：README 平台表（B 站）、功能列表、已知限制；`DESIGN.md` 页面结构；`docs/IMPLEMENTATION.md` 13.62；`project.yml` 0.28.0 (125)。
+- **未真机验证**：OPPO商城沿用 0.27.0 挂账；本版四项展示改动待用户真机验收。
+
 ## 0.27.1
 
 **代码审查打回一批，7 条全修：资格检测补微博、失败 / skip 口径理顺、提醒与记录页分母对齐、日志统一脱敏。**
