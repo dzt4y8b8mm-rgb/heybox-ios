@@ -9,7 +9,7 @@
   - **探测与失败分类**：`isLogin` 三态（`code 403` 判过期、断网 / 429 / 5xx 不判过期）；`inspect` / `status` 只判登录态（不猜今天签没签）。403 判 `sessionExpired`（不是风控），429 判 `rateLimited`，5xx 判 `serverChanged`，断网判 `network`。
   - **能力开关一次接全**：`PlatformKind` 枚举 / 标签「OPPO商城」/ 图标 `cart.fill` / 绿色 / 槽 `checkin`「每日签到」/ 余额单位「积分」/ 默认开 / 登录方式 `[.web]` / `PlatformRegistry` / `inspect` 与 `status` / 平台详情页今日获得与余额展示。无会员或绑定门槛，不接资格检测。
   - **通用网页登录增强（`WebLoginSheet`）**：新增 `credentialCheck`（凭据判定可自定义，不再只认 Cookie 名）、`credentialDomains`（只看指定域的 Cookie）、`desktopViewportWidth`（桌面布局视口）；粘贴 Cookie 的提示与草稿存取同步适配。
-- **测试**：新增 `OppoContractTests`（16 条纯逻辑：JSON / XML 信封、数字与字符串解析、活动发现与相对链接、DSL 括号配平、签到组件候选、累计奖命中、请求体、摘要、奖励、渠道 Cookie、失效文案、失败分类、平台接线）；`PlatformFailureMappingTests` 补齐百度网盘 / 起点读书 / WorkBuddy / OPPO商城 四个映射，总数 14 → 18。
+- **测试**：新增 `OppoContractTests`（20 条纯逻辑：JSON / XML 信封、数字与字符串解析、活动发现与相对链接、DSL 括号配平、签到组件候选、累计奖命中、请求体、摘要、奖励、渠道 Cookie、失效文案、失败分类、平台接线）；`PlatformFailureMappingTests` 补齐百度网盘 / 起点读书 / WorkBuddy / OPPO商城 四个映射，总数 14 → 18。
 - **文档**：README（首行平台列表、平台表新增 OPPO商城 行、已知限制 17 → 18 个平台 + OPPO商城未真机验证说明、免责声明补齐百度网盘 / 起点读书 / WorkBuddy / OPPO商城）、`docs/IMPLEMENTATION.md`（文件表、13.60 小节、登录方式表补 4 行、失败分类表）、`UPSTREAM.md`（基线推进到 `81e1e548`、平台行、变更记录）、`NOTICE`（0.27.0 补充）。
 - **未真机验证**：上游自述「2026-12-28 按公开协议整理，尚未用真实账号验证」，本版同样未真机验证；首跑以日志里的 `code` / `message` 为准。
 
