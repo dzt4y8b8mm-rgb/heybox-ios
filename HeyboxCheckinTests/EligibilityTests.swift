@@ -69,6 +69,53 @@ final class EligibilityTests: XCTestCase {
         }
     }
 
+    // MARK: - B 站大会员权益：只有年度及以上大会员可领（0.28.2 真机反馈）
+
+    func testBilibiliAnnualVipOnlyEligibility() {
+        // 月度大会员：不是年度 → 不适用，不进分母，不能当成可领
+        let monthly = BilibiliDriver.vipEligibility(
+            isLogin: true, isVip: true, vipType: 1, vipLabel: "月度大会员"
+        )
+        XCTAssertEqual(monthly.slots["vip"], .notEligible(reason: "需要年度大会员"))
+        XCTAssertEqual(monthly.notEligibleSlots, ["vip"])
+        XCTAssertFalse(monthly.rows.first?.bound ?? true)
+        // 年度大会员：可领
+        let annual = BilibiliDriver.vipEligibility(
+            isLogin: true, isVip: true, vipType: 2, vipLabel: "年度大会员"
+        )
+        XCTAssertEqual(annual.slots["vip"], .eligible)
+        XCTAssertTrue(annual.notEligibleSlots.isEmpty)
+        XCTAssertTrue(annual.rows.first?.bound ?? false)
+        // 没开大会员：沿用「需要大会员」
+        let none = BilibiliDriver.vipEligibility(
+            isLogin: true, isVip: false, vipType: 0, vipLabel: ""
+        )
+        XCTAssertEqual(none.slots["vip"], .notEligible(reason: "需要大会员"))
+        // type 字段缺失时用 label 兜底
+        let labelFallback = BilibiliDriver.vipEligibility(
+            isLogin: true, isVip: true, vipType: 0, vipLabel: "年度大会员"
+        )
+        XCTAssertEqual(labelFallback.slots["vip"], .eligible)
+        // 未登录 / 查不到：空报告，不算不适用
+        let guest = BilibiliDriver.vipEligibility(
+            isLogin: false, isVip: false, vipType: 0, vipLabel: ""
+        )
+        XCTAssertTrue(guest.slots.isEmpty)
+    }
+
+    func testBilibiliNavParsesVipTypeAndLabel() {
+        let monthly = dict(#"{"isLogin":true,"vip":{"status":1,"type":1,"label":{"text":"月度大会员"}}}"#)
+        let m = BilibiliDriver.navInfo(from: monthly)
+        XCTAssertTrue(m.isVip)
+        XCTAssertEqual(m.vipType, 1)
+        XCTAssertFalse(m.isAnnualVip)
+        let annual = dict(#"{"isLogin":true,"vip":{"status":1,"type":2,"label":{"text":"年度大会员"}}}"#)
+        let a = BilibiliDriver.navInfo(from: annual)
+        XCTAssertTrue(a.isAnnualVip)
+        let none = dict(#"{"isLogin":true,"vip":{"status":0,"type":0,"label":{"text":""}}}"#)
+        XCTAssertFalse(BilibiliDriver.navInfo(from: none).isAnnualVip)
+    }
+
     // MARK: - 百度网盘「不是超级会员」判据（照上游夹具）
 
     func testBaiduPanNotVipCodes() {

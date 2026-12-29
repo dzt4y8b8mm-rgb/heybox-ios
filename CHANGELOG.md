@@ -1,3 +1,12 @@
+## 0.28.2
+
+**修 0.28.1 真机打回：B 站大会员权益只有年度及以上大会员可领取，非年费账号不再记失败，改标「不适用」、开关置灰、不进分母。**
+
+- **B 站资格检测按年度判断**：`BilibiliDriver.Nav` 解析 nav 的 `vip.type`（0 无 / 1 月度 / 2 年度及以上）与 `vip.label.text`，新增 `isAnnualVip`；`eligibility` 改走纯逻辑 `vipEligibility`：没开大会员 → 「需要大会员」，开了但非年度 → 「需要年度大会员」，年度及以上 → 有资格；查不到 / 未登录仍为 unknown，不误判不适用。
+- **非年度不跑接口、不记失败**：`runDaily` 大会员分支改判 `!nav.isAnnualVip` → `tasks["vip"] = .skip`、`.skipped`、清暂停、备注「大会员权益需要年度大会员」；`VipOutcome` 新增 `.notEligible`，code `6034010` 或文案含「年度大会员 / 仅年」也按不适用处理，不再走 `.failed` 记失败。风控仍按 403/412、-403/-412、账号异常 / 风控暂停 7 天。
+- **测试**：`EligibilityTests` 补年度 / 月度 / 未开通 / label 兜底 / 未登录与 nav 解析用例；`TaskPauseTests` 补 `6034010` 与年度大会员文案判 `.notEligible`。
+- **文档**：README（平台表 / 资格检测 / 已知限制）、`docs/IMPLEMENTATION.md` 13.58 与新增 13.64、`CHANGELOG.md`；`project.yml` 0.28.2 (127)。
+
 ## 0.28.1
 
 **修 0.28.0 真机打回：B 站大会员权益风控失败后开关没置灰、暂停任务仍占分母、暂停卡只写笼统「分享暂停中」；更新提示改每次冷启动；米游社「社区打卡」改名；OPPO商城真机结案。**

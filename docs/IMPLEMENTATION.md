@@ -244,7 +244,7 @@ WorkBuddy 是这批的第三个平台，登录方式和其它所有平台都不�
   - 森空岛：`SklandDriver.roleBindings` 的 `game.rawValue`（arknights / endfield）。
   - 贴吧：`TiebaDriver.bindings` 的关注贴吧 → 落到 **`sign` 槽**（以前卡片行的 id 写死 `"forums"`，和槽位对不上，`notApplicableSlots` 里永远剔不掉；这次统一成槽 id）。没关注贴吧 → `.notEligible("没有关注贴吧")`；执行时读到空关注列表也记 `skip`（不再算失败），全失败记 `executed` 不记 `finish`（0.27.1）。
   - 微博（0.27.1）：`WeiboDriver.topics` 关注超话列表 → 落到 `topics` 槽；空列表先用 `verifyLogin` 确认登录态（游客态 / 掉登录不能当成没关注），确认登录有效才 `.notEligible("没有关注超话")`；查不到 / 登录过期 → 空报告（unknown）。`runDaily` 空列表同样记 `skip` 不记 `finish`。
-  - B 站：`BilibiliDriver.nav` 的 `isLogin && !isVip` → `vip` 槽 `.notEligible("需要大会员")`；读不到 nav 或未登录 → 空报告（unknown）。
+  - B 站：`BilibiliDriver.nav` 解析 `vip.status` 与 `vip.type`（0 无 / 1 月度 / 2 年度及以上，`vip.label.text` 含「年度」兜底）。`isLogin` 下：没开大会员 → `vip` 槽 `.notEligible("需要大会员")`；开了但不是年度（`!isAnnualVip`）→ `.notEligible("需要年度大会员")`（0.28.2，B 站大会员权益只有年度及以上可领）；年度及以上 → `.eligible`。读不到 nav 或未登录 → 空报告（unknown）。
   - 百度网盘（**0.26.1 重写判据**）：0.26.0 的「`signinlist` / 题目接口回 `error_code == 0` 就当已开通超会」是错的——非超会 `signinlist` 也回 0（上游「非会员成长值签到无权限跳过」夹具 `growth_status_unsigned` + `growth_sign_not_allowed`），真机就出现「没开超会却显示已开通、三项全开、0/3」。现在：**成长值签到**用会员身份接口判（`BaiduPanDriver.superVip`）——先网页端模板变量 `GET /api/gettemplatevariable?channel=chunlei&web=1&app_id=250528&clienttype=0&fields=["username","loginstate","is_vip","is_svip","is_evip"]`（URL 编码；`templateSuperVip` 读 `result.is_svip || result.is_evip`，f4pan / urldb 同款用法），拿不到（无字段 / 请求失败 / `errno == -6`）再看 `rest/2.0/membership/user?method=query`（`memberSuperVip`：`vip_type` 0 普通 / 1 普通会员 / 2 超级会员 / 3 至尊会员 → `>= 2` 才算；Web 端 `current_product.detail_cluster == "svip"`；`product_infos` 里有效期内（`end_time` > now）的 svip；业务码 `10001 / not vip` → false）；两路都没结论才退回 `growthStatus` 业务码（10001 / not vip → 不适用，`ok` 不算结论），仍看不出留 unknown。**每日答题**不是超会门槛（0.25.1 真机同一非超会账号答题照常完成、2/2），按 `dailyQuestion` 自己的回应判：`ok` → eligible；`10001 / not vip` → `.notEligible("当前账号不能答题")`（0.27.1 改掉「需要超级会员」这行过期文案）；`-6` / 其它 → unknown。`points` 槽无门槛，不写结论。
   - WorkBuddy：`fetchStatusQuietly` → `.enterprise` → `.notEligible("企业账号不支持个人签到")`、`.noActivity` → `.notEligible("当前没有签到活动")`、`.active` → `eligible`；`nil`（断网 / 登录过期）→ 空报告。
   - 网易云音乐（0.26.1）：`NeteaseDriver.eligibility` → `vipMembership`（weapi `vipnewcenter/app/level/growhpoint/basic` 的 `data.userLevel`，`isVipUserLevel` 同 `signVipDaily`）→ 不是黑胶 VIP → `vip` 槽 `.notEligible("需要黑胶 VIP")`；查不到 → 空报告。
@@ -317,6 +317,15 @@ OPPO商城是上游 `81e1e548`（2026-12-29「接入 OPPO商城」）新接的�
 - **更新提示改每次冷启动**：`UpdateChecker.promptIfNeeded()` 每次直接 `check()`（不再用 24 小时缓存），仍按 `shouldPrompt(version:skipped:)` 排除「跳过此版本」；`RootView` 用 `didCheckUpdateOnLaunch` 保证每进程只查一次，`scenePhase == .active` 不再调用（回前台不检测不弹窗）；弹窗「稍后」改「下次重新打开 App 再提醒」。设置页自动刷新仍用 `checkIfStale` + `cachedNewer`。
 - **测试**：新增 `TaskPauseTests`（暂停分母、全暂停不为 0/0、存取与过期、旧分享键兼容、RiskGuard 覆盖启用槽、reconcile 清完成保暂停、恢复文案、countableSlots 兜底）；`ProgressDenominatorTests`、`ReviewFixTests`、`ManualActionTests` 补 `.paused` 用例。
 - **文档**：README 平台表 / 功能列表 / 已知限制（OPPO商城 2026-12-29 真机结案）、`DESIGN.md` 页面结构、`docs/IMPLEMENTATION.md` 13.59 / 13.60 / 新增 13.63、`CHANGELOG.md`；`project.yml` 0.28.1 (126)。
+
+### 13.64 0.28.2 真机打回：B 站大会员权益按「年度大会员」做资格检测
+
+- **问题**：B 站大会员权益只有年度及以上大会员可领；0.28.1 的资格检测只看 `vip.status == 1`，月度大会员会被当成可领，跑一次 `vip/privilege/receive` 失败后记成 `executed`（失败）。真机反馈：非年费应标不适用置灰、不进分母、不记失败。
+- **nav 字段口径**：`data.vip.type`：0 无 / 1 月度 / 2 年度及以上（B 站 API 文档 / BAC）；`data.vip.label.text` 如「年度大会员」。`BilibiliDriver.Nav` 新增 `vipType`、`vipLabel`、`isAnnualVip`（`isVip && (vipType >= 2 || vipLabel.contains("年度"))`）；`nav(cookies:)` 拆出纯解析 `navInfo(from:)` 方便单测。`vip.status`/`vip.type` 都从 `NSNumber` 读。
+- **资格检测**：`BilibiliDriver.eligibility` 改走纯逻辑 `vipEligibility(isLogin:isVip:vipType:vipLabel:)`：未登录 / 查不到 → 空报告（unknown，不算不适用）；没开大会员 → `.notEligible("需要大会员")`；开了但非年度 → `.notEligible("需要年度大会员")`；年度及以上 → `.eligible`。资格卡行 `bound=false` 只在没资格时出现，详情页任务行由通用 `notApplicable` 逻辑标「不适用」、开关关闭置灰点不动、不改写用户存的开关值。
+- **执行兜底**：`runDaily` 大会员分支 `if !nav.isAnnualVip` → `tasks["vip"] = .skip`、`onStep(.skipped)`、清 `TaskPauseStore`、备注「大会员权益需要年度大会员」（未开大会员仍是「大会员权益未生效」）；手动执行也不打接口。`VipOutcome` 新增 `.notEligible(String)`：`vipOutcome` 把 code `6034010`（上游注释：没会员领权益会回「会员状态异常」）及文案含「年度大会员 / 仅年」归为 `.notEligible("需要年度大会员")`，`runDaily` 收到后记 `.skip`、`.skipped`、清暂停、备注「大会员权益不适用（需要年度大会员）」，不再记失败；风控（403/412、-403/-412、账号异常 / 风控）仍走 `.blocked` 暂停 7 天。
+- **测试**：`EligibilityTests` 新增 `testBilibiliAnnualVipOnlyEligibility`（月度不适用 / 年度可领 / 未开大会员 / label 兜底 / 未登录空报告）与 `testBilibiliNavParsesVipTypeAndLabel`；`TaskPauseTests.testBilibiliVipOutcomeSeparatesRiskFromFailure` 补 `6034010` 与「仅年度大会员可领取」→ `.notEligible`。
+- **文档**：README 平台表 / 资格检测功能 / 已知限制（B 站）、`docs/IMPLEMENTATION.md` 13.58 与新增 13.64、`CHANGELOG.md`；`project.yml` 0.28.2 (127)。
 
 ### 13.6 失败分类（FailureKind）：一种失败一种下一步
 

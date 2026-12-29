@@ -109,14 +109,29 @@ struct BilibiliDriver: PlatformDriver {
         var level: Int64 = 0
         var isLogin: Bool = false
         var isVip: Bool = false
+        /// 大会员类型：0 无、1 月度、2 年度及以上（nav 的 vip.type）。
+        var vipType: Int = 0
+        /// nav 的 vip.label.text，如「年度大会员」；type 缺失时兜底判年度。
+        var vipLabel: String = ""
         var exp: Int64 = 0
+
+        /// 大会员权益只有年度及以上大会员能领：光看 status==1 会把月度会员当成可领。
+        var isAnnualVip: Bool {
+            guard isVip else { return false }
+            if vipType >= 2 { return true }
+            return vipLabel.contains("年度")
+        }
     }
 
     static func nav(cookies: [String: String]) async throws -> Nav {
         let response = try await PlatformHTTP.get(Self.navURL, cookies: cookies, headers: [
             "User-Agent": ua, "Referer": "https://www.bilibili.com/"
         ])
-        let data = response.data()
+        return navInfo(from: response.data())
+    }
+
+    /// 解析 nav 响应（纯逻辑，单测覆盖字段口径）。
+    static func navInfo(from data: [String: Any]) -> Nav {
         var nav = Nav()
         nav.uname = data["uname"] as? String ?? ""
         nav.mid = (data["mid"] as? NSNumber)?.int64Value ?? 0
@@ -127,25 +142,48 @@ struct BilibiliDriver: PlatformDriver {
         nav.exp = (levelInfo["current_exp"] as? NSNumber)?.int64Value ?? 0
         let vip = data["vip"] as? [String: Any] ?? [:]
         nav.isVip = (vip["status"] as? NSNumber)?.intValue == 1
+        nav.vipType = (vip["type"] as? NSNumber)?.intValue ?? 0
+        let label = vip["label"] as? [String: Any] ?? [:]
+        nav.vipLabel = label["text"] as? String ?? ""
         return nav
     }
 
-    // MARK: - 资格检测（大会员）
+    // MARK: - 资格检测（年度大会员）
 
-    /// 只读资格检测：大会员权益只有大会员能领，没开就标「不适用」，不占分母。
-    /// 读不到 nav（断网 / 风控 / 登录过期）不算「不适用」。
+    /// 只读资格检测：大会员权益只有年度及以上大会员能领（月度领取会失败），
+    /// 非年度标「不适用」、置灰、不占分母。读不到 nav（断网 / 风控 / 登录过期）不算「不适用」。
     static func eligibility(_ cookies: [String: String]) async -> EligibilityReport {
         guard let profile = try? await BilibiliDriver.nav(cookies: cookies), profile.isLogin else {
             return EligibilityReport()
         }
+        return vipEligibility(isLogin: profile.isLogin, isVip: profile.isVip,
+                              vipType: profile.vipType, vipLabel: profile.vipLabel)
+    }
+
+    /// 大会员权益资格口径（纯逻辑，单测覆盖）。
+    static func vipEligibility(isLogin: Bool, isVip: Bool, vipType: Int, vipLabel: String) -> EligibilityReport {
+        guard isLogin else { return EligibilityReport() }
         var report = EligibilityReport()
-        report.slots["vip"] = profile.isVip ? .eligible : .notEligible(reason: "需要大会员")
-        report.rows = [EligibilityRow(
-            id: "vip",
-            label: "大会员",
-            bound: profile.isVip,
-            detail: profile.isVip ? "已开通：大会员权益可领" : "未开通：大会员权益不适用"
-        )]
+        let annual = isVip && (vipType >= 2 || vipLabel.contains("年度"))
+        if annual {
+            report.slots["vip"] = .eligible
+            report.rows = [EligibilityRow(
+                id: "vip", label: "大会员", bound: true,
+                detail: "已开通年度大会员：大会员权益可领"
+            )]
+        } else if isVip {
+            report.slots["vip"] = .notEligible(reason: "需要年度大会员")
+            report.rows = [EligibilityRow(
+                id: "vip", label: "大会员", bound: false,
+                detail: "当前不是年度大会员：大会员权益不适用"
+            )]
+        } else {
+            report.slots["vip"] = .notEligible(reason: "需要大会员")
+            report.rows = [EligibilityRow(
+                id: "vip", label: "大会员", bound: false,
+                detail: "未开通：大会员权益不适用"
+            )]
+        }
         return report
     }
 
@@ -332,13 +370,13 @@ struct BilibiliDriver: PlatformDriver {
 
         // 大会员
         if options.contains("vip") {
-            if !nav.isVip {
-                // 没开通大会员：这一项今天不存在，标成 skip 好让完成度分母把它剔掉，
-                // 否则账号永远显示差一项、七天格永远不点亮。
+            if !nav.isAnnualVip {
+                // 没开通大会员 / 只是月度大会员：大会员权益只有年度及以上能领，这一项今天不存在，
+                // 标成 skip（不适用）让完成度分母把它剔掉，别跑一次再记成失败。
                 tasks["vip"] = .skip
                 onStep?("vip", .skipped)
                 TaskPauseStore.clear(account: account.id, slot: "vip")
-                notes.append("大会员权益未生效")
+                notes.append(nav.isVip ? "大会员权益需要年度大会员" : "大会员权益未生效")
             } else if !RunOrigin.isManual,
                       let pause = TaskPauseStore.entry(account: account.id, slot: "vip") {
                 // 上次领大会员权益被风控拦了：暂停期内自动执行不再硬撞，手动执行仍可试一次。
@@ -361,6 +399,11 @@ struct BilibiliDriver: PlatformDriver {
                         until: Date().addingTimeInterval(7 * 86_400)
                     )
                     notes.append("大会员权益\(why)，已暂停 7 天（自动执行会跳过）")
+                case .notEligible(let why):
+                    tasks["vip"] = .skip
+                    onStep?("vip", .skipped)
+                    TaskPauseStore.clear(account: account.id, slot: "vip")
+                    notes.append("大会员权益不适用（\(why)）")
                 case .failed(let why):
                     tasks["vip"] = .executed
                     onStep?("vip", .failed)
@@ -571,6 +614,8 @@ struct BilibiliDriver: PlatformDriver {
         case ok
         /// 被风控拦了（HTTP 403/412、code -403/-412 或文案带账号异常 / 风控）。
         case blocked(String)
+        /// 资格不足（非年度大会员，B 站回 6034010 / 文案带年度大会员）：标不适用，不记失败。
+        case notEligible(String)
         case failed(String)
     }
 
@@ -598,9 +643,15 @@ struct BilibiliDriver: PlatformDriver {
         switch code {
         case 0:
             return .ok
+        case 6034010:
+            // 上游注释：没会员去领权益会回 6034010「会员状态异常」；现在按不适用处理，不记失败。
+            return .notEligible("需要年度大会员")
         case -403, -412:
             return .blocked("账号异常")
         default:
+            if message.contains("年度大会员") || message.contains("仅年") {
+                return .notEligible("需要年度大会员")
+            }
             if message.contains("账号异常") || message.contains("风控") {
                 return .blocked(message.isEmpty ? "账号异常" : message)
             }

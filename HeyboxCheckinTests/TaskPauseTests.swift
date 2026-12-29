@@ -133,6 +133,15 @@ final class TaskPauseTests: XCTestCase {
             BilibiliDriver.vipOutcome(status: 200, isJSON: false, code: 0, message: ""),
             .failed("返回异常")
         )
+        // 非年度大会员：B 站回 6034010 或文案点明年度大会员 → 不适用，不记失败
+        XCTAssertEqual(
+            BilibiliDriver.vipOutcome(status: 200, isJSON: true, code: 6034010, message: "会员状态异常"),
+            .notEligible("需要年度大会员")
+        )
+        XCTAssertEqual(
+            BilibiliDriver.vipOutcome(status: 200, isJSON: true, code: 400, message: "仅年度大会员可领取"),
+            .notEligible("需要年度大会员")
+        )
     }
 
     func testCountableSlotsFallsBackWhenAllPaused() {
