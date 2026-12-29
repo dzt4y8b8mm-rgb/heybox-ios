@@ -185,12 +185,13 @@ private struct WorkBuddyAuthWebView: UIViewRepresentable {
             decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
         ) {
             let target = navigationAction.request.url
-            // about:blank / data: 这类内部跳转放行。
-            if let scheme = target?.scheme, scheme != "http", scheme != "https" {
+            // 只放行空白页和 HTTPS 白名单；http 与唤起 App 的自定义 scheme 一律拦掉。
+            if target?.scheme?.lowercased() == "about" {
                 decisionHandler(.allow)
                 return
             }
-            if WorkBuddyAuthWebView.allowed(target?.absoluteString) {
+            if target?.scheme?.lowercased() == "https",
+               WorkBuddyAuthWebView.allowed(target?.absoluteString) {
                 decisionHandler(.allow)
             } else {
                 onBlocked(target?.absoluteString ?? "(空地址)")

@@ -16,7 +16,7 @@
 
 ## 快速开始
 
-1. **下载** — 到 [Releases](../../releases) 拿最新的 `HeyboxCheckin-unsigned.ipa`（**未签名**，需要自己签）。
+1. **下载** — 到 [Releases](../../releases) 拿最新的 `HeyboxCheckin-<版本号>-unsigned.ipa`（如 `HeyboxCheckin-0.28.2-unsigned.ipa`，**未签名**，需要自己签）。
 2. **安装** — 用 SideStore / AltStore / TrollStore 签名装，扩展能正常加载；LiveContainer 也能用，但灵动岛和快捷指令会打折。细节见[安装](#安装)。
 3. **添加账号** — 账号 → 添加 → 选平台 → 选登录方式，登录成功自动写回。一个平台可以加多个号。
 4. **签到** — 「今天」页点一键执行；想每天自动跑就建个快捷指令，用里面的「一键签到」动作。
@@ -115,7 +115,7 @@ App 内点一键执行后按钮会变「执行中…」并禁用，所以**同�
 
 仓库只提供**未签名 IPA**，需要自己签名或用侧载工具安装。
 
-**第一步：下载** — 到 [Releases](../../releases) 取最新的 `HeyboxCheckin-unsigned.ipa`。
+**第一步：下载** — 到 [Releases](../../releases) 取最新的 `HeyboxCheckin-<版本号>-unsigned.ipa`（如 `HeyboxCheckin-0.28.2-unsigned.ipa`）。
 
 **第二步：安装（按推荐顺序）**
 
@@ -157,9 +157,11 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 
 ### 云端（GitHub Actions）
 
-推 `main` 自动触发 `.github/workflows/build-ipa.yml`，在 `macos-15-intel` 上出未签名 IPA，产物名 `HeyboxCheckin-ipa-macos-15-intel.zip`。
+`.github/workflows/build-ipa.yml` 在推 `main`、向 `main` 提 PR 和手动触发时运行，在 `macos-15-intel` 上出未签名 IPA，artifact 名 `HeyboxCheckin-ipa-macos-15-intel.zip`（里面的文件是 `HeyboxCheckin-unsigned.ipa`）。
 
-这条 workflow **先跑单元测试再打包**：`xcodegen generate` 之后先 `xcodebuild test` 到模拟器上，测试红了就直接结束，不会产出 IPA（测试日志同样作为产物上传）。机型不写死，从 `xcrun simctl` 里挑第一个可用的 iPhone 模拟器。
+这条 workflow **先跑单元测试再打包**：`xcodegen generate` 之后先 `xcodebuild test` 到模拟器上，测试红了就直接结束，不会产出 IPA（测试日志同样作为产物上传）。机型不写死，从 `xcrun simctl` 里挑第一个可用的 iPhone 模拟器，并给测试构建加 ad-hoc 签名和钥匙串 entitlement，避免 `KeychainStoreTests` 整组 skip。
+
+推 `v*` tag 时，额外的 `release` job（只有它能拿到 `contents: write`）会校验 tag 与 `project.yml` 的 `MARKETING_VERSION` 一致，然后创建或更新 GitHub Release，上传带版本号的 `HeyboxCheckin-<版本号>-unsigned.ipa`。PR 不会进入这个 job。`codemagic.yaml` 走同一套 Xcode 选择、单元测试、版本校验、扩展版本对齐和打包步骤。
 
 ### 本地（macOS）
 
@@ -177,6 +179,8 @@ xcodebuild -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
 xcodebuild test -project HeyboxCheckin.xcodeproj -scheme HeyboxCheckin \
   -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
+
+> CI 不写死机型：从 `xcrun simctl list devices available` 里挑第一个可用的 iPhone 模拟器并用 UDID 指定，同时带上 ad-hoc 签名和 `CODE_SIGN_ENTITLEMENTS=Config/HeyboxCheckin.entitlements`（否则 `KeychainStoreTests` 会因 `-34018` 整组 skip）。本机没有 `iPhone 16` 时换成可用的 `platform=iOS Simulator,id=<UDID>`，并补上和 workflow 相同的 `CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- PROVISIONING_PROFILE_SPECIFIER="" CODE_SIGN_ENTITLEMENTS=Config/HeyboxCheckin.entitlements`。
 
 测试用 App 当 test host（`@testable import`），所以测的就是真机上跑的那份代码。签名黄金向量直接从仓库里的 `HeyboxCheckin/Resources/vectors.json` 读，不依赖 App bundle。
 

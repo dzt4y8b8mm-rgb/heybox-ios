@@ -9,14 +9,73 @@ workflows:
         XCODE_PROJECT: "HeyboxCheckin.xcodeproj"
         XCODE_SCHEME: "HeyboxCheckin"
     scripts:
-      - name: 安装 xcodegen
-        script: brew install xcodegen
-      - name: 查看工具链
+      - name: 选择 Xcode（需要 iOS 26 SDK 才能出 Liquid Glass）
         script: |
+          set +e
+          echo "---- 构建机上已安装的 Xcode ----"
+          ls -d /Applications/Xcode*.app 2>/dev/null
+          set -e
+          BEST=$(for app in /Applications/Xcode*.app; do
+            ver=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null)
+            if [ -n "$ver" ]; then echo "$ver|$app"; fi
+          done | sort | awk -F'|' '{ if ($1+0 >= 26) last=$2 } END {print last}')
+          if [ -z "$BEST" ]; then
+            echo "构建机上没有 Xcode 26 及以上，无法使用 iOS 26 SDK"
+            exit 1
+          fi
+          echo "选用：$BEST"
+          sudo xcode-select -s "$BEST"
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+      - name: 安装 xcodegen
+        script: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
       - name: 生成工程
         script: xcodegen generate
+      # 与 .github/workflows/build-ipa.yml 的「单元测试」保持同一套逻辑：先测后打包，
+      # 模拟器按 UDID 动态挑，测试构建带 ad-hoc 签名和钥匙串 entitlement。
+      - name: 单元测试
+        script: |
+          set -e
+          DEST_ID=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | grep -oE "[0-9A-F-]{36}" || true)
+          if [ -z "$DEST_ID" ]; then
+            echo "---- 没有可用的 iPhone 模拟器，当前清单 ----"
+            xcrun simctl list devices available
+            echo "这台构建机上没有可用的 iPhone 模拟器"
+            exit 1
+          fi
+          echo "测试模拟器：$DEST_ID"
+
+          set +e
+          # ad-hoc 签名并带上钥匙串 entitlement，否则模拟器里 SecItemAdd 返回 -34018，
+          # KeychainStoreTests 只能整组 skip。只影响这次测试构建；正式打包仍禁用签名。
+          xcodebuild test \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -destination "platform=iOS Simulator,id=$DEST_ID" \
+            -derivedDataPath test-build \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            CODE_SIGN_ENTITLEMENTS=Config/HeyboxCheckin.entitlements \
+            > test.log 2>&1
+          STATUS=$?
+          set -e
+
+          echo "---- 测试摘要 ----"
+          grep -E "Test Suite|Test Case.*(passed|failed)|Executed .* tests|error:" test.log | tail -40 || true
+
+          if [ $STATUS -ne 0 ]; then
+            echo "---- 测试失败，末尾日志 ----"
+            tail -300 test.log
+            exit $STATUS
+          fi
+          echo "---- 测试通过 ----"
       - name: 编译（禁用签名）
         script: |
           set -o pipefail
@@ -33,10 +92,37 @@ workflows:
           tail -20 build.log
       - name: 打包未签名 IPA
         script: |
+          set -eo pipefail
+          APP=build/Build/Products/Release-iphoneos/HeyboxCheckin.app
+          APP_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          APP_SHORT=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          echo "主 App 版本：$APP_SHORT ($APP_VER)"
+          # 与 GitHub workflow 一致：产物版本必须与 project.yml 一致，扩展版本兜底对齐主 App。
+          PROJECT_SHORT=$(grep -E '^[[:space:]]*MARKETING_VERSION:' project.yml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          PROJECT_VER=$(grep -E '^[[:space:]]*CURRENT_PROJECT_VERSION:' project.yml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ "$APP_SHORT" != "$PROJECT_SHORT" ] || [ "$APP_VER" != "$PROJECT_VER" ]; then
+            echo "产物版本 $APP_SHORT ($APP_VER) 与 project.yml 的 $PROJECT_SHORT ($PROJECT_VER) 不一致"
+            exit 1
+          fi
+          for EXT in "$APP"/PlugIns/*.appex; do
+            [ -d "$EXT" ] || continue
+            EXT_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$EXT/Info.plist" 2>/dev/null || echo "?")
+            if [ "$EXT_VER" != "$APP_VER" ]; then
+              echo "扩展 $(basename "$EXT") 版本 $EXT_VER 与主 App 不一致，对齐为 $APP_VER"
+              /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_VER" "$EXT/Info.plist"
+              /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_SHORT" "$EXT/Info.plist" 2>/dev/null \
+                || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $APP_SHORT" "$EXT/Info.plist"
+            fi
+            echo "扩展 $(basename "$EXT") → $(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$EXT/Info.plist") ($(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$EXT/Info.plist"))"
+          done
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/HeyboxCheckin.app Payload/
+          cp -R "$APP" Payload/
           zip -qr HeyboxCheckin-unsigned.ipa Payload
+          echo "---- appex 是否打进包 ----"
+          ls -d Payload/HeyboxCheckin.app/PlugIns/*.appex || { echo "缺 extension"; exit 1; }
+          unzip -l HeyboxCheckin-unsigned.ipa | head -20
           ls -lh HeyboxCheckin-unsigned.ipa
     artifacts:
       - HeyboxCheckin-unsigned.ipa
       - build.log
+      - test.log

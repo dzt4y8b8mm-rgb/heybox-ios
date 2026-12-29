@@ -101,6 +101,18 @@ struct HeyboxClient {
 
     static let nativeUA = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/41.0.2272.118 Safari/537.36 ApiMaxJia/1.0"
 
+    /// 独立会话：不读写系统共享 Cookie 存储。之前用 URLSession.shared，服务端下发的
+    /// Set-Cookie 会跨账号留在共享存储里，两个小黑盒账号可能串号。
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForResource = 30
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
     private func encode(_ pairs: [(String, String)]) -> String {
         pairs.map { key, value in
             let k = key.addingPercentEncoding(withAllowedCharacters: .heyboxQueryAllowed) ?? key
@@ -226,7 +238,7 @@ struct HeyboxClient {
 
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await URLSession.shared.data(for: req)
+            (data, response) = try await session.data(for: req)
         } catch {
             LogStore.error("http", "\(method) \(path) 网络失败：\(error.localizedDescription)")
             throw HeyboxError.network(error.localizedDescription)

@@ -127,11 +127,11 @@ struct WeiboDriver: PlatformDriver {
                 headers: ajaxHeaders(cookies)
             )
         } catch {
-            // 302 到 passport / 401 / 403 也算过期，其它网络错误不算。
+            // 302 到 passport / 401 / 403 也算过期；其它网络 / 未知错误原样抛出，不能当校验通过。
             if let http = (error as? URLError), http.code == .userAuthenticationRequired {
                 throw WeiboError.sessionExpired
             }
-            return
+            throw error
         }
         if (300...399).contains(response.status) || response.status == 401 || response.status == 403 {
             throw WeiboError.sessionExpired

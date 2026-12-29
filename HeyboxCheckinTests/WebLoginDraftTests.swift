@@ -12,6 +12,11 @@ final class WebLoginDraftTests: XCTestCase {
         // 与 KeychainStoreTests 同一口径：不签名的构建没有钥匙串 entitlement，整组 skip 而不是假绿。
         if case .failure(let error) = KeychainStore.write("probe", account: WebLoginDraft.key(platform)) {
             WebLoginDraft.clear(platform)
+            // 同 KeychainStoreTests：CI 上缺 entitlement 直接失败，不能静默跳过。
+            if ProcessInfo.processInfo.environment["CI"] != nil {
+                XCTFail("CI 构建缺少钥匙串 entitlement（\(error.localizedDescription)），钥匙串草稿测试不能跳过")
+                return
+            }
             throw XCTSkip("当前构建没有钥匙串 entitlement（\(error.localizedDescription)），这组测试跳过")
         }
         WebLoginDraft.clear(platform)

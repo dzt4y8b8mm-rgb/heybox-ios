@@ -470,10 +470,17 @@ struct SklandDriver: PlatformDriver {
     static func roleBindings(_ cookies: [String: String]) async throws -> [BindingReport] {
         func reports(_ roles: [Role]) -> [BindingReport] {
             Game.allCases.map { game in
-                let names = roles.filter { $0.game == game }.map(\.nickname).filter { !$0.isEmpty }
-                return BindingReport(game: game,
-                                     bound: !names.isEmpty,
-                                     detail: names.isEmpty ? "这个号没绑角色，今天这一项不参与" : names.joined(separator: "、"))
+                let gameRoles = roles.filter { $0.game == game }
+                let names = gameRoles.map(\.nickname).filter { !$0.isEmpty }
+                let detail: String
+                if gameRoles.isEmpty {
+                    detail = "这个号没绑角色，今天这一项不参与"
+                } else if names.isEmpty {
+                    detail = "已绑定角色"
+                } else {
+                    detail = names.joined(separator: "、")
+                }
+                return BindingReport(game: game, bound: !gameRoles.isEmpty, detail: detail)
             }
         }
         let cred = cookies["cred"] ?? ""

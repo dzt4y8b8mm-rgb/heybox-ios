@@ -5,19 +5,40 @@ import Foundation
 enum TaskPrefs {
 
     private static let key = "heybox-task-prefs"
+    private static let lock = NSLock()
+    /// 内存缓存：之前每次 isEnabled 都从 UserDefaults 读整段 JSON 解码，
+    /// 记录页在 body 里对每条历史记录反复调用，一次重绘能解码上千次。
+    private static var cached: [String: [String: Bool]]?
 
     /// [账号ID: [任务原始值: 是否执行]]
     private static func load() -> [String: [String: Bool]] {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let dict = try? JSONDecoder().decode([String: [String: Bool]].self, from: data) else {
-            return [:]
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached { return cached }
+        let dict: [String: [String: Bool]]
+        if let data = UserDefaults.standard.data(forKey: key),
+           let decoded = try? JSONDecoder().decode([String: [String: Bool]].self, from: data) {
+            dict = decoded
+        } else {
+            dict = [:]
         }
+        cached = dict
         return dict
     }
 
     private static func save(_ dict: [String: [String: Bool]]) {
+        lock.lock()
+        cached = dict
+        lock.unlock()
         guard let data = try? JSONEncoder().encode(dict) else { return }
         UserDefaults.standard.set(data, forKey: key)
+    }
+
+    /// 测试用：换了 UserDefaults / 清库后丢掉内存缓存。
+    static func invalidateCache() {
+        lock.lock()
+        cached = nil
+        lock.unlock()
     }
 
     /// 默认全部开启；签到任务不受开关影响。

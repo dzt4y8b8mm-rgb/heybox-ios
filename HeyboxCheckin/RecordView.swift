@@ -12,6 +12,11 @@ struct RecordView: View {
     @State private var platformAccounts: [PlatformAccount] = []
     /// 顶部按平台筛：nil 表示「全部」。
     @State private var pickedPlatform: PlatformKind?
+    /// 连续天数与副标题在 reload 时预计算好，body 里只读字典，不再每次重绘重算。
+    @State private var heyboxStreaks: [String: Int] = [:]
+    @State private var heyboxSubtitles: [String: String] = [:]
+    @State private var platformStreaks: [String: Int] = [:]
+    @State private var platformSubtitles: [String: String] = [:]
 
     /// 筛选 chip 的平台顺序：小黑盒在前，其余按已有账号出现。
     private var availablePlatforms: [PlatformKind] {
@@ -53,8 +58,8 @@ struct RecordView: View {
                                 } label: {
                                     RecordAccountCard(
                                         account: account,
-                                        streak: RecordStats.streak(account.id, records: records),
-                                        subtitle: subtitle(account.id)
+                                        streak: heyboxStreaks[account.id] ?? 0,
+                                        subtitle: heyboxSubtitles[account.id] ?? ""
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -71,13 +76,8 @@ struct RecordView: View {
                                 } label: {
                                     PlatformRecordCard(
                                         account: account,
-                                        streak: PlatformRecordStore.streak(
-                                            account: account.id,
-                                            slots: PlatformTaskPrefs.enabledSlots(
-                                                account.platform, account: account.id
-                                            )
-                                        ),
-                                        subtitle: platformSubtitle(account)
+                                        streak: platformStreaks[account.id] ?? 0,
+                                        subtitle: platformSubtitles[account.id] ?? ""
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -144,9 +144,32 @@ struct RecordView: View {
     // MARK: - 数据
 
     private func reload() {
-        accounts = AccountStore.all()
-        records = RecordStore.all()
-        platformAccounts = PlatformAccountStore.all()
+        let list = AccountStore.all()
+        let allRecords = RecordStore.all()
+        let platforms = PlatformAccountStore.all()
+        accounts = list
+        records = allRecords
+        platformAccounts = platforms
+
+        var newHeyboxStreaks: [String: Int] = [:]
+        var newHeyboxSubtitles: [String: String] = [:]
+        for account in list {
+            newHeyboxStreaks[account.id] = RecordStats.streak(account.id, records: allRecords)
+            newHeyboxSubtitles[account.id] = subtitle(account.id)
+        }
+        heyboxStreaks = newHeyboxStreaks
+        heyboxSubtitles = newHeyboxSubtitles
+
+        var newPlatformStreaks: [String: Int] = [:]
+        var newPlatformSubtitles: [String: String] = [:]
+        for account in platforms {
+            let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+            newPlatformStreaks[account.id] = PlatformRecordStore.streak(account: account.id, slots: slots)
+            newPlatformSubtitles[account.id] = platformSubtitle(account)
+        }
+        platformStreaks = newPlatformStreaks
+        platformSubtitles = newPlatformSubtitles
+
         if let pickedPlatform, !availablePlatforms.contains(pickedPlatform) {
             self.pickedPlatform = nil
         }

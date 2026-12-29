@@ -32,7 +32,6 @@ final class OfflinePromptTests: XCTestCase {
         PlatformAccountStore.backend = accountBackend
         PlatformRecordStore.backend = recordBackend
         AccountStore.backend = heyboxBackend
-        RunOrigin.setManual(false)
         Inflight.reset()
     }
 
@@ -44,7 +43,6 @@ final class OfflinePromptTests: XCTestCase {
         NetworkGate.resetCache()
         OfflinePrompt.reset()
         Inflight.reset()
-        RunOrigin.setManual(false)
         super.tearDown()
     }
 

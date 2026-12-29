@@ -19,6 +19,11 @@ final class KeychainStoreTests: XCTestCase {
         try super.setUpWithError()
         if case .failure(let error) = KeychainStore.write("probe", account: account) {
             KeychainStore.delete(account: account)
+            // CI 上签名/entitlements 回退时不能静默 skip 成假绿；本地不签名的构建才跳过。
+            if ProcessInfo.processInfo.environment["CI"] != nil {
+                XCTFail("CI 构建缺少钥匙串 entitlement（\(error.localizedDescription)），钥匙串测试不能跳过")
+                return
+            }
             throw XCTSkip("当前构建没有钥匙串 entitlement（\(error.localizedDescription)），这组测试跳过")
         }
         KeychainStore.delete(account: account)

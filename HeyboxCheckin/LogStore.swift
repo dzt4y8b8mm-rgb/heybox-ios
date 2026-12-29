@@ -1,6 +1,6 @@
 import Foundation
 
-/// 本机运行日志：内存里留最近若干行，同时往 Documents 里追加一份文本文件。
+/// 本机运行日志：内存里留最近若干行，同时往 Application Support 里追加一份文本文件。
 /// 只记接口路径、返回状态和错误摘要，**不记** pkey、手机号、验证码、完整 URL 查询串。
 /// 供「设置 → 诊断 → 查看运行日志」读取。
 enum LogStore {
@@ -24,10 +24,24 @@ enum LogStore {
         return f
     }()
 
-    /// Documents/盒签/logs/app.log
+    /// Library/Application Support/盒签/logs/app.log
+    /// 不放 Documents：那里开了文件共享，日志会随文件 App / 备份暴露出去。
     static var fileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("盒签/logs/app.log")
+    }
+
+    /// 旧版本写在 Documents 下的日志。升级后第一次读写时清掉，避免旧凭据残留。
+    private static var legacyFileURL: URL {
         let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("盒签/logs/app.log")
+    }
+
+    private static func discardLegacyLog() {
+        let fm = FileManager.default
+        let legacy = legacyFileURL
+        guard fm.fileExists(atPath: legacy.path) else { return }
+        try? fm.removeItem(at: legacy)
     }
 
     // MARK: - 写入
@@ -55,6 +69,7 @@ enum LogStore {
     }
 
     private static func writeToFile(_ line: String) {
+        discardLegacyLog()
         let url = fileURL
         let fm = FileManager.default
         try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -86,6 +101,7 @@ enum LogStore {
 
     /// 磁盘上的完整日志，读失败就退回内存里的。
     static func fileText() -> String {
+        discardLegacyLog()
         if let text = try? String(contentsOf: fileURL, encoding: .utf8), !text.isEmpty {
             return text
         }
@@ -169,12 +185,16 @@ enum LogStore {
         return removed
     }
 
-    private static func dayKey(_ date: Date) -> String {
+    private static let pruneDayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = TimeZone(identifier: "Asia/Shanghai")
         f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: date)
+        return f
+    }()
+
+    private static func dayKey(_ date: Date) -> String {
+        pruneDayFormatter.string(from: date)
     }
 
     /// 行首是 `MM-dd HH:mm:ss.SSS`，没写年份，跨年时靠比较今天来倒推。
@@ -204,6 +224,7 @@ enum LogStore {
         lines.removeAll()
         lock.unlock()
         try? FileManager.default.removeItem(at: fileURL)
+        discardLegacyLog()
     }
 
     /// 每条日志落盘前的统一清洗：先脱敏，再把换行压成一行。
@@ -248,7 +269,29 @@ enum LogStore {
         "phone", "mobile",
         "bduss", "music_u", "musickey", "unikey", "cookie_token", "cookie_token_v2",
         "cred_token", "oauth_token", "device_token",
+        // B 站扫码成功响应的 data.url 查询串里带着 SESSDATA / bili_jct，整段不能留。
+        "url", "redirect_url", "redirecturl", "jump_url", "jumpurl", "callback_url",
     ]
+
+    /// 字符串值里嵌了带查询串的 URL（如 `https://.../success?SESSDATA=...&bili_jct=...`）：
+    /// 不管键名是什么，查询参数的值一律打成 ***，只留参数名。
+    static func scrubURLQueryValues(_ value: String) -> String {
+        guard value.contains("://"), let mark = value.firstIndex(of: "?") else { return value }
+        let head = value[value.startIndex...mark]
+        let afterMark = value.index(after: mark)
+        let rest = value[afterMark...]
+        var query = rest[...]
+        var fragment = ""
+        if let hash = rest.firstIndex(of: "#") {
+            query = rest[..<hash]
+            fragment = String(rest[hash...])
+        }
+        let pairs = query.split(separator: "&", omittingEmptySubsequences: false).map { part -> String in
+            guard let eq = part.firstIndex(of: "=") else { return String(part) }
+            return String(part[..<eq]) + "=***"
+        }
+        return String(head) + pairs.joined(separator: "&") + fragment
+    }
 
     /// 片段匹配：键名里带这些词就打码，兜住驼峰、下划线和带版本号的变体
     /// （`refreshToken`、`ltoken_v2`、`MUSIC_U` 这类上游精确表容易漏的写法）。
@@ -303,7 +346,9 @@ enum LogStore {
             if isSensitive(key) {
                 result += ":\"***\""
             } else {
-                result += rest[colon...valueEnd]
+                // colon..<valueStart 含冒号、空白和值的起始引号；值本身先洗掉 URL 查询参数。
+                let rawValue = String(rest[valueStart..<valueEnd])
+                result += rest[colon..<valueStart] + scrubURLQueryValues(rawValue) + "\""
             }
             rest = rest[rest.index(after: valueEnd)...]
         }
@@ -333,7 +378,7 @@ enum LogStore {
             while close < chars.count, chars[close] != "\"" { close += 1 }
             guard close < chars.count else { i -= 1; continue }
 
-            chars = Array(chars[0..<open]) + Array("***") + Array(chars[(close + 1)...])
+            chars.replaceSubrange(open...close, with: "***")
             i = start - 1
         }
         return String(chars)

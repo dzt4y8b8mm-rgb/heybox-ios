@@ -21,4 +21,4 @@ body:
     id: version
     attributes:
       label: 你的盒签版本（可选）
-      placeholder: 0.23.0（105）
+      placeholder: 0.28.2（127）

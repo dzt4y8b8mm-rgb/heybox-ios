@@ -44,14 +44,9 @@ enum AccountRoute: Hashable {
     case platform(String)
 }
 
-/// 全局状态：主页的四个任务状态 + 跨页刷新信号。
+/// 全局状态：跨页刷新信号、账号状态与今日完成项。
 @MainActor
 final class AppState: ObservableObject {
-    @Published var statuses: [TaskKind: TaskStatus] = [:]
-    @Published var notes: [TaskKind: String] = [:]
-    @Published var running = false
-    @Published var message: String?
-    @Published var isError = false
     /// 记录页刷新信号
     @Published var recordVersion = 0
     /// 当前选中的标签页（0 今天 / 1 记录 / 2 账号 / 3 设置），空态里的按钮靠它跳页。
@@ -76,10 +71,6 @@ final class AppState: ObservableObject {
     @Published var snapshots: [String: TaskSnapshot] = [:]
     /// 正在刷新的账号
     @Published var refreshing: Set<String> = []
-    /// 每项任务的实时阶段，key 是账号 id（小黑盒是 heybox id，平台账号是「平台:ID」），
-    /// 第二层 key 是任务槽：小黑盒用 TaskKind.rawValue，平台用 slot。
-    /// 一键执行开始时先把要跑的槽全置成 pending（界面显示「等待」），跑到哪一项就改哪一项。
-    @Published var stepPhases: [String: [String: TaskStatus]] = [:]
 
     /// 一键执行时「正在跑」的账号（右侧转圈）。
     @Published var executingAccounts: Set<String> = []
@@ -106,22 +97,6 @@ final class AppState: ObservableObject {
         waitingAccounts = []
     }
 
-    func prepareSteps(_ accountId: String, slots: [String]) {
-        var map = stepPhases[accountId] ?? [:]
-        for slot in slots { map[slot] = .pending }
-        stepPhases[accountId] = map
-    }
-
-    func setStep(_ accountId: String, slot: String, status: TaskStatus) {
-        var map = stepPhases[accountId] ?? [:]
-        map[slot] = status
-        stepPhases[accountId] = map
-    }
-
-    func stepPhase(_ accountId: String, slot: String) -> TaskStatus? {
-        stepPhases[accountId]?[slot]
-    }
-
     /// 冷启动时先把「今天已经确认完成」的缓存读进来，
     /// 这样首页不必为了显示勾而每次都打接口。
     init() {
@@ -138,31 +113,40 @@ final class AppState: ObservableObject {
         }
     }
 
-    func reset() {
-        statuses = [:]
-        notes = [:]
-        message = nil
-        isError = false
-    }
-
-    /// 某个账号今天完成了几件。
-    func doneCount(_ id: String) -> Int {
-        taskDone[id]?.count ?? 0
-    }
-
     func isDone(_ kind: TaskKind, account id: String) -> Bool {
         taskDone[id]?.contains(kind) ?? false
     }
+}
 
-    func apply(_ step: CheckinStep) {
-        statuses[step.kind] = step.status
-        if !step.note.isEmpty { notes[step.kind] = step.note }
+/// 每项任务的实时阶段，key 是账号 id（小黑盒是 heybox id，平台账号是「平台:ID」），
+/// 第二层 key 是任务槽：小黑盒用 TaskKind.rawValue，平台用 slot。
+/// 一键执行开始时先把要跑的槽全置成 pending（界面显示「等待」），跑到哪一项就改哪一项。
+/// 单独拆成一个 ObservableObject：步骤变化只重绘真正读阶段的视图，不再让整个 AppState 的订阅方跟着重算。
+@MainActor
+final class StepPhases: ObservableObject {
+    @Published var phases: [String: [String: TaskStatus]] = [:]
+
+    func prepareSteps(_ accountId: String, slots: [String]) {
+        var map = phases[accountId] ?? [:]
+        for slot in slots { map[slot] = .pending }
+        phases[accountId] = map
+    }
+
+    func setStep(_ accountId: String, slot: String, status: TaskStatus) {
+        var map = phases[accountId] ?? [:]
+        map[slot] = status
+        phases[accountId] = map
+    }
+
+    func stepPhase(_ accountId: String, slot: String) -> TaskStatus? {
+        phases[accountId]?[slot]
     }
 }
 
 struct RootView: View {
 
     @StateObject private var state = AppState()
+    @StateObject private var stepPhases = StepPhases()
     @Environment(\.scenePhase) private var scenePhase
     /// 外观设置改一下就整棵树重绘，不需要重启 App。
     @AppStorage(AppearanceMode.storageKey) private var appearanceRaw = AppearanceMode.system.rawValue
@@ -226,6 +210,7 @@ struct RootView: View {
                 .tag(3)
         }
         .environmentObject(state)
+        .environmentObject(stepPhases)
         .tint(.orange)
         .alert("发现新版本 \(updatePrompt?.version ?? "")", isPresented: updateAlertShown, presenting: updatePrompt) { prompt in
             Button("下载到本地") { startUpdateDownload(prompt) }

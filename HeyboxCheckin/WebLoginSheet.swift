@@ -205,7 +205,8 @@ struct WebLoginSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var hint = "登录成功自动跳回；卡住 15 秒会出现「用当前凭据直接完成」"
     @State private var found = false
-    @State private var probe: Timer?
+    /// 单一异步轮询任务：上一轮 check 结束才睡下一秒，不会因为 check 超过 1 秒而重叠。
+    @State private var probeTask: Task<Void, Never>?
     @StateObject private var session = WebLoginSession()
     /// 写完之前的拦截提示：号已经在列表里，或者重登时登成了另一个号。
     @State private var prompt: CommitPrompt?
@@ -320,7 +321,7 @@ struct WebLoginSheet: View {
                 startProbe()
             }
             .onDisappear {
-                probe?.invalidate()
+                probeTask?.cancel()
                 saveDraftIfNeeded()
             }
             .sheet(isPresented: $showPaste) { pasteSheet }
@@ -459,15 +460,20 @@ struct WebLoginSheet: View {
     }
 
     private func startProbe() {
-        probe?.invalidate()
-        probe = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
-            Task { await check() }
+        probeTask?.cancel()
+        probeTask = Task { @MainActor in
+            while !Task.isCancelled && !found {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled, !found else { return }
+                await check()
+            }
         }
     }
 
     private func check() async {
         guard !found else { return }
         let cookies = await session.readCookies(domains: cookieDomains)
+        guard !found else { return }
         if !cookies.isEmpty { lastCookies = cookies }
         logProgress(cookies: cookies, stage: "读 cookie")
         guard !cookies.isEmpty else {
@@ -476,6 +482,7 @@ struct WebLoginSheet: View {
             return
         }
         let ready = await credentialReady(cookies: cookies)
+        guard !found else { return }
         if ready { credentialReadyEver = true }
         guard ready else {
             let stage: String
@@ -497,6 +504,7 @@ struct WebLoginSheet: View {
             if now.timeIntervalSince(lastVerifyAt) >= 3 {
                 lastVerifyAt = now
                 verifyPassed = await verify(cookies)
+                guard !found else { return }
                 logProgress(cookies: cookies, stage: "服务端校验 \(verifyPassed ? "通过" : "不通过")")
             }
             guard verifyPassed else {
@@ -511,6 +519,7 @@ struct WebLoginSheet: View {
             if now.timeIntervalSince(lastResolveAt) >= 3 {
                 lastResolveAt = now
                 resolvedProfile = await resolve(cookies)
+                guard !found else { return }
             }
             guard let profile = resolvedProfile else {
                 // 解析失败不再只说「稍等一下」：把原因问出来（vivo 会区分未登录 / 请求太频繁 / 服务异常）。
@@ -670,6 +679,8 @@ struct WebLoginSheet: View {
 
     /// 读到完整凭据后统一从这里写账号；网页轮询和粘贴 Cookie 两条路都走它。
     private func commit(cookies: [String: String], accountId: String) {
+        // 轮询、粘贴、手动完成可能同时走到这里；只允许第一次生效。
+        guard !found else { return }
         // 判重口径统一走 DuplicateCheck：三处入口（网页 / 扫码 / 小黑盒短信）必须一样，
         // 以前各写各的，重登同一个号就被拦下来了。
         let existing = Set(
@@ -684,14 +695,14 @@ struct WebLoginSheet: View {
         )
         switch verdict {
         case .alreadyAdded(let id):
-            probe?.invalidate()
+            probeTask?.cancel()
             LogStore.warn("weblogin", "\(platform.label) 账号 \(LogStore.maskId(accountId)) 已在列表里，跳过写入")
             hint = "这个账号已经添加过了"
             prompt = CommitPrompt(kind: .alreadyAdded, accountId: id)
             return
         case .otherAccount(let id):
             // 先别写，等用户在弹窗里点确认。凭据先留在内存里。
-            probe?.invalidate()
+            probeTask?.cancel()
             LogStore.info("weblogin", "\(platform.label) 重登时登成了另一个号 \(LogStore.maskId(accountId))，等用户确认")
             hint = "你登的是另一个账号，等你确认"
             pendingCookies = cookies
@@ -705,8 +716,9 @@ struct WebLoginSheet: View {
 
     /// 判定通过后真正交回凭据。
     private func finish(cookies: [String: String], accountId: String) {
+        guard !found else { return }
         found = true
-        probe?.invalidate()
+        probeTask?.cancel()
         // 账号写进去了，草稿就该清掉：留着等于把凭据多存一份，也让下次进页面多一个没用的入口。
         WebLoginDraft.clear(platform)
         LogStore.info("weblogin", "\(platform.label) 网页登录拿到 \(cookies.count) 个 cookie，账号 \(LogStore.maskId(accountId))")
@@ -828,10 +840,12 @@ private struct WebView: UIViewRepresentable {
                      decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             let scheme = (navigationAction.request.url?.scheme ?? "").lowercased()
+            let absolute = (navigationAction.request.url?.absoluteString ?? "").lowercased()
             // 微博这类站会拿 `weibo://` 唤起客户端做「已登录授权」，在 WebView 里等于跳过输账号。
-            // 只放行网页协议，剩下的一律拦掉。
-            if !scheme.isEmpty, scheme != "http", scheme != "https", scheme != "about", scheme != "blob" {
-                LogStore.warn("weblogin", "拦掉唤起 App 的跳转 \(scheme)")
+            // 只放行 https 和 WebView 内部空白页 / blob；http 明文与唤起 App 的协议一律拦掉。
+            let internalPage = (scheme == "about" && absolute == "about:blank") || scheme == "blob"
+            guard scheme == "https" || internalPage else {
+                LogStore.warn("weblogin", "拦掉非 https 跳转 \(scheme.isEmpty ? "(空)" : scheme)")
                 decisionHandler(.cancel)
                 return
             }

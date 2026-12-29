@@ -13,13 +13,16 @@ enum DailyCache {
 
     private static let autoKey = "daily-auto-refresh"
 
-    private static var day: String {
+    /// 和记录存储同一天口径（北京时间）；DateFormatter 创建很贵，不能每次访问都 new 一个。
+    private static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .current
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
         formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: Date())
-    }
+        return formatter
+    }()
+
+    private static var day: String { dayFormatter.string(from: Date()) }
 
     /// 今天还没自动检测过。零点一过日期变了，这里自动变回 true。
     static var needsAutoRefresh: Bool {

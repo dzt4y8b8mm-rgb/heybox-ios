@@ -2,14 +2,37 @@ name: build-ipa
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    # 只改文档、Issue 模板等非构建路径就别占 macOS runner 了（排队要几分钟）。
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+      - "NOTICE"
+      - ".gitignore"
+      - ".github/ISSUE_TEMPLATE/**"
+      - "docs/**"
   push:
     branches: [main]
+    # tag 推送不走 paths-ignore（GitHub 的规则），v* tag 一定会触发构建。
+    tags: ["v*"]
     # 只改文档就别占 macOS runner 了（排队要几分钟）。
     paths-ignore:
       - "**.md"
       - "LICENSE"
       - "NOTICE"
       - ".gitignore"
+      - ".github/ISSUE_TEMPLATE/**"
+      - "docs/**"
+
+# 默认只读；只有 release job 单独申请 contents: write。
+permissions:
+  contents: read
+
+# 同一 workflow + ref 只保留最新一次；PR 连续推送会取消旧构建。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -47,8 +70,21 @@ jobs:
           echo "iphoneos SDK 版本：$(xcrun --sdk iphoneos --show-sdk-version)"
           echo "runner=${{ matrix.runner }}"
 
+      # Homebrew 下载缓存按内容寻址，跨 run 复用不会装错版本；配方更新时 brew 仍会自己拉新 bottle。
+      - name: 缓存 Homebrew 下载
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Homebrew/downloads
+          key: ${{ runner.os }}-${{ runner.arch }}-homebrew-v1
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-homebrew-
+
       - name: 安装 xcodegen
-        run: brew install xcodegen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
 
       - name: 生成 Xcode 工程
         run: xcodegen generate
@@ -131,6 +167,13 @@ jobs:
           APP_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
           APP_SHORT=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
           echo "主 App 版本：$APP_SHORT ($APP_VER)"
+          # 产物版本必须和 project.yml 一致，避免 tag、release 说明与包内容对不上。
+          PROJECT_SHORT=$(grep -E '^[[:space:]]*MARKETING_VERSION:' project.yml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          PROJECT_VER=$(grep -E '^[[:space:]]*CURRENT_PROJECT_VERSION:' project.yml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ "$APP_SHORT" != "$PROJECT_SHORT" ] || [ "$APP_VER" != "$PROJECT_VER" ]; then
+            echo "::error::产物版本 $APP_SHORT ($APP_VER) 与 project.yml 的 $PROJECT_SHORT ($PROJECT_VER) 不一致"
+            exit 1
+          fi
           for EXT in "$APP"/PlugIns/*.appex; do
             [ -d "$EXT" ] || continue
             EXT_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$EXT/Info.plist" 2>/dev/null || echo "?")
@@ -165,3 +208,51 @@ jobs:
           name: HeyboxCheckin-ipa-${{ matrix.runner }}
           path: HeyboxCheckin-unsigned.ipa
           retention-days: 30
+
+  # 只有推送 v* tag 才发 Release；PR 和 main 分支不会进入这个 job。
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: HeyboxCheckin-ipa-*
+          path: dist
+          merge-multiple: true
+
+      - name: 创建或更新 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -E '^[[:space:]]*MARKETING_VERSION:' project.yml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$VERSION" ]; then
+            echo "::error::project.yml 里没找到 MARKETING_VERSION"
+            exit 1
+          fi
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::tag $TAG 与 project.yml 的 MARKETING_VERSION $VERSION 不一致"
+            exit 1
+          fi
+          SRC="dist/HeyboxCheckin-unsigned.ipa"
+          if [ ! -f "$SRC" ]; then
+            echo "::error::没有找到构建产物 $SRC"
+            find dist -maxdepth 3 -type f || true
+            exit 1
+          fi
+          ASSET="dist/HeyboxCheckin-${VERSION}-unsigned.ipa"
+          cp "$SRC" "$ASSET"
+          echo "发布 $TAG：$ASSET"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" --title "盒签 ${VERSION}" --generate-notes
+          fi

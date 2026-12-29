@@ -534,11 +534,23 @@ enum PlatformHTTP {
         let body: String
         let headers: [AnyHashable: Any]
         let cookies: [String: String]
+        /// 响应体只解析一次：之前 `json` 是计算属性，驱动里每访问一次就重新 JSONSerialization 一遍。
+        private let parsed: [String: Any]?
 
-        var json: [String: Any]? {
-            guard let data = body.data(using: .utf8) else { return nil }
-            return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        init(status: Int, body: String, headers: [AnyHashable: Any], cookies: [String: String]) {
+            self.status = status
+            self.body = body
+            self.headers = headers
+            self.cookies = cookies
+            if let data = body.data(using: .utf8),
+               let object = try? JSONSerialization.jsonObject(with: data) {
+                self.parsed = object as? [String: Any]
+            } else {
+                self.parsed = nil
+            }
         }
+
+        var json: [String: Any]? { parsed }
 
         var jsonObject: [String: Any] { json ?? [:] }
 
@@ -620,7 +632,8 @@ enum PlatformHTTP {
         let status = http?.statusCode ?? 0
         let text = String(data: data, encoding: .utf8) ?? ""
         let ms = Int(Date().timeIntervalSince(startedAt) * 1000)
-        let snippet = LogStore.redact(String(text.prefix(2000)))
+        // 只在这里截长度；统一由 LogStore.append 做一次脱敏，避免同一条日志被洗两遍。
+        let snippet = String(text.prefix(2000))
         if status >= 400 || status == 0 {
             LogStore.warn("http", "\(label) → \(status) \(ms)ms \(snippet)")
         } else {
@@ -653,52 +666,11 @@ enum PlatformHTTP {
         cookies: [String: String] = [:],
         headers: [String: String] = [:]
     ) async throws -> Response {
-        guard let target = URL(string: url) else { throw PlatformError.message("地址无效") }
-        var request = URLRequest(url: target)
-        request.httpMethod = "POST"
-        for (key, value) in headers {
-            request.setValue(value, forHTTPHeaderField: key)
+        var merged = headers
+        if !merged.keys.contains(where: { $0.caseInsensitiveCompare("Content-Type") == .orderedSame }) {
+            merged["Content-Type"] = "application/json; charset=UTF-8"
         }
-        if let cookie = cookieHeader(cookies) {
-            request.setValue(cookie, forHTTPHeaderField: "Cookie")
-        }
-        request.httpBody = body.data(using: .utf8)
-        if request.value(forHTTPHeaderField: "Content-Type") == nil {
-            request.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
-        }
-
-        let startedAt = Date()
-        let label = "POST \(LogStore.safePath(url))"
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            let ms = Int(Date().timeIntervalSince(startedAt) * 1000)
-            LogStore.error("http", "\(label) ✗ \(ms)ms \(error.localizedDescription)")
-            throw error
-        }
-        let http = response as? HTTPURLResponse
-        let status = http?.statusCode ?? 0
-        let text = String(data: data, encoding: .utf8) ?? ""
-        let ms = Int(Date().timeIntervalSince(startedAt) * 1000)
-        let snippet = LogStore.redact(String(text.prefix(2000)))
-        if status >= 400 || status == 0 {
-            LogStore.warn("http", "\(label) → \(status) \(ms)ms \(snippet)")
-        } else {
-            LogStore.info("http", "\(label) → \(status) \(ms)ms \(snippet)")
-        }
-        var parsedCookies: [String: String] = [:]
-        if let http {
-            for cookie in HTTPCookie.cookies(
-                withResponseHeaderFields: http.allHeaderFields as? [String: String] ?? [:],
-                for: target
-            ) {
-                parsedCookies[cookie.name] = cookie.value
-            }
-        }
-        let responseHeaders: [AnyHashable: Any] = http?.allHeaderFields ?? [:]
-        return Response(status: status, body: text, headers: responseHeaders, cookies: parsedCookies)
+        return try await request(url, method: "POST", bodyText: body, cookies: cookies, headers: merged)
     }
 
     static func get(_ url: String, cookies: [String: String] = [:], headers: [String: String] = [:]) async throws -> Response {
@@ -877,8 +849,10 @@ enum PlatformRecordStore {
             list.removeAll { $0.account == account && $0.day == day }
             list.append(record)
 
-            var trimmed = list.sorted { $0.day > $1.day }
-            if trimmed.count > keepDays * 4 { trimmed = Array(trimmed.prefix(keepDays * 4)) }
+            // 按日期保留最近 keepDays 天，而不是按总条数截断：
+            // 之前总条数上限是 keepDays*4，账号一多，每个账号的历史远不到 120 天就被裁掉。
+            let cutoff = todayKey(Date().addingTimeInterval(-Double(keepDays - 1) * 86_400))
+            let trimmed = list.filter { $0.day >= cutoff }.sorted { $0.day > $1.day }
             if let data = try? JSONEncoder().encode(trimmed) {
                 _ = backend.write(data, account: key)
             }
@@ -1020,15 +994,24 @@ struct QRCodeImage: View {
         }
     }
 
+    private static let ciContext = CIContext()
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 16
+        return cache
+    }()
+
     static func makeImage(_ content: String) -> UIImage? {
+        if let cached = cache.object(forKey: content as NSString) { return cached }
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(content.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }
         let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
-        let context = CIContext()
-        guard let cg = context.createCGImage(scaled, from: scaled.extent) else { return nil }
-        return UIImage(cgImage: cg)
+        guard let cg = ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
+        let image = UIImage(cgImage: cg)
+        cache.setObject(image, forKey: content as NSString)
+        return image
     }
 }
 

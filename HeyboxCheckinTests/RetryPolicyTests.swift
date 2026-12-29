@@ -125,6 +125,23 @@ final class RetryPolicyTests: XCTestCase {
         XCTAssertEqual(waits, [2])
     }
 
+    /// 任务被取消后不能再继续重试（快捷指令超时会 cancel 后台操作）。
+    func testCancelledTaskStopsRetrying() async {
+        let (attempt, calls) = scripted([PlatformRunResult.failure("断网", kind: .network)])
+        let task = Task {
+            await RetryRunner.run(
+                policy: strict(),
+                failureKind: { $0.errorKind },
+                sleep: { self.waits.append($0) },
+                attempt: attempt
+            )
+        }
+        task.cancel()
+        _ = await task.value
+        XCTAssertEqual(calls(), 1, "已取消的任务不该再进入重试")
+        XCTAssertTrue(waits.isEmpty)
+    }
+
     func testDelayNilForSuccess() {
         XCTAssertNil(strict().delay(for: nil, attempt: 0, spent: 0), "成功不该退避")
     }

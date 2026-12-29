@@ -10,6 +10,54 @@ import Foundation
 /// 输出刻意做得简短：全成就一句话；有漏的才逐个列出来。
 enum QuickCheckin {
 
+    /// 超时竞速的共享状态：谁先到（正常结果或超时）谁恢复 continuation，只恢复一次。
+    private final class RaceBox<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<T, Never>?
+        private var work: Task<Void, Never>?
+        private var timer: Task<Void, Never>?
+        private var finished = false
+
+        func attach(_ continuation: CheckedContinuation<T, Never>) {
+            lock.lock()
+            self.continuation = continuation
+            lock.unlock()
+        }
+
+        func setWork(_ task: Task<Void, Never>) {
+            lock.lock()
+            work = task
+            let done = finished
+            lock.unlock()
+            if done { task.cancel() }
+        }
+
+        func setTimer(_ task: Task<Void, Never>) {
+            lock.lock()
+            timer = task
+            let done = finished
+            lock.unlock()
+            if done { task.cancel() }
+        }
+
+        func finish(_ value: T) {
+            lock.lock()
+            guard !finished else {
+                lock.unlock()
+                return
+            }
+            finished = true
+            let continuation = continuation
+            self.continuation = nil
+            let work = work
+            let timer = timer
+            lock.unlock()
+            work?.cancel()
+            timer?.cancel()
+            continuation?.resume(returning: value)
+        }
+    }
+
     struct Failure: Sendable {
         var label: String
         var reason: String
@@ -171,7 +219,6 @@ enum QuickCheckin {
         let outcome = await heyboxWithTimeout {
             await CheckinService.run(accountId: account.id, preflight: { true })
         }
-        guard let outcome else { return nil }
         // 「已经在跑」不算失败，也不能写记录；摘要里会单独说明。
         if outcome.skipped { return Failure(label: label, reason: outcome.message, isSkip: true) }
         // 断网预检没过同样不算失败：不写记录、不进分母、不挂实时活动。
@@ -208,7 +255,6 @@ enum QuickCheckin {
         let result = await platformWithTimeout {
             await PlatformCheckinService.run(account, options: options, retry: .disabled, preflight: { true })
         }
-        guard let result else { return nil }
         // 「已经在跑」不算失败，也不能写记录；断网预检没过同样不算失败（整批预检已经挡在前面）。
         if result.offline { return Failure(label: label, reason: result.summary, isSkip: true, kind: .network) }
         if result.skipped { return Failure(label: label, reason: result.summary, isSkip: true) }
@@ -219,31 +265,42 @@ enum QuickCheckin {
     }
 
     /// 跑一个小黑盒账号并加超时守卫。
-    /// 超时返回一条失败结果；正常完成返回真实结果。
-    private static func heyboxWithTimeout(_ operation: @escaping () async -> CheckinOutcome) async -> CheckinOutcome? {
-        await withTaskGroup(of: CheckinOutcome.self) { group in
-            group.addTask { await operation() }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: perAccountSeconds * 1_000_000_000)
-                return .failure("执行超时（\(perAccountSeconds) 秒没跑完），下次到 App 里手动执行一次")
-            }
-            let first = await group.next() ?? .failure("执行失败")
-            group.cancelAll()
-            return first
+    /// 超时返回一条失败结果，并取消后台操作；正常完成返回真实结果。
+    private static func heyboxWithTimeout(_ operation: @escaping () async -> CheckinOutcome) async -> CheckinOutcome {
+        await withTimeout(.failure("执行超时（\(perAccountSeconds) 秒没跑完），下次到 App 里手动执行一次")) {
+            await operation()
         }
     }
 
     /// 跑一个平台账号并加超时守卫。
-    private static func platformWithTimeout(_ operation: @escaping () async -> PlatformRunResult) async -> PlatformRunResult? {
-        await withTaskGroup(of: PlatformRunResult.self) { group in
-            group.addTask { await operation() }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: perAccountSeconds * 1_000_000_000)
-                return .failure("执行超时（\(perAccountSeconds) 秒没跑完），下次到 App 里手动执行一次")
+    private static func platformWithTimeout(_ operation: @escaping () async -> PlatformRunResult) async -> PlatformRunResult {
+        await withTimeout(.failure("执行超时（\(perAccountSeconds) 秒没跑完），下次到 App 里手动执行一次")) {
+            await operation()
+        }
+    }
+
+    /// 真正能封顶的等待：操作放进独立 Task，超时后立刻用超时结果唤醒调用方并取消操作。
+    /// 不能用 `withTaskGroup` + `cancelAll()`——结构化并发退出作用域时会等所有子任务跑完，
+    /// 操作不响应取消时根本封不了顶。
+    private static func withTimeout<T>(_ timeout: @autoclosure @escaping () -> T,
+                                       operation: @escaping () async -> T) async -> T {
+        let box = RaceBox<T>()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<T, Never>) in
+            box.attach(continuation)
+            let work = Task {
+                let value = await operation()
+                box.finish(value)
             }
-            let first = await group.next() ?? .failure("执行失败")
-            group.cancelAll()
-            return first
+            box.setWork(work)
+            let timer = Task {
+                do {
+                    try await Task.sleep(nanoseconds: perAccountSeconds * 1_000_000_000)
+                } catch {
+                    return
+                }
+                box.finish(timeout())
+            }
+            box.setTimer(timer)
         }
     }
 

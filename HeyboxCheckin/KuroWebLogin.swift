@@ -256,6 +256,13 @@ private struct KuroWebView: UIViewRepresentable {
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            // 只信主文档、且必须是酷街区自己的 HTTPS 页面：子 frame / 被注入的第三方页面
+            // 不能通过 messageHandlers 伪造 token / userId 写进账号。
+            guard message.frameInfo.isMainFrame,
+                  KuroWebView.hosts.contains(where: {
+                      let host = message.frameInfo.securityOrigin.host
+                      return host == $0 || host.hasSuffix("." + $0)
+                  }) else { return }
             switch message.name {
             case "HxKuro":
                 if let text = message.body as? String { onMessage(text) }
@@ -270,9 +277,16 @@ private struct KuroWebView: UIViewRepresentable {
                      decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             let target = navigationAction.request.url
-            // 非 http/https（比如唤起 App 的 scheme）一律拦掉。
-            if let scheme = target?.scheme?.lowercased(), scheme != "http", scheme != "https" {
+            // 只允许 HTTPS 白名单（外加 WebView 内部空白页）：明文 http 会泄露账号密码和 Cookie，
+            // 唤起 App 的自定义 scheme 也拦掉。
+            let scheme = target?.scheme?.lowercased() ?? ""
+            let internalBlank = scheme == "about" && target?.absoluteString.lowercased() == "about:blank"
+            if scheme != "https" && !internalBlank {
                 decisionHandler(.cancel)
+                return
+            }
+            if internalBlank {
+                decisionHandler(.allow)
                 return
             }
             if let text = target?.absoluteString, !KuroWebView.allowed(text) {

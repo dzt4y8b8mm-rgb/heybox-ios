@@ -319,29 +319,47 @@ struct SmzdmDriver: PlatformDriver {
         return md5Hex(payload).uppercased()
     }
 
-    /// 签名时间：优先用服务器 `Date` 头（缓存 5 分钟），取不到退回本机时间，都对齐到秒。
+    /// 签名时间：优先用服务器 `Date` 头（缓存 5 分钟），过期或取不到退回本机时间，都对齐到秒。
     static func signTimeMillis() -> Int64 {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        if let cached = serverClock {
+        clockLock.lock()
+        let cached = serverClock
+        clockLock.unlock()
+        if let cached {
             let age = now - cached.local
             if age >= 0, age <= 5 * 60 * 1000 {
                 return (cached.server + age) / 1000 * 1000
             }
         }
-        if let fetched = cachedServerMilliseconds {
-            serverClock = (fetched, now)
-            return fetched / 1000 * 1000
-        }
         return now / 1000 * 1000
     }
 
-    /// 服务器时间只缓存一份：一次执行里所有请求共用一个时钟。
+    /// 服务器时间只缓存一份 (server, local) 偏移：一次执行里所有请求共用一个时钟。
+    private static let clockLock = NSLock()
     nonisolated(unsafe) private static var serverClock: (server: Int64, local: Int64)?
-    nonisolated(unsafe) private static var cachedServerMilliseconds: Int64?
+    nonisolated(unsafe) private static var clockRefreshing = false
 
-    /// 主动问一次服务端时间（首次签名前调用）。
+    /// 主动问一次服务端时间（首次签名前调用）；缓存仍有效时不重复请求。
     static func refreshServerClock() async {
-        guard cachedServerMilliseconds == nil else { return }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        clockLock.lock()
+        if let cached = serverClock, now - cached.local >= 0, now - cached.local <= 5 * 60 * 1000 {
+            clockLock.unlock()
+            return
+        }
+        if clockRefreshing {
+            clockLock.unlock()
+            return
+        }
+        clockRefreshing = true
+        clockLock.unlock()
+
+        defer {
+            clockLock.lock()
+            clockRefreshing = false
+            clockLock.unlock()
+        }
+
         do {
             let response = try await PlatformHTTP.get(
                 serverTimeURL,
@@ -350,8 +368,11 @@ struct SmzdmDriver: PlatformDriver {
             let dateText = (response.headers["Date"] as? String)
                 ?? (response.headers["date"] as? String)
             if let dateText, let date = httpDate(dateText) {
-                cachedServerMilliseconds = Int64(date.timeIntervalSince1970 * 1000)
-                serverClock = (cachedServerMilliseconds ?? 0, Int64(Date().timeIntervalSince1970 * 1000))
+                let server = Int64(date.timeIntervalSince1970 * 1000)
+                let local = Int64(Date().timeIntervalSince1970 * 1000)
+                clockLock.lock()
+                serverClock = (server, local)
+                clockLock.unlock()
                 LogStore.info("smzdm", "取到服务器时间 \(dateText)")
             }
         } catch {

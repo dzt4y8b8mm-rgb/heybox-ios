@@ -599,198 +599,213 @@ struct BaiduPanDriver: PlatformDriver {
         var pointsBalance: Int64?
 
         // 1. 会员成长值签到
-        onStep?("growth", .running)
-        do {
-            let status = try await Self.growthStatus(cookies)
-            if status.loginExpired {
-                onStep?("growth", .failed)
-                return Self.sessionExpired()
-            }
-            if status.ok {
-                days = Self.int64(status.data?["signed_cnt"]).flatMap { $0 > 0 ? $0 : nil }
-                if Self.flag(status.data?["today_signed"]) {
-                    tasks["growth"] = .finish
-                    onStep?("growth", .done)
-                } else {
-                    let sign = try await Self.growthSign(cookies)
-                    if sign.loginExpired {
-                        onStep?("growth", .failed)
-                        return Self.sessionExpired()
-                    }
-                    if sign.ok {
-                        growthPoints = sign.points
-                        days = (days ?? 0) + 1
-                        tasks["growth"] = .finish
-                        didSign = true
-                        onStep?("growth", .done)
-                    } else if sign.already {
-                        tasks["growth"] = .finish
-                        onStep?("growth", .done)
-                    } else if sign.notAllowed {
-                        // 普通账号没有超级会员成长值任务：不是失败，也不是待重试
-                        tasks["growth"] = .skip
-                        days = nil
-                        onStep?("growth", .skipped)
-                    } else {
-                        tasks["growth"] = .executed
-                        days = nil
-                        lastError = sign.message.isEmpty ? "成长值签到失败" : sign.message
-                        onStep?("growth", .failed)
-                    }
+        if options.contains("growth") {
+            onStep?("growth", .running)
+            do {
+                let status = try await Self.growthStatus(cookies)
+                if status.loginExpired {
+                    onStep?("growth", .failed)
+                    return Self.sessionExpired()
                 }
-            } else {
-                // 非超级会员：没有成长值任务，跳过，不是失败。
-                tasks["growth"] = .skip
-                onStep?("growth", .skipped)
-            }
-        } catch {
-            let kind = Self.failureKind(error)
-            if kind == .sessionExpired {
+                if status.ok {
+                    days = Self.int64(status.data?["signed_cnt"]).flatMap { $0 > 0 ? $0 : nil }
+                    if Self.flag(status.data?["today_signed"]) {
+                        tasks["growth"] = .finish
+                        onStep?("growth", .done)
+                    } else {
+                        let sign = try await Self.growthSign(cookies)
+                        if sign.loginExpired {
+                            onStep?("growth", .failed)
+                            return Self.sessionExpired()
+                        }
+                        if sign.ok {
+                            growthPoints = sign.points
+                            days = (days ?? 0) + 1
+                            tasks["growth"] = .finish
+                            didSign = true
+                            onStep?("growth", .done)
+                        } else if sign.already {
+                            tasks["growth"] = .finish
+                            onStep?("growth", .done)
+                        } else if sign.notAllowed {
+                            // 普通账号没有超级会员成长值任务：不是失败，也不是待重试
+                            tasks["growth"] = .skip
+                            days = nil
+                            onStep?("growth", .skipped)
+                        } else {
+                            tasks["growth"] = .executed
+                            days = nil
+                            lastError = sign.message.isEmpty ? "成长值签到失败" : sign.message
+                            onStep?("growth", .failed)
+                        }
+                    }
+                } else {
+                    // 非超级会员：没有成长值任务，跳过，不是失败。
+                    tasks["growth"] = .skip
+                    onStep?("growth", .skipped)
+                }
+            } catch {
+                let kind = Self.failureKind(error)
+                if kind == .sessionExpired {
+                    onStep?("growth", .failed)
+                    return Self.sessionExpired()
+                }
+                if kind == .network { networkIncomplete = true }
+                if kind == .riskBlocked || kind == .captcha {
+                    tasks["growth"] = .paused
+                    TaskPauseStore.pauseUntilEndOfDay(
+                        account: account.id, slot: "growth",
+                        reason: kind == .captcha ? "需要人机验证" : "被风控拦截",
+                        guidance: "\(error.localizedDescription)；手动点「执行」仍可试一次"
+                    )
+                } else {
+                    tasks["growth"] = .executed
+                }
+                lastError = error.localizedDescription
                 onStep?("growth", .failed)
-                return Self.sessionExpired()
             }
-            if kind == .network { networkIncomplete = true }
-            if kind == .riskBlocked || kind == .captcha {
-                tasks["growth"] = .paused
-                TaskPauseStore.pauseUntilEndOfDay(
-                    account: account.id, slot: "growth",
-                    reason: kind == .captcha ? "需要人机验证" : "被风控拦截",
-                    guidance: "\(error.localizedDescription)；手动点「执行」仍可试一次"
-                )
-            } else {
-                tasks["growth"] = .executed
-            }
-            lastError = error.localizedDescription
-            onStep?("growth", .failed)
+        } else {
+            // 未启用的槽：不发请求、不上报，也不写终态。
+            tasks["growth"] = .waiting
         }
 
         // 2. 每日答题
-        onStep?("answer", .running)
-        do {
-            let question = try await Self.dailyQuestion(cookies)
-            if question.code == -6 {
-                onStep?("answer", .failed)
-                return Self.sessionExpired()
-            }
-            if question.ok, let data = question.data {
-                let answered = Self.int64(data["answer_status"]) == 1
-                let askId = Self.int64(data["ask_id"]) ?? 0
-                let answer = (data["answer"].flatMap { $0 as? NSNumber }).map { "\($0)" }
-                    ?? (data["answer"] as? String)
-                if answered {
-                    tasks["answer"] = .finish
-                    onStep?("answer", .done)
-                } else if askId > 0, let answer, !answer.isEmpty {
-                    let result = try await Self.answerQuestion(cookies, askId: askId, answer: answer)
-                    if result.code == -6 {
-                        onStep?("answer", .failed)
-                        return Self.sessionExpired()
-                    }
-                    if result.ok {
-                        answerPoints = result.score
+        if options.contains("answer") {
+            onStep?("answer", .running)
+            do {
+                let question = try await Self.dailyQuestion(cookies)
+                if question.code == -6 {
+                    onStep?("answer", .failed)
+                    return Self.sessionExpired()
+                }
+                if question.ok, let data = question.data {
+                    let answered = Self.int64(data["answer_status"]) == 1
+                    let askId = Self.int64(data["ask_id"]) ?? 0
+                    let answer = (data["answer"].flatMap { $0 as? NSNumber }).map { "\($0)" }
+                        ?? (data["answer"] as? String)
+                    if answered {
                         tasks["answer"] = .finish
                         onStep?("answer", .done)
-                    } else if result.code == Self.answerRepeatCode
-                                || Self.answeredWords.contains(where: {
-                                    result.message.range(of: $0, options: .caseInsensitive) != nil
-                                }) {
-                        tasks["answer"] = .finish
-                        onStep?("answer", .done)
+                    } else if askId > 0, let answer, !answer.isEmpty {
+                        let result = try await Self.answerQuestion(cookies, askId: askId, answer: answer)
+                        if result.code == -6 {
+                            onStep?("answer", .failed)
+                            return Self.sessionExpired()
+                        }
+                        if result.ok {
+                            answerPoints = result.score
+                            tasks["answer"] = .finish
+                            onStep?("answer", .done)
+                        } else if result.code == Self.answerRepeatCode
+                                    || Self.answeredWords.contains(where: {
+                                        result.message.range(of: $0, options: .caseInsensitive) != nil
+                                    }) {
+                            tasks["answer"] = .finish
+                            onStep?("answer", .done)
+                        } else {
+                            tasks["answer"] = .executed
+                            lastError = result.message.isEmpty ? "每日答题失败" : result.message
+                            onStep?("answer", .failed)
+                        }
                     } else {
-                        tasks["answer"] = .executed
-                        lastError = result.message.isEmpty ? "每日答题失败" : result.message
-                        onStep?("answer", .failed)
+                        tasks["answer"] = .skip
+                        onStep?("answer", .skipped)
                     }
                 } else {
                     tasks["answer"] = .skip
                     onStep?("answer", .skipped)
                 }
-            } else {
-                tasks["answer"] = .skip
-                onStep?("answer", .skipped)
-            }
-        } catch {
-            let kind = Self.failureKind(error)
-            if kind == .sessionExpired {
+            } catch {
+                let kind = Self.failureKind(error)
+                if kind == .sessionExpired {
+                    onStep?("answer", .failed)
+                    return Self.sessionExpired()
+                }
+                if kind == .network { networkIncomplete = true }
+                if kind == .riskBlocked || kind == .captcha {
+                    tasks["answer"] = .paused
+                    TaskPauseStore.pauseUntilEndOfDay(
+                        account: account.id, slot: "answer",
+                        reason: kind == .captcha ? "需要人机验证" : "被风控拦截",
+                        guidance: "\(error.localizedDescription)；手动点「执行」仍可试一次"
+                    )
+                } else {
+                    tasks["answer"] = .executed
+                }
+                lastError = error.localizedDescription
                 onStep?("answer", .failed)
-                return Self.sessionExpired()
             }
-            if kind == .network { networkIncomplete = true }
-            if kind == .riskBlocked || kind == .captcha {
-                tasks["answer"] = .paused
-                TaskPauseStore.pauseUntilEndOfDay(
-                    account: account.id, slot: "answer",
-                    reason: kind == .captcha ? "需要人机验证" : "被风控拦截",
-                    guidance: "\(error.localizedDescription)；手动点「执行」仍可试一次"
-                )
-            } else {
-                tasks["answer"] = .executed
-            }
-            lastError = error.localizedDescription
-            onStep?("answer", .failed)
+        } else {
+            // 未启用的槽：不发请求、不上报，也不写终态。
+            tasks["answer"] = .waiting
         }
 
         // 3. PC 积分签到
-        onStep?("points", .running)
-        do {
-            let status = try await Self.pcStatus(cookies)
-            if status.loginExpired {
-                onStep?("points", .failed)
-                return Self.sessionExpired()
-            }
-            if status.ok {
-                pointsBalance = Self.int64(status.data?["points_balance"]).flatMap { $0 > 0 ? $0 : nil }
-                if Self.flag(status.data?["signed_today"]) {
-                    tasks["points"] = .finish
-                    onStep?("points", .done)
-                } else {
-                    let sign = try await Self.pcSign(cookies)
-                    if sign.loginExpired {
-                        onStep?("points", .failed)
-                        return Self.sessionExpired()
-                    }
-                    if sign.ok {
-                        tasks["points"] = .finish
-                        didSign = true
-                        onStep?("points", .done)
-                        // 签到前读到的余额是旧值，回读一次才反映本次奖励
-                        if let fresh = try? await Self.pcStatus(cookies),
-                           let balance = Self.int64(fresh.data?["points_balance"]), balance > 0 {
-                            pointsBalance = balance
-                        }
-                    } else if sign.already {
+        if options.contains("points") {
+            onStep?("points", .running)
+            do {
+                let status = try await Self.pcStatus(cookies)
+                if status.loginExpired {
+                    onStep?("points", .failed)
+                    return Self.sessionExpired()
+                }
+                if status.ok {
+                    pointsBalance = Self.int64(status.data?["points_balance"]).flatMap { $0 > 0 ? $0 : nil }
+                    if Self.flag(status.data?["signed_today"]) {
                         tasks["points"] = .finish
                         onStep?("points", .done)
                     } else {
-                        tasks["points"] = .executed
-                        lastError = sign.message.isEmpty ? "积分签到失败" : sign.message
-                        onStep?("points", .failed)
+                        let sign = try await Self.pcSign(cookies)
+                        if sign.loginExpired {
+                            onStep?("points", .failed)
+                            return Self.sessionExpired()
+                        }
+                        if sign.ok {
+                            tasks["points"] = .finish
+                            didSign = true
+                            onStep?("points", .done)
+                            // 签到前读到的余额是旧值，回读一次才反映本次奖励
+                            if let fresh = try? await Self.pcStatus(cookies),
+                               let balance = Self.int64(fresh.data?["points_balance"]), balance > 0 {
+                                pointsBalance = balance
+                            }
+                        } else if sign.already {
+                            tasks["points"] = .finish
+                            onStep?("points", .done)
+                        } else {
+                            tasks["points"] = .executed
+                            lastError = sign.message.isEmpty ? "积分签到失败" : sign.message
+                            onStep?("points", .failed)
+                        }
                     }
+                } else {
+                    tasks["points"] = .executed
+                    lastError = status.message.isEmpty ? "积分签到状态读取失败" : status.message
+                    onStep?("points", .failed)
                 }
-            } else {
-                tasks["points"] = .executed
-                lastError = status.message.isEmpty ? "积分签到状态读取失败" : status.message
+            } catch {
+                let kind = Self.failureKind(error)
+                if kind == .sessionExpired {
+                    onStep?("points", .failed)
+                    return Self.sessionExpired()
+                }
+                if kind == .network { networkIncomplete = true }
+                if kind == .riskBlocked || kind == .captcha {
+                    tasks["points"] = .paused
+                    TaskPauseStore.pauseUntilEndOfDay(
+                        account: account.id, slot: "points",
+                        reason: kind == .captcha ? "需要人机验证" : "被风控拦截",
+                        guidance: "\(error.localizedDescription)；手动点「执行」仍可试一次"
+                    )
+                } else {
+                    tasks["points"] = .executed
+                }
+                lastError = error.localizedDescription
                 onStep?("points", .failed)
             }
-        } catch {
-            let kind = Self.failureKind(error)
-            if kind == .sessionExpired {
-                onStep?("points", .failed)
-                return Self.sessionExpired()
-            }
-            if kind == .network { networkIncomplete = true }
-            if kind == .riskBlocked || kind == .captcha {
-                tasks["points"] = .paused
-                TaskPauseStore.pauseUntilEndOfDay(
-                    account: account.id, slot: "points",
-                    reason: kind == .captcha ? "需要人机验证" : "被风控拦截",
-                    guidance: "\(error.localizedDescription)；手动点「执行」仍可试一次"
-                )
-            } else {
-                tasks["points"] = .executed
-            }
-            lastError = error.localizedDescription
-            onStep?("points", .failed)
+        } else {
+            // 未启用的槽：不发请求、不上报，也不写终态。
+            tasks["points"] = .waiting
         }
 
         // 4. 会员信息：只用于展示，失败不影响签到

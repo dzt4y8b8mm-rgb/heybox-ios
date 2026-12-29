@@ -327,10 +327,15 @@ struct BilibiliDriver: PlatformDriver {
 
         var tasks: [String: PlatformTaskState] = [:]
         var notes: [String] = []
+        // 本轮是否真的发起了观看 / 分享上报（没取到视频、暂停中的槽都不算）。
+        var watchAttempted = false
+        var shareAttempted = false
 
         let needVideo = options.contains("watch") || options.contains("share")
         let target = needVideo ? await Self.pickVideo(cookies) : nil
         let progress = await Self.todayProgress(cookies)
+        // 本轮对账 / 经验核对优先复用已读到的进度，避免重复请求。
+        var latestProgress = progress
 
         // 观看
         if options.contains("watch") {
@@ -339,6 +344,7 @@ struct BilibiliDriver: PlatformDriver {
                 tasks["watch"] = .finish
             } else if let target {
                 onStep?("watch", .running)
+                watchAttempted = true
                 let ok = await Self.reportWatch(cookies, csrf: csrf, target: target, mid: nav.mid)
                 tasks["watch"] = ok ? .finish : .executed
                 onStep?("watch", ok ? .done : .failed)
@@ -432,6 +438,7 @@ struct BilibiliDriver: PlatformDriver {
                 onStep?("share", .running)
                 // 扫码登录的 buvid3 服务端没有设备档案，分享会直接 -403；先补一次，长期复用。
                 await Self.ensureDeviceProfile(account: account, cookies: cookies)
+                shareAttempted = true
                 let outcome = await Self.shareVideo(cookies, csrf: csrf, aid: target.aid, bvid: target.bvid)
                 if outcome.ok {
                     tasks["share"] = .finish
@@ -442,6 +449,7 @@ struct BilibiliDriver: PlatformDriver {
                     // 「账号异常」有两种含义：真被风控，或今天其实已经分享过。
                     // 用 B 站自己的经验流水再判一次，能区分就不误伤。
                     let after = await Self.todayProgress(cookies)
+                    if let after { latestProgress = after }
                     if after?.shared == true {
                         tasks["share"] = .finish
                         onStep?("share", .done)
@@ -472,39 +480,50 @@ struct BilibiliDriver: PlatformDriver {
         // 执行后回读服务端：B 站的经验流水是异步入账的，上报成功不代表立刻能查到。
         // 之前只在执行前读一次，于是刚做完的任务被记成"已执行"、界面不算完成，
         // 用户要再按一次执行才会变绿——表现就是"按一次只完成一个"。
-        if options.contains("watch") || options.contains("share") {
+        // 只对「本轮实际执行且尚未 finish」的槽轮询：运行前已完成、未启用或暂停中的槽不再空转等待。
+        let watchPending = watchAttempted && tasks["watch"] == .executed
+        let sharePending = shareAttempted && tasks["share"] == .executed
+        if watchPending || sharePending {
             for _ in 0..<CheckinPace.progressRounds {
                 await CheckinPace.wait(1.5)
                 guard let after = await Self.todayProgress(cookies) else { continue }
-                if after.watched, options.contains("watch"), tasks["watch"] != .finish {
+                latestProgress = after
+                if after.watched, watchPending, tasks["watch"] != .finish {
                     tasks["watch"] = .finish
                     onStep?("watch", .done)
                     LogStore.info("bilibili", "对账：观看已结算")
                 }
-                if after.shared, options.contains("share"), tasks["share"] != .finish {
+                if after.shared, sharePending, tasks["share"] != .finish {
                     tasks["share"] = .finish
                     onStep?("share", .done)
                     LogStore.info("bilibili", "对账：分享已结算")
                 }
-                let watchOK = !options.contains("watch") || tasks["watch"] == .finish
-                let shareOK = !options.contains("share") || tasks["share"] == .finish
+                let watchOK = !watchPending || tasks["watch"] == .finish
+                let shareOK = !sharePending || tasks["share"] == .finish
                 if watchOK && shareOK { break }
             }
             notes.removeAll { $0 == "观看未结算" || $0.hasPrefix("分享失败") }
             // 未结算 = 请求发出去了但平台还没给回执，归 `verify`（待核对），不是失败。
-            if options.contains("watch"), tasks["watch"] != .finish {
+            if watchPending, tasks["watch"] != .finish {
                 notes.append("观看未结算")
                 verifyNotes.append("观看")
             }
-            if options.contains("share"), tasks["share"] != .finish {
+            if sharePending, tasks["share"] != .finish {
                 notes.append("分享未结算")
                 verifyNotes.append("分享")
             }
         }
 
-        // 核对经验：服务端异步结算，立刻读常是 0，等两次再读
-        var exp = await Self.todayExp(cookies)
-        let ran = tasks["watch"] == .finish || tasks["share"] == .finish
+        // 核对经验：服务端异步结算，立刻读常是 0，等两次再读。
+        // 本轮对账时已经读到经验流水就直接复用，不再重复请求 todayExp。
+        var exp: Int64
+        if let latest = latestProgress {
+            exp = latest.exp
+        } else {
+            exp = await Self.todayExp(cookies)
+        }
+        let ran = (watchAttempted && tasks["watch"] == .finish)
+            || (shareAttempted && tasks["share"] == .finish)
         if exp <= 0 && ran {
             for _ in 0..<CheckinPace.expCheckRounds where exp <= 0 {
                 await CheckinPace.wait(5)

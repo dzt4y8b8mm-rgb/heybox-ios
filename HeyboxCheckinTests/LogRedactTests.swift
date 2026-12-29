@@ -100,6 +100,20 @@ final class LogRedactTests: XCTestCase {
         XCTAssertFalse(out.contains("\n"))
     }
 
+    /// B 站扫码成功响应的 data.url 查询串里带着 SESSDATA / bili_jct。
+    /// 键名 url 直接整段打码；其它非敏感键里的 URL 查询参数值也要洗掉。
+    func testRedactMasksCredentialsInsideURLValues() {
+        let raw = #"{"code":0,"msg":"ok","url":"https://passport.bilibili.com/x/passport-login/web/crossDomain?DedeUserID=12345&SESSDATA=sess-secret-value&bili_jct=jct-secret-value","next":"https://passport.bilibili.com/x/passport-login/web/crossDomain?SESSDATA=sess-secret-2&bili_jct=jct-secret-2&gourl=https%3A%2F%2Fwww.bilibili.com"}"#
+        let out = LogStore.redact(raw)
+
+        for secret in ["sess-secret-value", "jct-secret-value", "sess-secret-2", "jct-secret-2", "12345"] {
+            XCTAssertFalse(out.contains(secret), "URL 里的凭据漏进日志了：\(secret)")
+        }
+        XCTAssertTrue(out.contains(#""url":"***""#), "url 键要整段打码")
+        XCTAssertTrue(out.contains("SESSDATA=***"), "嵌在其它字段里的 URL 查询值也要打码")
+        XCTAssertTrue(out.contains(#""msg":"ok""#), "无 URL 的普通字段原样保留")
+    }
+
     /// 账号 ID 只留前 2 后 2；太短的整串打码。
     func testMaskId() {
         XCTAssertEqual(LogStore.maskId("1234567890"), "12******90")
