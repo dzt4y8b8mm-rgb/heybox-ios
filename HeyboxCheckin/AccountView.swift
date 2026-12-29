@@ -17,10 +17,20 @@ struct AccountView: View {
     @State private var checking = false
     /// 改备注 / 启停 / 移除这类写入失败时弹一次，说清「没保存上、原数据没动」。
     @State private var storeError: String?
+    /// 小黑盒账号启停后的页面内提示（原来写在没人读的 AppState 里，用户看不到）。
+    @State private var toggleNotice: String?
 
     var body: some View {
         NavigationStack(path: $state.accountPath) {
             List {
+                if let toggleNotice {
+                    Section {
+                        Text(toggleNotice)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 if accounts.isEmpty && platformAccounts.isEmpty {
                     emptyState
                 } else {
@@ -250,10 +260,9 @@ struct AccountView: View {
         if !AccountStore.setEnabled(account.id, !account.enabled) { storeError = Self.storeFailedText }
         reload()
         state.accountVersion += 1
-        state.message = account.enabled
+        toggleNotice = account.enabled
             ? "\(account.displayName) 已停止参与签到任务"
             : "\(account.displayName) 已设为参与签到任务"
-        state.isError = false
     }
 
     /// 串行检测，避免几个账号同时打接口被限流。
@@ -275,8 +284,15 @@ struct AccountView: View {
         // 其它平台也要检测：登录失效的给灰点，别等签到当天才发现。
         for account in others {
             if !force, state.platformStatus[account.id]?.isOnline == true { continue }
+            let previous = state.platformStatus[account.id]
             state.platformStatus[account.id] = .checking
-            state.platformStatus[account.id] = await PlatformCheckinService.status(account)
+            let status = await PlatformCheckinService.status(account)
+            // 账号正忙时 status 返回 .checking：别拿它覆盖，恢复原状态。
+            if status != .checking {
+                state.platformStatus[account.id] = status
+            } else {
+                state.platformStatus[account.id] = previous
+            }
         }
     }
 

@@ -6,6 +6,7 @@ import SwiftUI
 struct TodayView: View {
 
     @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var stepPhases: StepPhases
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var accounts: [StoredAccount] = []
@@ -13,6 +14,8 @@ struct TodayView: View {
     @State private var platformAccounts: [PlatformAccount] = []
     @State private var platformRecords: [String: PlatformDailyRecord] = [:]
     @State private var running = false
+    /// 全量刷新单飞：同一时刻只允许一轮在跑。
+    @State private var refreshingAll = false
     @State private var showAdd = false
     @State private var pendingAdded: String?
     /// 今天页只有一个弹窗出口：加号成功、或者一键执行时有人被挡下，都走它。
@@ -120,8 +123,8 @@ struct TodayView: View {
                     let result = MiHoYoStokenNeed.mergeScanned(into: account)
                     message = result.message
                     reload()
+                    // accountVersion 变化会触发 onChange 里的全量刷新，不再额外显式调用一次。
                     state.accountVersion += 1
-                    Task { @MainActor in await fullRefresh() }
                 }
             }
             .onChange(of: scenePhase) { phase in
@@ -340,11 +343,12 @@ struct TodayView: View {
         accounts = AccountStore.all()
         records = RecordStore.all()
         platformAccounts = PlatformAccountStore.all()
+        // 一次全量解码，再按当前账号和今天的 key 过滤，别每个账号都重读一遍存储。
+        let today = PlatformRecordStore.todayKey()
+        let ids = Set(platformAccounts.map(\.id))
         var map: [String: PlatformDailyRecord] = [:]
-        for account in platformAccounts {
-            if let record = PlatformRecordStore.today(account: account.id) {
-                map[account.id] = record
-            }
+        for record in PlatformRecordStore.all() where record.day == today && ids.contains(record.account) {
+            map[record.account] = record
         }
         platformRecords = map
     }
@@ -401,6 +405,9 @@ struct TodayView: View {
     /// 整个首页扫一遍：小黑盒任务列表 + 平台登录态与可确认的完成项。
     /// 下拉刷新和每天的首次打开都走这里。
     private func fullRefresh() async {
+        guard !refreshingAll else { return }
+        refreshingAll = true
+        defer { refreshingAll = false }
         await TodayRefresher.refreshAll(state, force: true)
         await refreshPlatforms()
         reload()
@@ -409,21 +416,25 @@ struct TodayView: View {
 
     /// 平台账号也探一遍：登录态 + 服务端能确认的完成项。
     private func refreshPlatforms() async {
-        for account in PlatformAccountStore.all() {
-            let result = await PlatformCheckinService.inspect(account)
+        for var current in PlatformAccountStore.all() {
+            let result = await PlatformCheckinService.inspect(current)
+            // 账号正忙（执行中）时 inspect 返回 .checking：不覆盖状态、不写回凭据，也不做资格检测。
+            if result.status == .checking { continue }
             if let fresh = result.refreshed {
-                PlatformAccountStore.setCookies(account.id, fresh)
+                PlatformAccountStore.setCookies(current.id, fresh)
+                // 资格检测要用刷新后的新 Cookie，不能拿旧 account。
+                current.cookies = fresh
             }
-            state.platformStatus[account.id] = result.status
-            state.platformDone[account.id] = result.done
-            DailyCache.setPlatformDone(account.id, result.done)
+            state.platformStatus[current.id] = result.status
+            state.platformDone[current.id] = result.done
+            DailyCache.setPlatformDone(current.id, result.done)
             // 顺带做只读资格检测：今天哪些槽「不适用」，今天页的分母马上就能对上。
-            if account.platform.hasEligibilityCheck {
-                let report = await PlatformCheckinService.eligibility(account)
-                let previous = state.platformEligibility[account.id]
+            if current.platform.hasEligibilityCheck {
+                let report = await PlatformCheckinService.eligibility(current)
+                let previous = state.platformEligibility[current.id]
                 if report.hasVerdicts || previous == nil {
-                    state.platformEligibility[account.id] = report
-                    DailyCache.setPlatformEligibility(account.id, report)
+                    state.platformEligibility[current.id] = report
+                    DailyCache.setPlatformEligibility(current.id, report)
                 }
             }
         }
@@ -442,10 +453,14 @@ struct TodayView: View {
     }
 
     private func runAll() {
+        // 点击时同步占位，预检 await 期间按钮和状态已经进入执行态，连点不会并发跑多轮。
+        guard !running else { return }
+        running = true
         // 断网就别往下跑了：按钮不进执行态、不刷一排平台错误。
         // 同一段离线只弹一次；已经弹过就把话留在页面里，不刷屏。
         Task { @MainActor in
             guard await NetworkGate.preflightCached() else {
+                running = false
                 // 用户主动点的一键执行：命中没网就弹窗，不占「整段离线只弹一次」的配额。
                 // 以前这里会退化成页面最下面一行小字，用户点了执行只看到一行字，等于没反馈。
                 if OfflinePrompt.needsAlertForUserAction() {
@@ -459,15 +474,16 @@ struct TodayView: View {
         }
     }
 
-    /// 真的开始跑：预检通过后才进来（`runAll` 负责挡断网）。
+    /// 真的开始跑：预检通过后才进来（`runAll` 负责挡断网并已把 running 置为 true）。
     private func performRunAll() {
-        running = true
+        guard running else { return }
         message = nil
 
         // 先把所有要跑的槽都标成「等待」，进详情页就能看到排队状态
+        let phases = stepPhases
         let heyboxAccounts = AccountStore.enabled()
         for account in heyboxAccounts {
-            state.prepareSteps(account.id, slots: TaskKind.allCases.map(\.rawValue))
+            phases.prepareSteps(account.id, slots: TaskKind.allCases.map(\.rawValue))
         }
         let platformAccounts = PlatformAccountStore.enabled()
         for account in platformAccounts {
@@ -477,7 +493,7 @@ struct TodayView: View {
             let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
                 .subtracting(notEligible)
                 .subtracting(paused)
-            state.prepareSteps(account.id, slots: Array(slots))
+            phases.prepareSteps(account.id, slots: Array(slots))
         }
 
         let appState = state
@@ -508,7 +524,7 @@ struct TodayView: View {
                 },
                 onStep: { accountId, step in
                     Task { @MainActor in
-                        appState.setStep(accountId, slot: step.kind.rawValue, status: step.status)
+                        phases.setStep(accountId, slot: step.kind.rawValue, status: step.status)
                     }
                 },
                 onSkipped: { accountId, display in
@@ -527,7 +543,7 @@ struct TodayView: View {
                 },
                 onStep: { accountId, slot, status in
                     Task { @MainActor in
-                        appState.setStep(accountId, slot: slot, status: status)
+                        phases.setStep(accountId, slot: slot, status: status)
                     }
                 },
                 onSkipped: { accountId, display in

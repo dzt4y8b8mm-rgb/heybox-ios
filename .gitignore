@@ -1,3 +1,8 @@
 build/
 *.xcodeproj/
 .DS_Store
+test-build/
+Payload/
+*.ipa
+build.log
+test.log

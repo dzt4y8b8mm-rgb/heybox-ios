@@ -22,7 +22,6 @@ final class NetworkGateTests: XCTestCase {
         PlatformAccountStore.backend = accountBackend
         PlatformRecordStore.backend = recordBackend
         NetworkGate.resetCache()
-        RunOrigin.setManual(false)
     }
 
     override func tearDown() {

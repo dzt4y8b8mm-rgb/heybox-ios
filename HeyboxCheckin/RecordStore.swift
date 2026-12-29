@@ -153,8 +153,9 @@ enum RecordStore {
 
     /// 无锁写：只允许在 `queue` 内部调用。
     private static func saveLocked(_ list: [DayRecord]) {
-        var trimmed = list.sorted { $0.day > $1.day }
-        if trimmed.count > keepDays { trimmed = Array(trimmed.prefix(keepDays)) }
+        // 按日期保留最近 keepDays 天；之前截的是总条数，多账号时每个账号保留不到 120 天。
+        let cutoff = todayKey(Date().addingTimeInterval(-Double(keepDays - 1) * 86_400))
+        let trimmed = list.filter { $0.day >= cutoff }.sorted { $0.day > $1.day }
         if let data = try? JSONEncoder().encode(trimmed) {
             _ = backend.write(data, account: key)
         }

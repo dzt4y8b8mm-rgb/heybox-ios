@@ -131,20 +131,35 @@ enum RecordStats {
     }
 }
 
+/// 周条里的一天：id 用稳定的日期 key，避免每次重绘按 `Date()` 重新生成 id 导致七格全重建。
+struct WeekDay: Identifiable {
+    let id: String
+    let date: Date
+
+    /// 最近七天（今天在最后），从当天零点开始按自然日倒推。
+    static func lastSevenDays() -> [WeekDay] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        return (0..<7).reversed().compactMap { offset in
+            guard let date = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            return WeekDay(id: RecordStore.todayKey(date), date: date)
+        }
+    }
+}
+
 /// 记录页与账号详情页共用的「最近七天」格子。
 struct WeekStrip: View {
 
     let accountId: String
     let records: [DayRecord]
 
-    private var days: [Date] {
-        (0..<7).reversed().map { Date().addingTimeInterval(-Double($0) * 86_400) }
-    }
+    private var days: [WeekDay] { WeekDay.lastSevenDays() }
 
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(days, id: \.self) { day in
-                let key = RecordStore.todayKey(day)
+            ForEach(days) { item in
+                let day = item.date
+                let key = item.id
                 let done = records
                     .first { $0.account == accountId && $0.day == key }
                     .map { TaskPrefs.isComplete($0, account: accountId) } ?? false
@@ -187,7 +202,7 @@ struct WeekStrip: View {
 
 /// 单个任务的完成标记：完成是勾，没完成是圈。
 /// 任务行右侧的实时状态：正在签到转圈、已签打勾、失败橙叹号、没签空心圈。
-/// 首页一键执行时会逐项写 AppState.stepPhases，这里直接读，所以二级页和首页同步。
+/// 首页一键执行时会逐项写 StepPhases，这里直接读，所以二级页和首页同步。
 /// `.skipped`（今天不适用）不算完成，这里**不**画勾——它不进分母，
 /// 画成绿勾会和「今日已完成 2/2」打架（0.25.1 修；0.26.0 起统一叫「不适用」）。
 struct TaskStateMark: View {

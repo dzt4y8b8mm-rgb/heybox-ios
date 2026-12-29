@@ -65,9 +65,6 @@ enum PlatformCheckinService {
             LogStore.warn("平台", "预检判定断网，整批不执行")
             return NetworkGate.offlineText
         }
-        // 一键执行算「自动」：B 站分享在风控暂停期内会被跳过（与上游一致）。
-        RunOrigin.setManual(false)
-
         var lines: [String] = []
         var gate = NetworkGate.Aggregator()
         for (index, account) in accounts.enumerated() {
@@ -118,34 +115,51 @@ enum PlatformCheckinService {
                 onAccountEnd?(account.id)
                 continue
             }
+            defer { Inflight.release(key) }
             let started = Date()
             LogStore.info("平台", "开始 \(account.platform.label)｜\(LogStore.maskId(account.accountId)) 槽=\(options.sorted())")
             // 先把要跑的槽标成「等待」，跑到哪一项再改哪一项
             for slot in options.sorted() { onStep?(account.id, slot, .pending) }
             var phases: [String: TaskStatus] = [:]
-            let result = await RetryRunner.run(
-                policy: .standard,
-                failureKind: { $0.errorKind },
-                hasProgress: { $0.tasks.values.contains(.finish) },
-                attempt: {
-                    await driver.runDaily(account, options: options) { slot, status in
-                        phases[slot] = status
-                        onStep?(account.id, slot, status)
+            // 每次 attempt 拿到轮换后的新凭据就立刻写回并用于下一次重试（不再等整个重试循环结束）。
+            var current = account
+            // 一键执行算「自动」：B 站分享在风控暂停期内会被跳过（与上游一致）。
+            let result = await RunOrigin.$manual.withValue(false) {
+                await RetryRunner.run(
+                    policy: .standard,
+                    failureKind: { $0.errorKind },
+                    hasProgress: { $0.tasks.values.contains(.finish) },
+                    attempt: {
+                        let attemptResult = await driver.runDaily(current, options: options) { slot, status in
+                            phases[slot] = status
+                            onStep?(account.id, slot, status)
+                        }
+                        if let cookies = attemptResult.refreshedCookies {
+                            if PlatformAccountStore.setCookies(account.id, cookies) {
+                                current.cookies = cookies
+                            } else {
+                                LogStore.error("平台", "\(account.platform.label)｜\(LogStore.maskId(account.accountId)) 新凭据写回失败")
+                            }
+                        }
+                        return attemptResult
                     }
-                }
-            )
-            for slot in options.sorted() where !Self.isTerminal(phases[slot]) {
-                onStep?(account.id, slot, .done)
+                )
             }
-            Inflight.release(key)
-            if let cookies = result.refreshedCookies {
-                PlatformAccountStore.setCookies(account.id, cookies)
+            // 兜底：清掉没进终态的槽的转圈，但绝不能标成 .done——界面会把 .done 画成绿勾。
+            for slot in options.sorted() where !Self.isTerminal(phases[slot]) {
+                onStep?(account.id, slot, .pending)
+            }
+            // 被取消（快捷指令超时 / 用户离开）的运行不能再写记录、改状态。
+            if Task.isCancelled {
+                LogStore.info("平台", "\(account.platform.label)｜\(LogStore.maskId(account.accountId)) 已取消，不记本次结果")
+                onAccountEnd?(account.id)
+                break
             }
             // 走的是 driver 直调，不会返回 skipped；这里保留判断，防止以后改成调 run() 时漏掉。
             if !result.skipped {
                 PlatformRecordStore.merge(result, account: account.id)
-                ManualActionStore.merge(account: account.id, result: result)
-                TaskPauseStore.reconcile(account: account.id, result: result)
+                ManualActionStore.merge(account.id, result: result)
+                TaskPauseStore.reconcile(account.id, result: result)
             }
             Self.notePause(result: result, account: account, onNeedsManual: onNeedsManual)
             let ms = Int(Date().timeIntervalSince(started) * 1000)
@@ -228,31 +242,42 @@ enum PlatformCheckinService {
         // 用户自己点的执行：不剔「不适用」的槽——可能刚开了会员 / 刚绑了角色，
         // 以服务端这次的结果为准（自动路径才按资格检测跳过）。
         let options = overrideOptions ?? PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
-        // 用户自己点的执行：B 站分享即使挨过风控也允许再试一次（与上游一致）。
-        RunOrigin.setManual(true)
-        defer { RunOrigin.setManual(false) }
         let started = Date()
         LogStore.info("平台", "开始 \(account.platform.label)｜\(LogStore.maskId(account.accountId)) 槽=\(options.sorted())")
         for slot in options.sorted() { onStep?(account.id, slot, .pending) }
         var phases: [String: TaskStatus] = [:]
-        let result = await RetryRunner.run(
-            policy: retry,
-            failureKind: { $0.errorKind },
-            hasProgress: { $0.tasks.values.contains(.finish) },
-            attempt: {
-                await driver.runDaily(account, options: options) { slot, status in
-                    phases[slot] = status
-                    onStep?(account.id, slot, status)
+        var current = account
+        // 用户自己点的执行：B 站分享即使挨过风控也允许再试一次（与上游一致）。
+        // 手动标记是任务局部的，不会影响同时进行的一键执行。
+        let result = await RunOrigin.$manual.withValue(true) {
+            await RetryRunner.run(
+                policy: retry,
+                failureKind: { $0.errorKind },
+                hasProgress: { $0.tasks.values.contains(.finish) },
+                attempt: {
+                    let attemptResult = await driver.runDaily(current, options: options) { slot, status in
+                        phases[slot] = status
+                        onStep?(account.id, slot, status)
+                    }
+                    if let cookies = attemptResult.refreshedCookies {
+                        if PlatformAccountStore.setCookies(account.id, cookies) {
+                            current.cookies = cookies
+                        } else {
+                            LogStore.error("平台", "\(account.platform.label)｜\(LogStore.maskId(account.accountId)) 新凭据写回失败")
+                        }
+                    }
+                    return attemptResult
                 }
-            }
-        )
-        // 兜底：驱动里提前 return 的路径（比如半路发现登录过期）会让某个槽停在
-        // 「等待 / 转圈」上，界面就一直转。跑完统一把没进终态的槽收掉。
-        for slot in options.sorted() where !Self.isTerminal(phases[slot]) {
-            onStep?(account.id, slot, .done)
+            )
         }
-        if let cookies = result.refreshedCookies {
-            PlatformAccountStore.setCookies(account.id, cookies)
+        // 兜底：驱动里提前 return 的路径（比如半路发现登录过期）会让某个槽停在
+        // 「等待 / 转圈」上，界面就一直转。清成等待（空心圈），不能标 .done 画成绿勾。
+        for slot in options.sorted() where !Self.isTerminal(phases[slot]) {
+            onStep?(account.id, slot, .pending)
+        }
+        if Task.isCancelled {
+            LogStore.info("平台", "\(account.platform.label)｜\(LogStore.maskId(account.accountId)) 已取消，不记本次结果")
+            return result
         }
         PlatformRecordStore.merge(result, account: account.id)
         ManualActionStore.merge(account: account.id, result: result)
@@ -278,7 +303,17 @@ enum PlatformCheckinService {
 
     /// 只读探测：登录态 + 能从服务端确认的任务（B 站有经验流水可对账）。
     /// 没有只读接口的平台只能返回登录态，完成度回退到本地记录。
+    /// 探测同样占用账号的 Inflight：否则下拉刷新探测与手动/自动执行会同时拿同一张
+    /// 旧 refresh_token 去续期，后返回的旧快照把新凭据覆盖掉。忙时返回 `.checking`，
+    /// 调用方看到它不要覆盖界面状态。
     static func inspect(_ account: PlatformAccount) async -> Inspection {
+        let key = InflightKey.platform(account.id)
+        guard Inflight.claim(key) else { return Inspection(.checking) }
+        defer { Inflight.release(key) }
+        return await inspectLocked(account)
+    }
+
+    private static func inspectLocked(_ account: PlatformAccount) async -> Inspection {
         switch account.platform {
         case .mihoyo:
             let probe = await MiHoYoDriver.probe(account.cookies)
@@ -381,8 +416,15 @@ enum PlatformCheckinService {
         }
     }
 
-    /// 探测登录态（B 站直接打 nav，代价很小）。
+    /// 探测登录态（B 站直接打 nav，代价很小）。与执行共用 Inflight，忙时返回 `.checking`。
     static func status(_ account: PlatformAccount) async -> AccountStatus {
+        let key = InflightKey.platform(account.id)
+        guard Inflight.claim(key) else { return .checking }
+        defer { Inflight.release(key) }
+        return await statusLocked(account)
+    }
+
+    private static func statusLocked(_ account: PlatformAccount) async -> AccountStatus {
         switch account.platform {
         case .mihoyo:
             return await MiHoYoDriver.probe(account.cookies)
@@ -448,6 +490,14 @@ extension PlatformCheckinService {
     /// 查不到（断网 / 风控 / 缺 ltoken / 接口改版）一律不写 notEligible —— 不判「不适用」，
     /// 和以前一样照旧跑、照旧进分母。和 `PlatformKind.hasEligibilityCheck` 一一对应。
     static func eligibility(_ account: PlatformAccount) async -> EligibilityReport {
+        // 与执行 / 探测共用 Inflight：资格检测里的换 cred、查角色同样不能和签到并发。
+        let key = InflightKey.platform(account.id)
+        guard Inflight.claim(key) else { return EligibilityReport() }
+        defer { Inflight.release(key) }
+        return await eligibilityLocked(account)
+    }
+
+    private static func eligibilityLocked(_ account: PlatformAccount) async -> EligibilityReport {
         let cookies = account.cookies
         switch account.platform {
         case .mihoyo:

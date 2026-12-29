@@ -385,6 +385,7 @@ struct PlatformDetailView: View {
     var fromToday: Bool = false
 
     @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var stepPhases: StepPhases
 
     @State private var account: PlatformAccount?
     @State private var record: PlatformDailyRecord?
@@ -415,6 +416,8 @@ struct PlatformDetailView: View {
     private var platform: PlatformKind { account?.platform ?? .bilibili }
 
     var body: some View {
+        // 每行任务都读暂停槽：在 body 入口算一次，别让 taskRow 重复读 UserDefaults / 加锁。
+        let pausedSlots = pausedSlotsNow
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let account {
@@ -422,9 +425,9 @@ struct PlatformDetailView: View {
                     if isExpired {
                         expiredCard(account)
                     }
-                    balanceCard(account)
-                    tasksCard(account)
-                    manualActionCards(account)
+                    balanceCard(account, pausedSlots: pausedSlots)
+                    tasksCard(account, pausedSlots: pausedSlots)
+                    manualActionCards(account, pausedSlots: pausedSlots)
                     if account.platform == .mihoyo {
                         mihoyoLoginCard(account)
                     }
@@ -610,6 +613,8 @@ struct PlatformDetailView: View {
     private func pullRefresh() async {
         guard let account else { return }
         let result = await PlatformCheckinService.inspect(account)
+        // 账号正忙时 inspect 返回 .checking：不覆盖状态/记录，也不写回凭据或改提示。
+        guard result.status != .checking else { return }
         // 探测时换出来的新凭据（杉果 refresh_token、天翼 token、森空岛 cred、夸克票据）
         // 必须写回，否则这张已经作废，下一趟就会被判「登录已过期」。
         if let fresh = result.refreshed {
@@ -654,11 +659,11 @@ struct PlatformDetailView: View {
         guard let account else { return }
         running = true
         message = nil
-        let appState = state
+        let phases = stepPhases
         // PlatformCheckinService.run 内部会 claim in-flight、写当天记录、写回续期凭据。
         let result = await PlatformCheckinService.run(account) { accountId, slot, status in
             Task { @MainActor in
-                appState.setStep(accountId, slot: slot, status: status)
+                phases.setStep(accountId, slot: slot, status: status)
             }
         }
         if result.offline {
@@ -735,20 +740,17 @@ struct PlatformDetailView: View {
 
     /// 分母只算启用中的任务：关掉的任务、今天不适用、暂停中的任务都不参与完成度。
     /// 全被暂停时保留原槽，避免出现 0/0。
-    private var enabledSlots: Set<String> {
+    private func enabledSlots(pausedSlots: Set<String>) -> Set<String> {
         let base = slots.subtracting(notApplicableSlots)
-        return TaskPauseStore.countableSlots(base, excluding: pausedSlotsNow)
+        return TaskPauseStore.countableSlots(base, excluding: pausedSlots)
     }
 
     /// 分母按今天的记录算：没开通大会员、没绑角色这类跳过的项要剔掉。
-    private var progressNow: (done: Int, total: Int) {
-        guard let record else { return (0, enabledSlots.count) }
-        return record.progress(in: enabledSlots)
+    private func progressNow(pausedSlots: Set<String>) -> (done: Int, total: Int) {
+        let counted = enabledSlots(pausedSlots: pausedSlots)
+        guard let record else { return (0, counted.count) }
+        return record.progress(in: counted)
     }
-
-    private var totalSlots: Int { progressNow.total }
-
-    private var doneSlots: Int { progressNow.done }
 
     private func header(_ account: PlatformAccount) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -836,8 +838,9 @@ struct PlatformDetailView: View {
         return "+\(todayGain)"
     }
 
-    private func balanceCard(_ account: PlatformAccount) -> some View {
-        HStack(alignment: .center, spacing: 16) {
+    private func balanceCard(_ account: PlatformAccount, pausedSlots: Set<String>) -> some View {
+        let progress = progressNow(pausedSlots: pausedSlots)
+        return HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(balanceTitle)
                     .font(.caption)
@@ -870,7 +873,7 @@ struct PlatformDetailView: View {
                 Text("今日已完成")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("\(doneSlots)/\(totalSlots)")
+                Text("\(progress.done)/\(progress.total)")
                     .font(.title3.weight(.semibold))
                 if (platform == .cloud189 || platform == .quark),
                    let capacity = record?.balance, capacity > 0 {
@@ -895,7 +898,7 @@ struct PlatformDetailView: View {
         return "\(mb) MB"
     }
 
-    private func tasksCard(_ account: PlatformAccount) -> some View {
+    private func tasksCard(_ account: PlatformAccount, pausedSlots: Set<String>) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             GroupLabel("每日任务")
                 .padding(.horizontal, 16)
@@ -906,16 +909,16 @@ struct PlatformDetailView: View {
                 if index > 0 {
                     Divider().padding(.leading, 16)
                 }
-                taskRow(account, slot: slot)
+                taskRow(account, slot: slot, pausedSlots: pausedSlots)
             }
             .padding(.bottom, 6)
         }
         .background(CardStyle.background)
     }
 
-    private func taskRow(_ account: PlatformAccount, slot: String) -> some View {
+    private func taskRow(_ account: PlatformAccount, slot: String, pausedSlots: Set<String>) -> some View {
         let enabled = slots.contains(slot)
-        let phase = state.stepPhase(account.id, slot: slot)
+        let phase = stepPhases.stepPhase(account.id, slot: slot)
         let done = record?.tasks[slot] == PlatformTaskState.finish.rawValue
         // 今天「不适用」：资格检测判的（没开会员 / 没绑角色）或今天记录里服务端标的跳过。
         // 它不进分母、自动执行跳过，行上标「不适用」，开关直接关掉置灰不给操作。
@@ -926,7 +929,7 @@ struct PlatformDetailView: View {
             || (recordSkippedSlots.contains(slot) && !done)
         // 风控 / 人机验证暂停中的任务（B 站分享 / 大会员权益、库街区、米游社、起点、账号级暂停）：
         // 暂停期间开关锁定置灰，不改写存着的开关值。
-        let paused = !notApplicable && pausedSlotsNow.contains(slot)
+        let paused = !notApplicable && pausedSlots.contains(slot)
 
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
@@ -1010,9 +1013,9 @@ struct PlatformDetailView: View {
 
     /// 需要用户去官方 App 手动处理的事：按暂停槽逐个出卡片，标题写清「哪个任务 · 什么原因」，
     /// 不再只写「分享暂停中」这种笼统说法。旧版 `ManualActionStore` 里留下的槽级提示继续兼容显示。
-    private func manualActionItems(_ account: PlatformAccount) -> [ManualCardItem] {
+    private func manualActionItems(_ account: PlatformAccount, pausedSlots: Set<String>) -> [ManualCardItem] {
         var items: [ManualCardItem] = []
-        let paused = pausedSlotsNow
+        let paused = pausedSlots
         let accountReason = RiskGuard.reason(account.id)
         for slot in account.platform.taskSlots where paused.contains(slot) && slots.contains(slot) {
             let taskTitle = account.platform.taskTitles[slot] ?? slot
@@ -1062,8 +1065,8 @@ struct PlatformDetailView: View {
     }
 
     @ViewBuilder
-    private func manualActionCards(_ account: PlatformAccount) -> some View {
-        let items = manualActionItems(account)
+    private func manualActionCards(_ account: PlatformAccount, pausedSlots: Set<String>) -> some View {
+        let items = manualActionItems(account, pausedSlots: pausedSlots)
         if !items.isEmpty {
             VStack(spacing: Space.sm) {
                 ForEach(items) { item in
@@ -1233,6 +1236,8 @@ struct PlatformDetailView: View {
         reloginChecking = true
         defer { reloginChecking = false }
         let result = await PlatformCheckinService.inspect(fresh)
+        // 账号正忙时 inspect 返回 .checking：不覆盖状态/记录，也不弹校验失败。
+        guard result.status != .checking else { return }
         if let cookies = result.refreshed {
             PlatformAccountStore.setCookies(fresh.id, cookies)
         }
@@ -1254,9 +1259,7 @@ struct PlatformWeekStrip: View {
 
     @State private var records: [PlatformDailyRecord] = []
 
-    private var days: [Date] {
-        (0..<7).reversed().map { Date().addingTimeInterval(-Double($0) * 86_400) }
-    }
+    private var days: [WeekDay] { WeekDay.lastSevenDays() }
 
     private var slots: Set<String> {
         PlatformTaskPrefs.enabledSlots(platform, account: account)
@@ -1286,7 +1289,8 @@ struct PlatformWeekStrip: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(days, id: \.self) { day in
+            ForEach(days) { item in
+                let day = item.date
                 let key = PlatformRecordStore.todayKey(day)
                 let record = records.first { $0.account == account && $0.day == key }
                 let isToday = Calendar.current.isDateInToday(day)

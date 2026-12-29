@@ -15,7 +15,7 @@ body:
     attributes:
       label: 盒签版本
       description: 设置 → 关于，那行「版本 x.y.z（build）」
-      placeholder: 0.23.0（105）
+      placeholder: 0.28.2（127）
     validations:
       required: true
   - type: input
@@ -41,17 +41,22 @@ body:
       options:
         - 小黑盒
         - 哔哩哔哩
-        - 米游社
-        - 库街区
         - 百度贴吧
-        - 微博
-        - 杉果
-        - 什么值得买
-        - 森空岛
         - 网易云音乐
+        - 米游社
+        - 森空岛
+        - 库街区
+        - 杉果
+        - 微博
+        - 什么值得买
         - 天翼云盘
         - 夸克网盘
         - vivo社区
+        - 再漫画
+        - 百度网盘
+        - 起点读书
+        - WorkBuddy
+        - OPPO商城
         - App 本身（界面、设置、灵动岛、快捷指令）
     validations:
       required: true

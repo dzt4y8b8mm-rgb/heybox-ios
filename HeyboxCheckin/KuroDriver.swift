@@ -463,14 +463,16 @@ struct KuroDriver: PlatformDriver {
                 devCode: devCode,
                 distinct: distinct
             )
+            // 只有明确成功的业务码才允许把空数组当成「没绑定」。
+            try checkCode(fallback)
         } catch KuroError.sessionExpired {
             throw KuroError.sessionExpired
         } catch {
-            LogStore.info("kuro", "\(game.label) findRoleList 请求失败：\(error.localizedDescription)")
-            return []
+            // 网络 / 解析 / 业务失败不能当成「没绑定」：留给调用方按 unknown 处理。
+            LogStore.warn("kuro", "\(game.label) findRoleList 请求失败：\(error.localizedDescription)")
+            throw error
         }
         let fallbackCode = code(of: fallback)
-        if codeLoginExpired.contains(fallbackCode) { throw KuroError.sessionExpired }
         let second = roleArray(fallback)
         LogStore.info(
             "kuro",

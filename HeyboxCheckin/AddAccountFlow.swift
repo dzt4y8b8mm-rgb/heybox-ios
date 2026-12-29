@@ -557,13 +557,23 @@ struct AddAccountLoginView: View {
             return
         }
         LogStore.info("vivo", "网页登录写入账号 \(LogStore.maskId(accountId))")
-        Task {
+        finishAfterProfile(saved) {
             if let profile = await VivoDriver.resolveProfile(clean),
                let name = profile.name, !name.isEmpty {
                 PlatformAccountStore.rename(saved.id, name)
             }
         }
-        onFinished(saved.display)
+    }
+
+    /// 后台补昵称：查完再以最终显示名回调，列表不会停在占位名；查不到也照常收尾。
+    private func finishAfterProfile(_ saved: PlatformAccount, _ work: @escaping () async -> Void) {
+        message = "正在读取账号信息…"
+        Task { @MainActor in
+            await work()
+            let finalName = PlatformAccountStore.find(saved.id)?.display ?? saved.display
+            message = nil
+            onFinished(finalName)
+        }
     }
 
     /// 再漫画账号落库：Cookie 里的 JWT 是登录态，uid 由 resolve 给出，昵称后台再补一次。
@@ -586,13 +596,12 @@ struct AddAccountLoginView: View {
             return
         }
         LogStore.info("zaimanhua", "网页登录写入账号 \(LogStore.maskId(accountId))")
-        Task {
+        finishAfterProfile(saved) {
             if let profile = await ZaimanhuaDriver.resolveProfile(clean),
                let name = profile.name, !name.isEmpty {
                 PlatformAccountStore.rename(saved.id, name)
             }
         }
-        onFinished(saved.display)
     }
 
     /// OPPO 商城账号落库：商城 Cookie 是登录态，uid 与会员名由 resolve（member/check）给出，昵称后台再补一次。
@@ -615,13 +624,12 @@ struct AddAccountLoginView: View {
             return
         }
         LogStore.info("oppo", "网页登录写入账号 \(LogStore.maskId(accountId))")
-        Task {
+        finishAfterProfile(saved) {
             if let profile = await OppoDriver.resolveProfile(clean),
                let name = profile.name, !name.isEmpty {
                 PlatformAccountStore.rename(saved.id, name)
             }
         }
-        onFinished(saved.display)
     }
 
     /// 网易云账号落库：MUSIC_U 是登录态，id 先用派生值，真实数字 id 与昵称后台补。
@@ -644,7 +652,7 @@ struct AddAccountLoginView: View {
             return
         }
         LogStore.info("netease", "网页登录写入账号 \(LogStore.maskId(accountId))")
-        Task {
+        finishAfterProfile(saved) {
             if let info = await NeteaseDriver.account(clean) {
                 if let nickname = info.nickname, !nickname.isEmpty {
                     PlatformAccountStore.rename(saved.id, nickname)
@@ -652,7 +660,6 @@ struct AddAccountLoginView: View {
                 LogStore.info("netease", "读到账号 uid=\(LogStore.maskId(info.id))")
             }
         }
-        onFinished(saved.display)
     }
 
     /// 什么值得买账号落库：只需要一枚 sess；真实 smzdm_id 与昵称后台补。
@@ -675,7 +682,7 @@ struct AddAccountLoginView: View {
             return
         }
         LogStore.info("smzdm", "网页登录写入账号 \(LogStore.maskId(accountId))")
-        Task {
+        finishAfterProfile(saved) {
             if case .ok(let profile) = await SmzdmDriver.profileState(clean) {
                 if let name = profile.name, !name.isEmpty {
                     PlatformAccountStore.rename(saved.id, name)
@@ -684,7 +691,6 @@ struct AddAccountLoginView: View {
                 PlatformAccountStore.setCookies(saved.id, profile.cookies)
             }
         }
-        onFinished(saved.display)
     }
 
     /// 杉果账号落库：access_token 是 Bearer，Cookie 里的 id 就是账号标识。
@@ -730,14 +736,13 @@ struct AddAccountLoginView: View {
             return
         }
         LogStore.info("weibo", "网页登录写入账号 \(LogStore.maskId(accountId))")
-        Task {
+        finishAfterProfile(saved) {
             // 昵称必须真读到才算登录成功，所以这里只是补显示名。
             if let profile = await WeiboDriver.profile(clean), !profile.name.isEmpty {
                 PlatformAccountStore.rename(saved.id, profile.name)
                 LogStore.info("weibo", "读到微博昵称 \(LogStore.maskId(profile.name)) uid=\(LogStore.maskId(profile.uid))")
             }
         }
-        onFinished(saved.display)
     }
 
     /// 贴吧账号落库：BDUSS 是密码等价物，id 用它的哈希，显示名取不到昵称就用 id 尾号。
@@ -784,14 +789,13 @@ struct AddAccountLoginView: View {
         }
         LogStore.info("baidupan", "网页登录写入账号 \(LogStore.maskId(accountId))")
         // 昵称能读到就补上，读不到不影响签到。
-        Task {
+        finishAfterProfile(saved) {
             if let profile = await BaiduPanDriver.resolveProfile(clean),
                let name = profile.name, !name.isEmpty {
                 PlatformAccountStore.rename(saved.id, name)
                 LogStore.info("baidupan", "读到网盘昵称 \(LogStore.maskId(name))")
             }
         }
-        onFinished(saved.display)
     }
 
     private func writeTiebaAccount(cookies: [String: String], accountId: String, name: String?) {
@@ -814,13 +818,12 @@ struct AddAccountLoginView: View {
         }
         LogStore.info("tieba", "网页登录写入账号 \(LogStore.maskId(accountId))")
         // 昵称能拿到就补上，拿不到不影响签到。
-        Task {
+        finishAfterProfile(saved) {
             if let name = await TiebaDriver.userName(clean), !name.isEmpty {
                 PlatformAccountStore.rename(saved.id, name)
                 LogStore.info("tieba", "读到贴吧昵称 \(LogStore.maskId(name))")
             }
         }
-        onFinished(saved.display)
     }
 
     // MARK: 上半部分

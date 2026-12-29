@@ -77,12 +77,15 @@ enum RetryRunner {
         var spent: TimeInterval = 0
         var tries = 0
         while true {
+            // 任务被取消（快捷指令超时 / 用户离开）就停，别再拿取消当网络失败继续重试。
+            guard !Task.isCancelled else { break }
             // 已经有完成项：不重跑。
             guard !hasProgress(result) else { break }
             guard let wait = policy.delay(for: failureKind(result), attempt: tries, spent: spent) else { break }
             spent += wait
             tries += 1
             await sleep(wait)
+            guard !Task.isCancelled else { break }
             result = await attempt()
         }
         return result

@@ -12,10 +12,10 @@ struct HeyboxCheckinIntent: AppIntent {
     static var openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
-        // 快捷指令有时间上限，这里换成紧凑节奏，跑完再复位。
-        CheckinPace.fast = true
-        defer { CheckinPace.fast = false }
-        let message = await QuickCheckin.runAllEnabled()
+        // 快捷指令有时间上限：只在本次任务内切紧凑节奏，并发动作互不影响。
+        let message = await CheckinPace.$fast.withValue(true) {
+            await QuickCheckin.runAllEnabled()
+        }
         return .result(value: message, dialog: "\(message)")
     }
 }
@@ -84,9 +84,9 @@ struct CheckinSelectedAccountsIntent: AppIntent {
         guard !ids.isEmpty else {
             return .result(value: "没有选账号", dialog: "先在动作里选要签到的账号")
         }
-        CheckinPace.fast = true
-        defer { CheckinPace.fast = false }
-        let message = await QuickCheckin.run(ids: ids)
+        let message = await CheckinPace.$fast.withValue(true) {
+            await QuickCheckin.run(ids: ids)
+        }
         return .result(value: message, dialog: "\(message)")
     }
 }
@@ -99,9 +99,9 @@ struct CheckMissedIntent: AppIntent {
     static var openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
-        CheckinPace.fast = true
-        defer { CheckinPace.fast = false }
-        let message = await MissedReminder.notifyIfNeeded()
+        let message = await CheckinPace.$fast.withValue(true) {
+            await MissedReminder.notifyIfNeeded()
+        }
         return .result(value: message, dialog: "\(message)")
     }
 }

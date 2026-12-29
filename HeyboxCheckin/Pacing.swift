@@ -11,18 +11,20 @@ import Foundation
 /// - App 内（fast = false）：保持上游原来的节奏，尽量降低风控风险。
 enum CheckinPace {
 
-    /// 只在进程内有效，由 AppIntent 在执行前设置、执行后复位。
-    static var fast = false
+    /// 任务局部值：多个快捷指令动作并发时各自设置，先结束的那个不会把别的切回慢速。
+    /// 由 AppIntent 用 `$fast.withValue(true)` 包住整次执行。
+    @TaskLocal static var fast = false
 
     /// 固定等待。
     static func wait(_ seconds: Double) async {
         let value = fast ? min(seconds, 0.4) : seconds
-        guard value > 0 else { return }
+        guard value > 0, !Task.isCancelled else { return }
         try? await Task.sleep(nanoseconds: UInt64(value * 1_000_000_000))
     }
 
     /// 随机等待（模拟人工操作间隔）。
     static func randomWait(_ range: ClosedRange<Double>) async {
+        guard !Task.isCancelled else { return }
         let base = Double.random(in: range)
         let value = fast ? max(0.15, base / 4) : base
         try? await Task.sleep(nanoseconds: UInt64(value * 1_000_000_000))

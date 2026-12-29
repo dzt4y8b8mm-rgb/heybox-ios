@@ -395,6 +395,16 @@ struct QuarkDriver: PlatformDriver {
         }
         onStep?("sign", .running)
 
+        func failed(_ message: String, kind: FailureKind) -> PlatformRunResult {
+            PlatformRunResult(
+                success: false,
+                summary: message,
+                error: message,
+                errorKind: kind,
+                refreshedCookies: Self.cookieBag(creds)
+            )
+        }
+
         // 第一轮：查状态；票据过期就先续一次再查
         var info: Info
         do {
@@ -409,7 +419,7 @@ struct QuarkDriver: PlatformDriver {
                 info = try await Self.fetchInfo(creds)
             } catch {
                 onStep?("sign", .failed)
-                return PlatformRunResult.failure("签到失败：\(error.localizedDescription)", kind: Self.failureKind(error))
+                return failed("签到失败：\(error.localizedDescription)", kind: Self.failureKind(error))
             }
         } catch {
             onStep?("sign", .failed)
@@ -436,10 +446,10 @@ struct QuarkDriver: PlatformDriver {
             signed = try await Self.sign(creds)
         } catch QuarkError.expired {
             onStep?("sign", .failed)
-            return PlatformRunResult.failure("登录已过期，请重新登录", kind: .sessionExpired)
+            return failed("登录已过期，请重新登录", kind: .sessionExpired)
         } catch {
             onStep?("sign", .failed)
-            return PlatformRunResult.failure("签到失败：\(error.localizedDescription)", kind: Self.failureKind(error))
+            return failed("签到失败：\(error.localizedDescription)", kind: Self.failureKind(error))
         }
 
         // 签到后再查一次：总容量这时才涨

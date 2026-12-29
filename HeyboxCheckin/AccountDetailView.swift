@@ -14,6 +14,7 @@ struct AccountDetailView: View {
     var fromToday: Bool = false
 
     @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var stepPhases: StepPhases
 
     @State private var account: StoredAccount?
     @State private var records: [DayRecord] = []
@@ -172,12 +173,12 @@ struct AccountDetailView: View {
         running = true
         message = nil
         notice = nil
-        state.prepareSteps(account.id, slots: TaskKind.allCases.map(\.rawValue))
-        let appState = state
+        stepPhases.prepareSteps(account.id, slots: TaskKind.allCases.map(\.rawValue))
+        let phases = stepPhases
         Task { @MainActor in
             let outcome = await CheckinService.run(accountId: account.id) { step in
                 Task { @MainActor in
-                    appState.setStep(account.id, slot: step.kind.rawValue, status: step.status)
+                    phases.setStep(account.id, slot: step.kind.rawValue, status: step.status)
                 }
             }
             if outcome.offline {
@@ -236,7 +237,7 @@ struct AccountDetailView: View {
     private var tasksCard: some View {
         VStack(spacing: 0) {
             ForEach(TaskKind.allCases) { kind in
-                let phase = state.stepPhase(accountId, slot: kind.rawValue)
+                let phase = stepPhases.stepPhase(accountId, slot: kind.rawValue)
                 let done = state.isDone(kind, account: accountId)
                 HStack(spacing: 8) {
                     Text(kind.title)

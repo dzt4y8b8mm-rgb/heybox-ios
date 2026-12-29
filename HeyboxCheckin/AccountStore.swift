@@ -56,15 +56,23 @@ enum AccountStore {
     /// 队列只包 JSON 编解码 + 存储读写，单次毫秒级，主线程 sync 不会卡界面，也绝不放网络请求。
     private static let queue = DispatchQueue(label: "cn.heybox.store.account")
     /// 存储后端：生产是钥匙串，测试换 `MemoryBackend`。
-    static var backend: StoreBackend = KeychainBackend()
+    static var backend: StoreBackend = KeychainBackend() {
+        didSet { didCheckMigration = false }
+    }
 
     // MARK: - 读
 
     static func all() -> [StoredAccount] { queue.sync { allLocked() } }
 
+    /// 旧版迁移只在本次进程第一次访问时查一次：之前每次 all() 都会多读一次钥匙串。
+    private static var didCheckMigration = false
+
     /// 无锁读：只允许在 `queue` 内部调用，外面一律走 `all()`。
     private static func allLocked() -> [StoredAccount] {
-        migrateLocked()
+        if !didCheckMigration {
+            migrateLocked()
+            didCheckMigration = true
+        }
         guard let data = backend.read(listAccount),
               var list = try? JSONDecoder().decode([StoredAccount].self, from: data) else {
             return []
@@ -155,8 +163,9 @@ enum AccountStore {
     /// 0.3.x 及更早版本只有一个账号，存在 heybox-config 里；升级后自动搬进列表。
     /// 无锁版本，只允许在 `queue` 内部调用（由 `allLocked()` 触发）。
     private static func migrateLocked() {
-        guard backend.read(listAccount) == nil,
-              let data = backend.read(legacyAccount),
+        // 正常升级路径只有一次读；已有列表就不用再去碰旧键。
+        guard backend.read(listAccount) == nil else { return }
+        guard let data = backend.read(legacyAccount),
               let config = try? JSONDecoder().decode(HeyboxConfig.self, from: data) else {
             return
         }

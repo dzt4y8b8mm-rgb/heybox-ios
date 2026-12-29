@@ -105,11 +105,10 @@ enum CheckinService {
 
         do {
             // 1. 先看任务列表，已完成的直接跳过（重复执行不会重复上报）。
-            guard let root = try? await client.tasks(),
-                  let initial = try? TaskParser.snapshot(root, account: account) else {
-                LogStore.error("checkin", "\(LogStore.maskId(account)) 任务列表读取失败")
-                return .failure("任务列表读取失败，请稍后在 App 里重试")
-            }
+            // 这里不再用 try? 吞错：登录过期 / 限流 / 断网要带着分类抛给外层，
+            // 否则界面拿不到 errorKind，重登入口与分类提示都出不来。
+            let root = try await client.tasks()
+            let initial = try TaskParser.snapshot(root, account: account)
 
             for kind in TaskKind.allCases {
                 if initial.isFinished(kind.taskId) {
@@ -125,12 +124,13 @@ enum CheckinService {
                 emit(.sign, .done, "之前已完成")
             } else {
                 emit(.sign, .running, "正在签到")
-                let signResult = await runSign(client: client)
+                let signResult = try await runSign(client: client)
                 outcome.results[.sign] = signResult.status
                 outcome.notes[.sign] = signResult.note
                 outcome.coin = signResult.coin
                 outcome.exp = signResult.exp
                 outcome.streak = signResult.streak
+                if signResult.status == .failed { outcome.errorKind = outcome.errorKind ?? .unknown }
                 emit(.sign, signResult.status, signResult.note)
             }
 
@@ -165,13 +165,17 @@ enum CheckinService {
                         emit(kind, .failed, "上报成功但没等到完成状态")
                     }
                 } catch {
+                    let kind = HeyboxError.failureKind(of: error)
+                    outcome.errorKind = outcome.errorKind ?? kind
+                    // 登录失效 / 人机验证：后面的分享也不用试了，带着分类交给外层统一报。
+                    if kind == .sessionExpired || kind == .captcha { throw error }
                     let text = error.localizedDescription
                     outcome.results[kind] = .failed
                     outcome.notes[kind] = text
                     emit(kind, .failed, text)
 
                     // 撞限流时后面的分享也没戏，直接收手。
-                    if text.contains("频繁") {
+                    if kind == .rateLimited {
                         for rest in TaskKind.runOrder where rest != .sign {
                             guard outcome.results[rest] == .pending else { continue }
                             outcome.results[rest] = .failed
@@ -193,6 +197,11 @@ enum CheckinService {
                 }
             }
 
+            // 有任何一项失败/没跑到就不算整体成功；界面据此决定是展示结果还是走错误处理。
+            outcome.ok = outcome.errorKind == nil && !TaskKind.allCases.contains { kind in
+                let state = outcome.results[kind] ?? .pending
+                return state == .failed || state == .pending
+            }
             outcome.message = summaryText(outcome)
             let ms = Int(Date().timeIntervalSince(startedAt) * 1000)
             let brief = TaskKind.allCases.map { kind -> String in
@@ -230,7 +239,7 @@ enum CheckinService {
         var streak: Int64 = 0
     }
 
-    private static func runSign(client: HeyboxClient) async -> SignResult {
+    private static func runSign(client: HeyboxClient) async throws -> SignResult {
         if let state = try? await client.signState(), isSignedToday(state) {
             let reward = parseReward(state)
             return SignResult(
@@ -242,9 +251,8 @@ enum CheckinService {
             )
         }
 
-        guard let submitted = try? await client.sign() else {
-            return SignResult(status: .failed, note: "签到请求没有成功")
-        }
+        // 签到提交失败（登录过期 / 风控 / 限流）向上抛，保留分类；不再统一降级成「签到请求没有成功」。
+        let submitted = try await client.sign()
         var latest = parseReward(submitted)
 
         // 服务端到账有延迟，轮询几次确认，别把失败当成功报给用户。
@@ -419,6 +427,12 @@ enum CheckinService {
             if outcome.skipped {
                 // 被挡下的这次没真跑，不能往当天记录里写东西。
                 onSkipped?(account.id, account.displayName)
+                onAccountEnd?(account.id)
+                lines.append("小黑盒｜\(account.displayName)：\(outcome.message)")
+                continue
+            }
+            if outcome.offline {
+                // 批处理中途断网：预检没过，不是失败，同样不能写当天记录。
                 onAccountEnd?(account.id)
                 lines.append("小黑盒｜\(account.displayName)：\(outcome.message)")
                 continue

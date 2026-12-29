@@ -51,18 +51,9 @@ enum BiliShareGuard {
 ///
 /// B 站分享的语义照上游：风控暂停期内自动执行跳过，手动执行仍允许试一次。
 enum RunOrigin {
-    private static let lock = NSLock()
-    private static var manual = false
+    /// 任务局部值，不再用进程级静态开关：手动执行与一键执行并发时互不串台。
+    /// 默认 false（自动）；手动单账号执行和定时任务在调用处用 `$manual.withValue(true)` 包住。
+    @TaskLocal static var manual = false
 
-    static func setManual(_ value: Bool) {
-        lock.lock()
-        manual = value
-        lock.unlock()
-    }
-
-    static var isManual: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return manual
-    }
+    static var isManual: Bool { manual }
 }
