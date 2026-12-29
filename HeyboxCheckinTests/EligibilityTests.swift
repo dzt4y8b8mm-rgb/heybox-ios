@@ -59,9 +59,9 @@ final class EligibilityTests: XCTestCase {
 
     // MARK: - 平台覆盖
 
-    func testHasEligibilityCheckCoversExactlyEightPlatforms() {
+    func testHasEligibilityCheckCoversExactlyNinePlatforms() {
         let expected: [PlatformKind] = [
-            .mihoyo, .kuro, .tieba, .skland, .bilibili, .baidupan, .workbuddy, .netease,
+            .mihoyo, .kuro, .tieba, .skland, .bilibili, .baidupan, .workbuddy, .netease, .weibo,
         ]
         for platform in PlatformKind.allCases {
             XCTAssertEqual(platform.hasEligibilityCheck, expected.contains(platform),

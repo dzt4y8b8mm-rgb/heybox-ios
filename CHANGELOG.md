@@ -1,3 +1,18 @@
+## 0.27.1
+
+**代码审查打回一批，7 条全修：资格检测补微博、失败 / skip 口径理顺、提醒与记录页分母对齐、日志统一脱敏。**
+
+- **微博接资格检测**：`hasEligibilityCheck` 8 → 9（加 `.weibo`）＋ `PlatformCheckinService.eligibility` 加 `.weibo`；用 `WeiboDriver.topics` 拉关注超话，空列表先 `verifyLogin` 确认登录有效再判「没有关注超话」→ `topics` 槽「不适用」、行标不适用、开关关闭置灰、不进分母、自动跳过。`WeiboDriver.runDaily` 空列表不再记 `finish`，改记 `skip`。
+- **贴吧全失败不记 finish**：`TiebaDriver.runDaily` 全部吧都没签成时 `tasks["sign"] = .executed`、`success=false`、`errorKind = .unknown`；部分成功仍记 `finish`。读到空关注列表（手动路径）记 `skip`、不再报失败，和资格检测口径统一。
+- **分母剔不适用 + skip**：`ReminderScheduler.completedTodayLocally` 减去资格检测的 `notEligibleSlots` 并用 `record.countedSlots` 剔掉今天记录里 `skip` 的槽；`RecordView.platformSubtitle` 今天那行先减 `notEligibleSlots`（`progress(in:)` 已剔 `skip`）。
+- **米游社 / 库街区 / 森空岛全 skip 不记失败**：三家 `runDaily` 在选中槽全是 `skip`（没绑角色 / 缺 ltoken）时返回 `success=true` 并保留 `tasks`，让分母能剔掉；森空岛无角色分支 `onStep` 由 `.done` 改 `.skipped`。
+- **B 站全失败 success=false、skip 语义拆分**：新增 `BilibiliDriver.overallSuccess(tasks:options:)`——选中的槽有 `finish` 或没有 `executed` 才算成功；`skip` 只留给真正的「不适用」（没开大会员的 `vip`），风控暂停 / 风控拦截记 `executed`、未启用记 `waiting`，不再标成「不适用」剔出分母（风控拦截补 `onStep(.failed)`）。
+- **日志统一脱敏**：`LogStore.append` 的每条消息先过 `sanitize`（`redact` + 换行压一行）再落内存 / 落盘；三处裸账号 ID 改 `LogStore.maskId`（`KuroWebLogin` 的 `userId`、`PlatformViews` 米游社补登录的 `before.accountId`、`WebLoginSheet` 的 `accountId`），另把天翼 `loginName` 改 `maskLoginName`、库街区日志 `roleId` 改 `maskId`。
+- **百度答题过期文案**：答题不适用原因改「当前账号不能答题」；`PlatformViews.notApplicableNote` 的百度兜底只给 `growth` 写「需要超级会员」，`answer` 写「今天没有题目」。
+- **测试**：`EligibilityTests` 平台数 8 → 9；`LogRedactTests` 加 `sanitize` 用例；新增 `ReviewFixTests`（B 站全失败 / 部分成功 / 全 skip 口径）。
+- **文档**：README 微博 / 贴吧平台表与已知限制、`docs/IMPLEMENTATION.md` 13.58 / 新增 13.61、`project.yml` 0.27.1 (124)。
+- **未真机验证**：沿用 0.27.0 的 OPPO商城未真机风险；本版只改口径与脱敏，真机待用户按惯例验收。
+
 ## 0.27.0
 
 **新平台：OPPO商城（第 18 个平台）。网页登录 → 找当前「积分商城」活动 → 签每日签到 + 领累计签到奖。**

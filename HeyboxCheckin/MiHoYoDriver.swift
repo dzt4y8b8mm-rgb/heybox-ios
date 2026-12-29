@@ -472,7 +472,9 @@ struct MiHoYoDriver: PlatformDriver {
             }
         }
 
-        if !anySuccess {
+        // 全 skip（没绑角色 / 缺 ltoken）不是失败：保留 tasks 让分母把它们剔掉，别把整次记成失败。
+        let allSkipped = !tasks.isEmpty && tasks.values.allSatisfy { $0 == .skip }
+        if !anySuccess && !allSkipped {
             let message = notes.isEmpty ? "签到失败" : notes.joined(separator: "；")
             return .failure(message, kind: .unknown)
         }

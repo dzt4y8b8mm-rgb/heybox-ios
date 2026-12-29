@@ -346,7 +346,8 @@ struct BilibiliDriver: PlatformDriver {
                 if !ok { notes.append("大会员权益失败") }
             }
         } else {
-            tasks["vip"] = .skip
+            // 未启用只表示这次没跑，不标「不适用」。
+            tasks["vip"] = .waiting
         }
 
         // 分享
@@ -357,7 +358,9 @@ struct BilibiliDriver: PlatformDriver {
             } else if !RunOrigin.isManual && BiliShareGuard.isPaused(account.id) {
                 // 上次被 B 站风控拦了：暂停期内自动执行不再硬撞，免得账号标记更重。
                 // 用户自己点执行时照常试一次（与上游一致）。
-                tasks["share"] = .skip
+                // 这是「风控暂停」不是「不适用」：记 executed 照进分母，不标成 skip。
+                tasks["share"] = .executed
+                onStep?("share", .failed)
                 notes.append("分享暂停中（B 站风控），约 \(BiliShareGuard.pausedDays(account.id)) 天后再试")
             } else if let target {
                 onStep?("share", .running)
@@ -379,7 +382,9 @@ struct BilibiliDriver: PlatformDriver {
                         BiliShareGuard.clearPause(account.id)
                         notes.append("B 站回「账号异常」，但今日经验里分享已完成")
                     } else {
-                        tasks["share"] = .skip
+                        // 风控拦截不是不适用：记 executed（今天没完成），照进分母。
+                        tasks["share"] = .executed
+                        onStep?("share", .failed)
                         BiliShareGuard.pause(account.id)
                         notes.append("分享被 B 站风控拦截，已暂停 7 天（自动执行会跳过分享）")
                     }
@@ -394,7 +399,8 @@ struct BilibiliDriver: PlatformDriver {
                 notes.append("没取到视频，分享已跳过")
             }
         } else {
-            tasks["share"] = .skip
+            // 没启用分享：只是没跑，不记 skip（skip 是「不适用」，会被剔出分母）。
+            tasks["share"] = .waiting
         }
 
         // 执行后回读服务端：B 站的经验流水是异步入账的，上报成功不代表立刻能查到。
@@ -444,8 +450,11 @@ struct BilibiliDriver: PlatformDriver {
         if ran && exp <= 0 { summary += " · 经验未入账" }
         if !notes.isEmpty { summary += "\n" + notes.joined(separator: "；") }
 
+        // 选中的槽一个都没做成、且有槽真失败（executed）→ 整次 success=false；
+        // 全 skip（没开大会员这类不适用）或没请求槽不算失败。
+        let success = Self.overallSuccess(tasks: tasks, options: options)
         return PlatformRunResult(
-            success: true,
+            success: success,
             summary: summary,
             tasks: tasks,
             rewards: ["exp": exp],
@@ -456,6 +465,15 @@ struct BilibiliDriver: PlatformDriver {
     }
 
     // MARK: - 各任务
+
+    /// 整次执行算不算成功（纯逻辑，单测覆盖）：
+    /// - 选中的槽里只要有一个 finish（含部分成功）就算成功；
+    /// - 没有 finish 但全是 skip（没开大会员 / 未启用）也不算失败；
+    /// - 有槽真失败（executed）且一个都没成 → 全失败，success=false。
+    static func overallSuccess(tasks: [String: PlatformTaskState], options: Set<String>) -> Bool {
+        let requested = options.compactMap { tasks[$0] }
+        return requested.contains(.finish) || !requested.contains(.executed)
+    }
 
     private static func pickVideo(_ cookies: [String: String]) async -> WatchTarget? {
         guard let response = try? await PlatformHTTP.get(rcmdURL, cookies: cookies, headers: [

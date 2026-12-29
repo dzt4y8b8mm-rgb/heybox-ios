@@ -166,7 +166,11 @@ struct RecordView: View {
     private func platformSubtitle(_ account: PlatformAccount) -> String {
         let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
         if let today = PlatformRecordStore.today(account: account.id) {
-            let p = today.progress(in: slots)
+            // 今天分母和今天页同口径：资格检测判的「不适用」槽与记录里的 skip 都不占分母
+            // （skip 由 progress 里的 countedSlots 剔掉）。
+            let notEligible = DailyCache.platformEligibility(account.id)?.notEligibleSlots ?? []
+            let counted = slots.subtracting(notEligible)
+            let p = today.progress(in: counted)
             return (p.total > 0 && p.done >= p.total) ? "今天已完成 \(p.done)/\(p.total)" : "今天完成 \(p.done)/\(p.total)"
         }
         guard let latest = PlatformRecordStore.records(account: account.id).first else {

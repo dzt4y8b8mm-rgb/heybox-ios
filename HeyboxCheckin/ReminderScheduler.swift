@@ -120,7 +120,13 @@ enum ReminderScheduler {
         }
 
         for account in PlatformAccountStore.enabled() {
-            let slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+            // 分母和今天页同口径：剔掉资格检测判的「不适用」槽，再剔掉今天记录里标了 skip 的槽。
+            let notEligible = DailyCache.platformEligibility(account.id)?.notEligibleSlots ?? []
+            var slots = PlatformTaskPrefs.enabledSlots(account.platform, account: account.id)
+                .subtracting(notEligible)
+            if let today = PlatformRecordStore.today(account: account.id) {
+                slots = today.countedSlots(slots)
+            }
             guard !slots.isEmpty else { continue }
             let cached = DailyCache.platformDone(account.id).intersection(slots).count
             let local = PlatformRecordStore.today(account: account.id)?.doneCount(in: slots) ?? 0

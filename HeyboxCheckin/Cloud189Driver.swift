@@ -159,7 +159,7 @@ struct Cloud189Driver: PlatformDriver {
                 let loginName = JsonText.string(session, "loginName")
                 let cookies = [Self.keyAccess: access, Self.keyRefresh: refresh]
                 let accountId = Self.accountHash(loginName ?? access)
-                LogStore.info("cloud189", "扫码登录成功 \(loginName ?? "未知账号")")
+                LogStore.info("cloud189", "扫码登录成功 \(loginName.map(Self.maskLoginName) ?? "未知账号")")
                 return .success(cookies: cookies,
                                 accountId: accountId,
                                 displayName: loginName.map(Self.maskLoginName))

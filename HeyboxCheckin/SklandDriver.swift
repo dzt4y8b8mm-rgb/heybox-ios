@@ -296,7 +296,7 @@ struct SklandDriver: PlatformDriver {
             guard !roles.isEmpty else {
                 states[game.rawValue] = .skip
                 parts.append("\(game.label) 无角色")
-                onStep?(game.rawValue, .done)
+                onStep?(game.rawValue, .skipped)
                 continue
             }
             total += roles.count
@@ -340,8 +340,16 @@ struct SklandDriver: PlatformDriver {
             }
         }
 
+        // 全 skip（选中的游戏都没绑角色）不是失败：保留 tasks 让分母剔掉，别把整次记成失败。
         guard total > 0 else {
-            return PlatformRunResult.failure("没有找到绑定角色，先在森空岛绑定游戏账号", kind: .notApplicable)
+            return PlatformRunResult(success: true,
+                                     summary: String(parts.joined(separator: " · ").prefix(200)),
+                                     tasks: states,
+                                     rewards: ["signed": 0, "roles": 0],
+                                     labels: labels,
+                                     balance: nil,
+                                     error: nil,
+                                     refreshedCookies: nil)
         }
         guard anySuccess else {
             return PlatformRunResult.failure("签到失败：" + parts.joined(separator: " · "), kind: .unknown)

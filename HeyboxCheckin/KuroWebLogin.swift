@@ -112,7 +112,7 @@ struct KuroWebLoginSheet: View {
 
         finished = true
         hint = "登录成功，正在写入账号"
-        LogStore.info("kuro", "网页登录读到 token，账号 \(userId.isEmpty ? "kuro" : userId)")
+        LogStore.info("kuro", "网页登录读到 token，账号 \(userId.isEmpty ? "kuro" : LogStore.maskId(userId))")
         onSuccess(cookies, userId.isEmpty ? "kuro" : userId, name.isEmpty ? nil : name)
         dismiss()
     }

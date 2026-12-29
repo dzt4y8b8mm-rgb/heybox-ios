@@ -539,7 +539,9 @@ struct BaiduPanDriver: PlatformDriver {
             } else if question.ok {
                 report.slots["answer"] = .eligible
             } else if notVip(code: question.code, message: question.message) {
-                report.slots["answer"] = .notEligible(reason: "需要超级会员")
+                // 每日答题不是超级会员门槛（0.26.1 拍板）：接口说这个号不能答题，就按「不能答题」写，
+                // 别再说「需要超级会员」。
+                report.slots["answer"] = .notEligible(reason: "当前账号不能答题")
             }
         } catch {
             LogStore.warn("baidupan", "资格检测 answer 失败：\(error.localizedDescription)")

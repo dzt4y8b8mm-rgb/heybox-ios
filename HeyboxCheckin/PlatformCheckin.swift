@@ -523,6 +523,35 @@ extension PlatformCheckinService {
         case .netease:
             return await NeteaseDriver.eligibility(cookies)
 
+        case .weibo:
+            // 微博每日任务是签到自己关注的超话：一个都没关注就「不适用」。
+            // 空列表也可能是游客态（掉登录），先确认登录有效才下结论，别把掉登录说成没关注。
+            var report = EligibilityReport()
+            do {
+                let topics = try await WeiboDriver.topics(cookies)
+                if topics.isEmpty {
+                    try await WeiboDriver.verifyLogin(cookies)
+                    report.rows.append(EligibilityRow(
+                        id: "topics",
+                        label: "关注超话",
+                        bound: false,
+                        detail: "没有关注超话，超话签到不适用"
+                    ))
+                    report.slots["topics"] = .notEligible(reason: "没有关注超话")
+                } else {
+                    report.rows.append(EligibilityRow(
+                        id: "topics",
+                        label: "关注超话",
+                        bound: true,
+                        detail: "关注了 \(topics.count) 个超话"
+                    ))
+                    report.slots["topics"] = .eligible
+                }
+            } catch {
+                LogStore.warn("weibo", "资格检测失败：\(error.localizedDescription)")
+            }
+            return report
+
         default:
             return EligibilityReport()
         }

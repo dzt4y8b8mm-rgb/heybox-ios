@@ -201,8 +201,14 @@ struct TiebaDriver: PlatformDriver {
             return .failure("读取关注列表失败：\(error.localizedDescription)", kind: Self.failureKind(error))
         }
         guard !all.isEmpty else {
-            onStep?("sign", .failed)
-            return .failure("没有读到关注的贴吧", kind: .unknown)
+            // 一个吧都没关注 = 没有可签的任务：和资格检测口径一致记 skip，不当失败。
+            onStep?("sign", .skipped)
+            return PlatformRunResult(
+                success: true,
+                summary: "贴吧 没有关注的贴吧",
+                tasks: ["sign": .skip],
+                rewards: ["forums": 0]
+            )
         }
 
         let targets = Array(all.prefix(Self.defaultMaxForums))
@@ -242,14 +248,16 @@ struct TiebaDriver: PlatformDriver {
         }
 
         // 部分吧失败不算整次失败：签上了就算今天完成，失败数写进摘要，避免整天显示失败反复重试。
+        // 全失败不记 finish：记 executed + 失败分类，否则完成度会把它算成「已完成」。
         let anyDone = done > 0
         onStep?("sign", anyDone ? .done : .failed)
         return PlatformRunResult(
             success: anyDone,
             summary: notes.joined(separator: " · "),
-            tasks: ["sign": .finish],
+            tasks: ["sign": anyDone ? .finish : .executed],
             rewards: ["forums": Int64(done)],
-            error: anyDone ? nil : "有 \(failed.count) 个吧签到失败"
+            error: anyDone ? nil : (failed.isEmpty ? "关注的贴吧签到失败" : "有 \(failed.count) 个吧签到失败"),
+            errorKind: anyDone ? nil : .unknown
         )
     }
 

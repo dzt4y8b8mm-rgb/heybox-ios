@@ -236,7 +236,9 @@ struct KuroDriver: PlatformDriver {
 
         if signed > 0 { rewards["signed"] = Int64(signed) }
         if goodsTotal > 0 { rewards["goods"] = goodsTotal }
-        guard anySuccess else {
+        // 全 skip（选中的游戏都没绑角色）不是失败：保留 tasks 让分母剔掉，别记成失败。
+        let allSkipped = !tasks.isEmpty && tasks.values.allSatisfy { $0 == .skip }
+        guard anySuccess || allSkipped else {
             return networkError
                 ? .failure("签到失败：网络异常，连不上库街区", kind: .network)
                 : .failure(notes.isEmpty ? "签到失败" : notes.joined(separator: " · "), kind: .unknown)
@@ -281,7 +283,7 @@ struct KuroDriver: PlatformDriver {
         let role = mine.first { ($0["isDefault"] as? Bool) == true } ?? mine.first
         LogStore.info(
             "kuro",
-            "\(game.label) 角色 \(mine.count) 个，选中 roleId=\(text(role?["roleId"])) serverId=\(text(role?["serverId"]))"
+            "\(game.label) 角色 \(mine.count) 个，选中 roleId=\(LogStore.maskId(text(role?["roleId"]))) serverId=\(text(role?["serverId"]))"
         )
 
         let serverId = text(role?["serverId"])

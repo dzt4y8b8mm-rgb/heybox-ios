@@ -944,11 +944,16 @@ struct PlatformDetailView: View {
         if let reason = eligibility.slots[slot]?.reason { return reason }
         switch platform {
         case .baidupan:
-            return ["growth", "answer"].contains(slot) ? "需要超级会员" : nil
+            // 成长值签到才是超级会员门槛；每日答题 0.26.1 起不再是超会专属，缺资格时用接口口径说明。
+            if slot == "growth" { return "需要超级会员" }
+            if slot == "answer" { return "今天没有题目" }
+            return nil
         case .bilibili:
             return slot == "vip" ? "需要大会员" : nil
         case .netease:
             return slot == "vip" ? "需要黑胶 VIP" : nil
+        case .weibo:
+            return slot == "topics" ? "没有关注超话" : nil
         default:
             return nil
         }
@@ -1007,7 +1012,7 @@ struct PlatformDetailView: View {
                 : "已补上 stoken；没换到 ltoken，游戏签到还得网页登录"
             noticeTitle = "已补上 stoken"
             noticeBody = message
-            LogStore.info("mihoyo", "补登录成功 \(before.accountId) 有 ltoken=\(hasLToken)")
+            LogStore.info("mihoyo", "补登录成功 \(LogStore.maskId(before.accountId)) 有 ltoken=\(hasLToken)")
         } else {
             // 扫的是另一个号：把刚被扫码页自动加的那条撤掉，别在列表里留个重复账号
             let strays = scoped.filter { $0.id != before.id && $0.addedAt > Date().addingTimeInterval(-120) }

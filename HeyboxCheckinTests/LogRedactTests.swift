@@ -89,6 +89,17 @@ final class LogRedactTests: XCTestCase {
         XCTAssertNotEqual(out, raw, "解析不了的 URL 不能原样返回")
     }
 
+    /// append 统一走 sanitize：拼进日志的响应片段也会被打码，换行压成一行。
+    func testSanitizeRedactsEveryLogMessage() {
+        let raw = "返回 {\"SESSDATA\":\"sess-secret\",\"code\":0}\n第二行"
+        let out = LogStore.sanitize(raw)
+
+        XCTAssertFalse(out.contains("sess-secret"), "sanitize 漏掉了拼进日志的凭证")
+        XCTAssertTrue(out.contains(#""SESSDATA":"***""#))
+        XCTAssertTrue(out.contains("⏎"), "换行要压成一行")
+        XCTAssertFalse(out.contains("\n"))
+    }
+
     /// 账号 ID 只留前 2 后 2；太短的整串打码。
     func testMaskId() {
         XCTAssertEqual(LogStore.maskId("1234567890"), "12******90")

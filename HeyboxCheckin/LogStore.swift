@@ -37,9 +37,9 @@ enum LogStore {
     static func error(_ tag: String, _ message: String) { append("E", tag, message) }
 
     private static func append(_ level: String, _ tag: String, _ message: String) {
-        let oneLine = message
-            .replacingOccurrences(of: "\n", with: " ⏎ ")
-            .prefix(800)
+        // 所有日志统一过一遍 redact：调用方不管拼了什么（响应片段、URL 参数、报错文案），
+        // 落内存和落盘前都先把敏感键的值打成 ***。
+        let oneLine = sanitize(message).prefix(800)
         let line = "\(formatter.string(from: Date())) [\(level)] \(tag) | \(oneLine)"
 
         lock.lock()
@@ -204,6 +204,11 @@ enum LogStore {
         lines.removeAll()
         lock.unlock()
         try? FileManager.default.removeItem(at: fileURL)
+    }
+
+    /// 每条日志落盘前的统一清洗：先脱敏，再把换行压成一行。
+    static func sanitize(_ message: String) -> String {
+        redact(message).replacingOccurrences(of: "\n", with: " ⏎ ")
     }
 
     // MARK: - 脱敏

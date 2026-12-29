@@ -354,11 +354,12 @@ struct WeiboDriver: PlatformDriver {
                 onStep?("topics", .failed)
                 return .failure("校验登录态失败：\(error.localizedDescription)", kind: Self.failureKind(error))
             }
-            onStep?("topics", .done)
+            // 没有关注超话 = 今天没有可签的超话：不是完成，更不能记 finish（会占分母）。
+            onStep?("topics", .skipped)
             return PlatformRunResult(
                 success: true,
                 summary: "微博 没有关注的超话",
-                tasks: ["topics": .finish],
+                tasks: ["topics": .skip],
                 rewards: ["topics": 0]
             )
         }

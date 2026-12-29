@@ -56,7 +56,7 @@ extension PlatformKind {
     /// 和 `PlatformCheckinService.eligibility` 的 switch 一一对应，别只加一边。
     var hasEligibilityCheck: Bool {
         switch self {
-        case .mihoyo, .kuro, .tieba, .skland, .bilibili, .baidupan, .workbuddy, .netease:
+        case .mihoyo, .kuro, .tieba, .skland, .bilibili, .baidupan, .workbuddy, .netease, .weibo:
             return true
         default:
             return false

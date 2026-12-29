@@ -709,7 +709,7 @@ struct WebLoginSheet: View {
         probe?.invalidate()
         // 账号写进去了，草稿就该清掉：留着等于把凭据多存一份，也让下次进页面多一个没用的入口。
         WebLoginDraft.clear(platform)
-        LogStore.info("weblogin", "\(platform.label) 网页登录拿到 \(cookies.count) 个 cookie，账号 \(accountId)")
+        LogStore.info("weblogin", "\(platform.label) 网页登录拿到 \(cookies.count) 个 cookie，账号 \(LogStore.maskId(accountId))")
         hint = "登录成功，正在写入账号"
         onSuccess(cookies, accountId)
         dismiss()
