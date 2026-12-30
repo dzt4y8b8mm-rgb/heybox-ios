@@ -25,7 +25,7 @@ enum LogStore {
     }()
 
     /// Library/Application Support/盒签/logs/app.log
-    /// 不放 Documents：那里开了文件共享，日志会随文件 App / 备份暴露出去。
+    /// 不放 Documents：日志单独放 Application Support，不随文档共享或备份暴露。
     static var fileURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("盒签/logs/app.log")
