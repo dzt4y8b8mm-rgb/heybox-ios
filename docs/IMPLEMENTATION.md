@@ -39,7 +39,7 @@ SwiftUI 单 App + 一个 Widget 扩展，没有第三方依赖，工程用 [Xcod
 | `Pacing.swift` | 等待节奏：快捷指令走快档，App 内走原速 |
 | `QuickCheckin.swift` | 快捷指令入口：并发 + 单账号 20 秒兜底 |
 | `UpdateChecker.swift` | 查 GitHub Releases，比对版本号，取出 `.ipa` 直链 |
-| `DownloadCenter.swift` / `DownloadsView.swift` | 应用内下载 IPA 到 `Documents/Downloads`，进度、删除、调系统分享面板 |
+| `DownloadCenter.swift` / `DownloadsView.swift` | 应用内下载 IPA 到 `Documents/Downloads`（不开放文件共享），进度、删除、调系统分享面板 |
 | `ReminderScheduler.swift` | 未来 30 天本地通知的预约与撤销 |
 | `MissedActivityController.swift` | 实时活动的 start / update / end |
 | `HeyboxWidget/` | 锁屏卡片与灵动岛界面 |
@@ -327,6 +327,14 @@ OPPO商城是上游 `81e1e548`（2026-12-29「接入 OPPO商城」）新接的�
 - **测试**：`EligibilityTests` 新增 `testBilibiliAnnualVipOnlyEligibility`（月度不适用 / 年度可领 / 未开大会员 / label 兜底 / 未登录空报告）与 `testBilibiliNavParsesVipTypeAndLabel`；`TaskPauseTests.testBilibiliVipOutcomeSeparatesRiskFromFailure` 补 `6034010` 与「仅年度大会员可领取」→ `.notEligible`。
 - **今天页详情跳账号页（同版本）**：`AppState` 新增 `AccountRoute`（`.heybox(id)` / `.platform(id)`）与 `accountPath: [AccountRoute]`；`AccountView` 的 `NavigationStack(path: $state.accountPath)` 改为 value 路由 + `navigationDestination(for:)`，列表行同步用 `NavigationLink(value:)`。`AccountDetailView` / `PlatformDetailView` 在 `fromToday == true` 时底部显示「如需调整任务开关，点击跳转」按钮，点击设置 `state.accountPath = [对应路由]` 后 `state.tab = 2`，直接切到「账号」页并打开同一个账号详情（可编辑任务开关）；从「账号」页进入的详情页不显示该按钮。
 - **文档**：README 平台表 / 资格检测功能 / 已知限制（B 站）、`DESIGN.md`、`docs/IMPLEMENTATION.md` 13.58 与新增 13.64、`CHANGELOG.md`；`project.yml` 0.28.2 (127)。
+
+### 13.65 0.28.3：DeepSeek 代码审查修复批次 + 关闭文件共享
+
+- **来源**：DeepSeek 对 0.28.2（`8aaa551`）做只读审查，在分支 `fix/code-review-2026-12-29` 提交 `42e8939`（47 文件），随后本端补 3 个编译修复提交 `b31a2e4` / `8787aa6` / `f13e763`，PR #2 CI 通过 266 tests 0 failures 后按产品经理拍板合并发布。
+- **安全**：URL 类键整段打码并清洗 URL 查询值；日志迁到 `Library/Application Support/盒签/logs/app.log` 并在升级时清旧日志；移除 `NSAllowsArbitraryLoads`；网页登录 HTTPS 白名单；库街区脚本回调校验 `isMainFrame` 与来源域；钥匙串 `ThisDeviceOnly`；小黑盒独立无 Cookie 会话。
+- **驱动 / 并发 / 性能**：详见 `CHANGELOG.md` 0.28.3 条目与 `git show 42e8939`；核心是 options 守卫、凭据轮换全路径回传、网络错误不误判登录过期 / 未绑定、真正 20 秒竞速、取消不写记录、`@TaskLocal` 执行上下文、per-account Inflight、body 热路径缓存。
+- **关闭文件共享（发版前追加）**：`project.yml` 移除 `UIFileSharingEnabled` 与 `LSSupportsOpeningDocumentsInPlace`；DownloadsView 空状态、设置帮助页、DownloadCenter / LogStore 注释、README 同步改为只在应用内「已下载」与分享面板访问；应用内下载与分享面板能力保持不变。
+- **版本**：`project.yml` 0.28.3 (128)。
 
 ### 13.6 失败分类（FailureKind）：一种失败一种下一步
 

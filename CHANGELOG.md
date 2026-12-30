@@ -1,3 +1,14 @@
+## 0.28.3
+
+**代码审查修复批次（DeepSeek 只读审查 + 修复，PR #2）合并发版；同时关闭文件共享，不再通过「文件」App 暴露 App 容器。**
+
+- **安全**：日志脱敏对 `url` 类键整段打码，并清洗任意字段里的 URL 查询值；日志迁到 `Library/Application Support/盒签/logs/app.log`，升级时清掉旧 `Documents` 日志；移除 `NSAllowsArbitraryLoads`，网页登录只放行 HTTPS 白名单，库街区脚本回调校验主 frame 与来源域；钥匙串改 `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`；小黑盒改用独立无 Cookie 会话。
+- **关闭文件共享**：`project.yml` 移除 `UIFileSharingEnabled` 与 `LSSupportsOpeningDocumentsInPlace`；同步改掉 DownloadsView 空状态、设置帮助页、DownloadCenter / LogStore 注释与 README 中「能在文件 App 找到」的文案；应用内「已下载」与系统分享面板保留。
+- **驱动正确性**：百度网盘 `runDaily` 按 `options` 逐槽守卫；夸克续期新凭据在所有失败路径回传；微博 `verifyLogin` 网络错误保持 unknown 不再误判登录过期；库街区角色列表查询失败不当作未绑定；森空岛按角色列表判绑定；什么值得买服务器时间偏移加锁缓存；B 站已完成槽不再空转轮询。
+- **并发与状态**：QuickCheckin 改独立 Task + continuation 的真正 20 秒竞速，取消后不重试不写记录；RetryRunner / Pacing 不再用 `try?` 吞取消；离线不 merge 记录；未进终态槽标 `.pending` 不画绿勾；`RunOrigin` / `CheckinPace` 改 `@TaskLocal`；TodayView 防重入、资格检测用最新 Cookie、WebLoginSheet 定时器不重叠、8 个平台昵称异步补齐；inspect / status / eligibility 与执行共用 per-account Inflight，忙时返回 `.checking`。
+- **性能与工程**：`Response.json` 缓存、`DailyCache` 复用 `DateFormatter`、`TaskPrefs` / `PlatformRecordStore` 解码缓存、钥匙串读取减半、记录保留按天数、`StepPhases` 拆分、周条稳定 id、二维码复用 `CIContext`；CI 增加 PR 触发、只读权限、concurrency、缓存、`v*` tag 自动 Release 与版本校验；新增 `PrivacyInfo.xcprivacy`；Issue 模板补到 18 平台；CI 缺钥匙串 entitlement 改为失败不再静默跳过；补 URL 凭据脱敏与重试取消单测。
+- **文档**：README、`docs/IMPLEMENTATION.md` 新增 13.65、`CHANGELOG.md`；`project.yml` 0.28.3 (128)。
+
 ## 0.28.2
 
 **修 0.28.1 真机打回：B 站大会员权益只有年度及以上大会员可领取，非年费账号不再记失败，改标「不适用」、开关置灰、不进分母。**
@@ -827,8 +838,7 @@
   可以「存储到文件」保存到本机，也可以点 SideStore / AltStore 直接打开安装。
 - 设置新增「已下载」二级菜单：列出下过的所有文件（名称、大小、时间），左滑可「删除」或「打开」，
   点一下也能直接调分享面板。下载中会在页顶显示进度，可取消。
-- `Info.plist` 打开 `UIFileSharingEnabled` 与 `LSSupportsOpeningDocumentsInPlace`，
-  所以「文件」App → 我的 iPhone → 盒签 → Downloads 里能直接看到这些包。
+- `Info.plist` 曾打开 `UIFileSharingEnabled` 与 `LSSupportsOpeningDocumentsInPlace`，让「文件」App 能看到 Downloads；0.28.3 起已关闭这两项，不再通过「文件」App 暴露 App 容器。
 - 设置页「检查更新」那一行在下载时显示进度百分比。
 
 ## [0.13.0] - 2026-12-23

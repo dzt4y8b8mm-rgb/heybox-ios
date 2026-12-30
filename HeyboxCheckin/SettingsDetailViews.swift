@@ -51,7 +51,7 @@ struct HelpDetailView: View {
 
     private var fileSection: some View {
         Section {
-            Text("应用内下载的 IPA 都存在「已下载」里，也能在「文件」App 的「盒签」文件夹里找到。进去后左滑可删除或用其他 App 打开，右上角可以多选、全选、一键清空。")
+            Text("应用内下载的 IPA 都存在「已下载」里。进去后左滑可删除，点一下或交给其他 App 打开，右上角可以多选、全选、一键清空。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         } header: {

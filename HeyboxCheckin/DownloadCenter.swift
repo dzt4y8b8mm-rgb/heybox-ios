@@ -17,7 +17,7 @@ struct DownloadItem: Identifiable {
     }
 }
 
-/// 应用内下载的 IPA 都放 `Documents/Downloads`，文件 App 里也能看到（已开 UIFileSharingEnabled）。
+/// 应用内下载的 IPA 都放 `Documents/Downloads`；不开放文件共享，只在应用内「已下载」和系统分享面板访问。
 enum DownloadStore {
 
     static var directory: URL {

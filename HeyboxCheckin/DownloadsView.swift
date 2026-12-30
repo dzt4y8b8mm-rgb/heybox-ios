@@ -79,7 +79,7 @@ struct DownloadsView: View {
                     EmptyStateCard(
                         icon: "tray",
                         title: "还没有下载过文件",
-                        message: "检查更新时点「下载到本地」，IPA 会存到这里，也能在「文件」App 的「盒签」文件夹里找到。",
+                        message: "检查更新时点「下载到本地」，IPA 会存到这里，可在「已下载」里查看、删除或交给其他 App 打开。",
                         actionTitle: "回设置检查更新"
                     ) {
                         dismiss()
