@@ -444,13 +444,14 @@ struct ZaimanhuaDriver: PlatformDriver {
 
         // 签到了之后才去领签到积分。任务列表读不到不影响「签到成功」这个结论。
         onStep?("checkin", .running)
-        var claimIncomplete = false
+        var fetchFailed = false
         var tasks: Self.TaskList?
         do {
             tasks = try await Self.fetchTaskList(token: info.token)
         } catch {
-            claimIncomplete = true
+            fetchFailed = true
         }
+        var claimIncomplete = Self.claimIncomplete(tasks: tasks, fetchFailed: fetchFailed)
 
         var claimed: Int64?
         if let list = tasks, list.errno == 0, let task = list.checkTask, task.status == 2 {
@@ -490,6 +491,15 @@ struct ZaimanhuaDriver: PlatformDriver {
             // 积分没领到只是「待核对」，签到本身是成功的，归 `verify` 类，不报失败。
             verifyNotes: claimIncomplete ? ["签到积分"] : []
         )
+    }
+
+    /// 任务列表拉取失败，或接口 errno 非 0（包含「任务列表里没有可用任务」以外的服务端错误），
+    /// 都不能当成「没有待领积分」而静默通过，要标成签到积分待重试。
+    static func claimIncomplete(tasks: TaskList?, fetchFailed: Bool) -> Bool {
+        if fetchFailed { return true }
+        guard let tasks else { return false }
+        guard let errno = tasks.errno else { return true }
+        return errno != 0
     }
 
     /// 摘要文案：`再漫画 签到成功 · 积分 +5 · 连签 3 天`（纯逻辑，单测覆盖）。

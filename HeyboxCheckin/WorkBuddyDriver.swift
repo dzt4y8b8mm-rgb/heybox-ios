@@ -326,6 +326,19 @@ struct WorkBuddyDriver: PlatformDriver {
         case failed(FailureKind, String)
     }
 
+    /// 只有拿到了明确结果（续期成功 / 被拒绝）才消耗这一次刷新机会；
+    /// 网络或服务端抖动（.failed）不算用过，后续 401 还允许再刷新一次。
+    struct RefreshGate {
+        private(set) var settled = false
+
+        mutating func record(_ result: RefreshResult) {
+            switch result {
+            case .ok, .rejected: settled = true
+            case .failed: break
+            }
+        }
+    }
+
     static func expiresSoon(_ creds: [String: String]) -> Bool {
         guard let exp = jwtPayload(creds[keyAccess] ?? "")?["exp"] as? NSNumber, exp.doubleValue > 0 else { return false }
         return Date().timeIntervalSince1970 >= exp.doubleValue - refreshSkew
@@ -398,18 +411,47 @@ struct WorkBuddyDriver: PlatformDriver {
                 headers: billingHeaders(creds, base: base)
             )
         }
+        return try statusFromResponse(status: status, json: json)
+    }
+
+    /// 上游 `WorkBuddyClient.isNoActivity`：只有明确的「没有签到活动」才按无活动处理，
+    /// 其余业务失败（如 10001 处理中、缺 data）必须抛错，不能误显示成今天没活动。
+    static func isNoActivity(_ env: Envelope) -> Bool {
+        if env.code == 10002 { return true }
+        let message = env.message.lowercased()
+        return message.contains("no activity")
+            || message.contains("没有签到活动")
+            || message.contains("无签到活动")
+    }
+
+    /// 状态接口的响应归类（抽成纯函数，便于直接覆盖失败/边界分支）。
+    static func statusFromResponse(status: Int, json: [String: Any]?) throws -> Status {
         if status == 401 || status == 403 { throw ApiError.auth }
         if status == 429 { throw ApiError.kind(.rateLimited, "请求太频繁，稍后再试") }
         if status >= 500 { throw ApiError.kind(.serverChanged, "WorkBuddy 服务异常（HTTP \(status)）") }
         let env = envelope(json, status: status)
         if isEnterpriseDenial(status: status, env: env) { return .enterprise(env.message) }
         if !(200...299).contains(status) {
-            if status == 400, env.code != nil { return .noActivity(env.message) }
+            if status == 400, env.code != nil {
+                if isNoActivity(env) { return .noActivity(env.message) }
+                throw ApiError.kind(
+                    .unknown,
+                    "WorkBuddy 请求失败（HTTP \(status)，code \(env.code!)）：\(env.message.isEmpty ? "请稍后再试" : env.message)"
+                )
+            }
             throw ApiError.kind(.unknown, "WorkBuddy 请求失败（HTTP \(status)）")
         }
         let codeOk = env.code == 0 || (env.code == nil && env.data != nil)
-        if !codeOk { return .noActivity(env.message) }
-        guard let data = env.data else { return .noActivity(env.message) }
+        if !codeOk {
+            if isNoActivity(env) { return .noActivity(env.message) }
+            throw ApiError.kind(
+                .unknown,
+                "WorkBuddy 状态异常\(env.code.map { "（code \($0)）" } ?? "")：\(env.message.isEmpty ? "请稍后再试" : env.message)"
+            )
+        }
+        guard let data = env.data else {
+            throw ApiError.kind(.unknown, "WorkBuddy 没有返回签到活动数据")
+        }
         if data["active"] != nil, !flag(data["active"]) {
             return .noActivity(env.message.isEmpty ? stringValue(data["activity_name"]) : env.message)
         }
@@ -594,12 +636,12 @@ struct WorkBuddyDriver: PlatformDriver {
         }
         var creds = cookies
         var refreshed: [String: String]?
-        var refreshSettled = false
+        var refreshGate = RefreshGate()
 
         func refreshOnce() async -> RefreshResult {
-            if refreshSettled { return .rejected("已刷新过") }
-            refreshSettled = true
+            if refreshGate.settled { return .rejected("已刷新过") }
             let result = await refresh(creds)
+            refreshGate.record(result)
             if case .ok(let fresh) = result {
                 creds = fresh
                 refreshed = fresh
@@ -675,12 +717,12 @@ struct WorkBuddyDriver: PlatformDriver {
         LogStore.info("workbuddy", "开始执行：\(LogStore.maskId(account.accountId))")
 
         var refreshed: [String: String]?
-        var didRefresh = false
+        var refreshGate = RefreshGate()
 
         func refreshOnce() async -> RefreshResult {
-            if didRefresh { return .rejected("已刷新过") }
-            didRefresh = true
+            if refreshGate.settled { return .rejected("已刷新过") }
             let result = await Self.refresh(creds)
+            refreshGate.record(result)
             if case .ok(let fresh) = result {
                 creds = fresh
                 refreshed = fresh

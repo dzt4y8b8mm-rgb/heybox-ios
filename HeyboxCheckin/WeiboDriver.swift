@@ -43,11 +43,15 @@ struct WeiboDriver: PlatformDriver {
     enum WeiboError: LocalizedError {
         case sessionExpired
         case message(String)
+        case rateLimited(String)
+        case server(String)
 
         var errorDescription: String? {
             switch self {
             case .sessionExpired: return "登录已过期，请在微博网页重新登录"
             case .message(let text): return text
+            case .rateLimited(let text): return text
+            case .server(let text): return text
             }
         }
     }
@@ -133,11 +137,22 @@ struct WeiboDriver: PlatformDriver {
             }
             throw error
         }
-        if (300...399).contains(response.status) || response.status == 401 || response.status == 403 {
+        try validateVerifyLogin(status: response.status, json: response.json)
+    }
+
+    /// 验证登录态的响应判定（纯逻辑，单测覆盖）：
+    /// 3xx/401/403 或业务 ok=-100 才算过期；429/5xx 是服务端问题，必须抛出而不是当作登录有效或过期。
+    static func validateVerifyLogin(status: Int, json: [String: Any]?) throws {
+        if (300...399).contains(status) || status == 401 || status == 403 {
             throw WeiboError.sessionExpired
         }
-        guard let json = response.json else { return }
-        if int(json, "ok") == -100 { throw WeiboError.sessionExpired }
+        if status == 429 {
+            throw WeiboError.rateLimited("请求太频繁，稍后再试")
+        }
+        if status >= 500 {
+            throw WeiboError.server("微博服务异常（HTTP \(status)）")
+        }
+        if let json, int(json, "ok") == -100 { throw WeiboError.sessionExpired }
     }
 
     /// 只读探测登录态，账号列表上的绿点靠它。
@@ -425,6 +440,8 @@ extension WeiboDriver {
             switch e {
             case .sessionExpired: return .sessionExpired
             case .message: return .unknown
+            case .rateLimited: return .rateLimited
+            case .server: return .serverChanged
             }
         }
         return FailureKind.from(error)
