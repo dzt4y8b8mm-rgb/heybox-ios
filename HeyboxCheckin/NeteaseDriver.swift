@@ -71,7 +71,7 @@ struct NeteaseDriver: PlatformDriver {
     }
 
     /// 服务端明确的登录失效码：301 是旧口径，-462 同样会反复撞旧凭据、错过续期。
-    static func isSessionCode(_ code: Int) -> Bool {
+    static func isSessionCode(_ code: Int64) -> Bool {
         code == 301 || code == -462
     }
 
