@@ -248,21 +248,20 @@ struct OppoDriver: PlatformDriver {
     /// 调用方逐个试，第一个成功的就是当前账号等级对应的活动。
     static func signInCandidates(_ dsl: [String: Any]) -> [String] {
         guard let cmps = dsl["cmps"] as? [Any], let byId = dsl["byId"] as? [String: Any] else { return [] }
-        var names: [String] = []
-        for item in cmps {
-            guard let name = item as? String else { continue }
-            if name.contains("SignIn") { names.append(name) }
+        let names = cmps.compactMap { $0 as? String }.filter { $0.contains("SignIn") }
+        func resolve(_ keys: [String]) -> [String] {
+            keys.prefix(levels).compactMap { name in
+                guard let node = byId[name] as? [String: Any],
+                      let attr = node["attr"] as? [String: Any],
+                      let info = attr["activityInfo"] as? [String: Any] else { return nil }
+                return stringOrNull(info, "activityId")
+            }
         }
-        // 兜底：cmps 可能是对象数组（不同版本的活动页结构），直接扫 byId 的键
-        if names.isEmpty {
-            for key in byId.keys.sorted() where key.contains("SignIn") { names.append(key) }
-        }
-        return names.prefix(levels).compactMap { name in
-            guard let node = byId[name] as? [String: Any],
-                  let attr = node["attr"] as? [String: Any],
-                  let info = attr["activityInfo"] as? [String: Any] else { return nil }
-            return stringOrNull(info, "activityId")
-        }
+        let fromNames = resolve(names)
+        if !fromNames.isEmpty { return fromNames }
+        // 兜底：cmps 可能是对象数组（不同版本的活动页结构），或名字对不上 byId，
+        // 直接扫 byId 的键（上游 2.14.0 同口径）。
+        return resolve(byId.keys.sorted().filter { $0.contains("SignIn") })
     }
 
     /// 累计签到奖：只有当天的累计天数正好命中某一档奖励时才领。

@@ -70,6 +70,18 @@ struct NeteaseDriver: PlatformDriver {
         }
     }
 
+    /// 服务端明确的登录失效码：301 是旧口径，-462 同样会反复撞旧凭据、错过续期。
+    static func isSessionCode(_ code: Int) -> Bool {
+        code == 301 || code == -462
+    }
+
+    /// 登录过期结果也要带回升级后的 Cookie，不能在这条早退路径把新凭据丢掉。
+    static func sessionFailure(refreshed: [String: String]?) -> PlatformRunResult {
+        var result = PlatformRunResult.failure("网易云登录已过期，请重新登录", kind: .sessionExpired)
+        result.refreshedCookies = refreshed
+        return result
+    }
+
     static func probe(_ cookies: [String: String]) async -> AccountStatus {
         guard cookies["MUSIC_U"]?.isEmpty == false else { return .expired }
         do {
@@ -89,7 +101,7 @@ struct NeteaseDriver: PlatformDriver {
             // 301 / -462 是明确的登录失效码；文案只认这几种固定说法。
             // 原来这里是 `message.contains("登录")`，太宽——「登录频繁」这类也会被判过期。
             let sessionMarkers = ["登录已失效", "登录失效", "请重新登录", "未登录", "登录过期"]
-            if code == 301 || code == -462 || sessionMarkers.contains(where: { message.contains($0) }) {
+            if Self.isSessionCode(code) || sessionMarkers.contains(where: { message.contains($0) }) {
                 return .expired
             }
             return .unknown
@@ -138,10 +150,10 @@ struct NeteaseDriver: PlatformDriver {
                 } else if code == -2 {
                     tasks["sign"] = .finish
                     parts.append("今天已签")
-                } else if code == 301 {
+                } else if Self.isSessionCode(code) {
                     tasks["sign"] = .executed
                     if !response.cookies.isEmpty { refreshed = jar }
-                    return PlatformRunResult.failure("网易云登录已过期，请重新登录", kind: .sessionExpired)
+                    return Self.sessionFailure(refreshed: refreshed)
                 } else if code == 200 {
                     // 服务端关掉入口时也给 200，只拿 msg 说「暂不支持」：必须看到 point 才算签上
                     let note = JsonText.string(json, "msg") ?? "没有返回成长值"

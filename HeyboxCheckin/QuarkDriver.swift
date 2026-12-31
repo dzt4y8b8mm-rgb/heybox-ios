@@ -41,14 +41,18 @@ struct QuarkDriver: PlatformDriver {
     /// 44210：今天已经签过了（夸克用 HTTP 400 回这个码）。
     static let codeAlreadySigned = 44210
 
-    enum QuarkError: LocalizedError {
+    enum QuarkError: LocalizedError, Equatable {
         case message(String)
         case expired
+        case rateLimited(String)
+        case server(String)
 
         var errorDescription: String? {
             switch self {
             case .message(let text): return text
             case .expired: return "登录已过期，请重新登录"
+            case .rateLimited(let text): return text
+            case .server(let text): return text
             }
         }
     }
@@ -291,11 +295,16 @@ struct QuarkDriver: PlatformDriver {
         } catch {
             throw QuarkError.message("连不上夸克：\(error.localizedDescription)")
         }
-        try checkAuth(response.status, response.json)
-        guard let json = response.json else { throw QuarkError.message("夸克的响应看不懂") }
+        if response.status == 401 || response.status == 403 { throw QuarkError.expired }
+        guard let json = response.json else {
+            throw failureFor(status: response.status, code: nil, message: "夸克的响应看不懂")
+        }
         let code = Int(JsonText.int(json, "code") ?? -1)
         if code != 0 {
-            throw failureFor(code: code, message: JsonText.string(json, "message") ?? "")
+            throw failureFor(status: response.status, code: code, message: JsonText.string(json, "message") ?? "")
+        }
+        if response.status == 429 || response.status >= 500 {
+            throw failureFor(status: response.status, code: code, message: JsonText.string(json, "message") ?? "")
         }
         guard let data = json["data"] as? [String: Any] else { throw QuarkError.expired }
         let capSign = data["cap_sign"] as? [String: Any] ?? [:]
@@ -320,31 +329,48 @@ struct QuarkDriver: PlatformDriver {
             throw QuarkError.message("连不上夸克：\(error.localizedDescription)")
         }
         // 「今天已经签过」夸克回的是 HTTP 400 + code 44210，所以 4xx 也要按业务码判
+        if response.status == 401 || response.status == 403 { throw QuarkError.expired }
         if let json = response.json {
             let code = Int(JsonText.int(json, "code") ?? -1)
             if code == Self.codeAlreadySigned { return (0, true) }
-            if code == Self.codeGuest || code == Self.codeUidUnknown { throw QuarkError.expired }
             if code != 0 {
-                throw failureFor(code: code, message: JsonText.string(json, "message") ?? "")
+                throw failureFor(status: response.status, code: code, message: JsonText.string(json, "message") ?? "")
+            }
+            if response.status == 429 || response.status >= 500 {
+                throw failureFor(status: response.status, code: code, message: JsonText.string(json, "message") ?? "")
             }
             let data = json["data"] as? [String: Any] ?? [:]
             return (JsonText.int(data, "sign_daily_reward") ?? 0, false)
         }
-        try checkAuth(response.status, nil)
-        throw QuarkError.message("夸克返回了无法识别的签到结果（HTTP \(response.status)）")
+        throw failureFor(
+            status: response.status,
+            code: nil,
+            message: "夸克返回了无法识别的签到结果（HTTP \(response.status)）"
+        )
     }
 
-    private static func checkAuth(_ status: Int, _ json: [String: Any]?) throws {
-        if status == 401 || status == 403 { throw QuarkError.expired }
-        if let json, let raw = JsonText.int(json, "code") {
-            let code = Int(raw)
-            if code == Self.codeGuest || code == Self.codeUidUnknown { throw QuarkError.expired }
+    /// 失败分类：有业务码先按业务码，没有业务码再按 HTTP 状态兜底。
+    /// 上游 `QuarkClient.failureOf` 2.14.0 口径：401/403→过期、429→限流、5xx→服务异常。
+    static func failureFor(status: Int, code: Int?, message: String) -> QuarkError {
+        if code == Self.codeGuest || code == Self.codeUidUnknown { return .expired }
+        if let code, code != 0, code != -1 {
+            return failureFor(code: code, message: message)
+        }
+        switch status {
+        case 401, 403:
+            return .expired
+        case 429:
+            return .rateLimited("请求太频繁，稍后再试")
+        case 500...:
+            return .server("夸克服务异常（HTTP \(status)）")
+        default:
+            return failureFor(code: code ?? -1, message: message)
         }
     }
 
-    private static func failureFor(code: Int, message: String) -> QuarkError {
+    static func failureFor(code: Int, message: String) -> QuarkError {
         if code == Self.codeGuest || code == Self.codeUidUnknown { return .expired }
-        return .message(message.isEmpty ? "夸克拒绝了这次请求（\(code)）" : message)
+        return .server(message.isEmpty ? "夸克拒绝了这次请求（\(code)）" : message)
     }
 
     /// 票据续期：UOP 通道用老票换新票，换不到就要重扫。
@@ -489,6 +515,8 @@ extension QuarkDriver {
         if let e = error as? QuarkError {
             switch e {
             case .expired: return .sessionExpired
+            case .rateLimited: return .rateLimited
+            case .server: return .serverChanged
             case .message: return .unknown
             }
         }
