@@ -267,6 +267,8 @@ enum LogStore {
         "lt", "paramid", "reqid", "session_key", "token", "cookie",
         "mid", "uid", "open_uid", "stuid", "ltuid", "account_id",
         "phone", "mobile",
+        // WorkBuddy 国际版账号接口会带邮箱；邮箱属于个人信息，不落明文。
+        "email", "e-mail", "mail", "邮箱",
         "bduss", "music_u", "musickey", "unikey", "cookie_token", "cookie_token_v2",
         "cred_token", "oauth_token", "device_token",
         // B 站扫码成功响应的 data.url 查询串里带着 SESSDATA / bili_jct，整段不能留。
@@ -298,6 +300,7 @@ enum LogStore {
     private static let sensitiveFragments = [
         "token", "cookie", "session", "secret", "auth", "pass", "ticket",
         "sign", "sess", "cred", "pkey", "jct", "key", "device", "uid",
+        "mail", "邮箱",
     ]
 
     /// 响应体里的凭证字段打码，保留结构和错误码，方便对账又不会泄漏。

@@ -114,6 +114,28 @@ final class LogRedactTests: XCTestCase {
         XCTAssertTrue(out.contains(#""msg":"ok""#), "无 URL 的普通字段原样保留")
     }
 
+    /// WorkBuddy 国际版登录/续期响应里的 token 与邮箱不能出现在日志里。
+    func testRedactMasksIntlTokensAndEmail() {
+        let raw = #"{"accessToken":"test-intl-access-token","refreshToken":"test-intl-refresh-token","email":"intl-user@example.com","user_email":"nested@example.com","mail":"backup@example.com","msg":"国际版登录"}"#
+        let out = LogStore.redact(raw)
+
+        for secret in ["test-intl-access-token", "test-intl-refresh-token", "intl-user@example.com", "nested@example.com", "backup@example.com"] {
+            XCTAssertFalse(out.contains(secret), "国际版 token/邮箱漏进日志了：\(secret)")
+        }
+        XCTAssertTrue(out.contains(#""accessToken":"***""#))
+        XCTAssertTrue(out.contains(#""refreshToken":"***""#))
+        XCTAssertTrue(out.contains(#""email":"***""#))
+        XCTAssertTrue(out.contains(#""user_email":"***""#))
+        XCTAssertTrue(out.contains(#""mail":"***""#))
+        XCTAssertTrue(out.contains(#""msg":"国际版登录""#), "非敏感字段要保留")
+
+        // 国际版账号 ID 带 intl: 前缀，日志里同样只留首尾各两位。
+        let masked = LogStore.maskId("intl:intl-uid-001")
+        XCTAssertFalse(masked.contains("intl-uid-001"))
+        XCTAssertTrue(masked.hasPrefix("in"))
+        XCTAssertTrue(masked.hasSuffix("01"))
+    }
+
     /// 账号 ID 只留前 2 后 2；太短的整串打码。
     func testMaskId() {
         XCTAssertEqual(LogStore.maskId("1234567890"), "12******90")

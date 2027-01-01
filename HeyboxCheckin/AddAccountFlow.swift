@@ -749,10 +749,18 @@ struct AddAccountLoginView: View {
     /// 百度网盘账号落库：和贴吧同一张通行证、同一个 BDUSS 哈希当 id，
     /// 但平台不同，各自一个账号条目，签到记录也分开算。
     private func writeWorkBuddyAccount(cookies: [String: String], accountId: String, name: String?) {
+        let fallbackName: String
+        if WorkBuddyDriver.regionOf(cookies) == .intl {
+            let uid = WorkBuddyDriver.uidOf(cookies) ?? accountId
+            let short = uid.count > 12 ? String(uid.prefix(12)) + "…" : uid
+            fallbackName = "WorkBuddy 国际版 \(short)"
+        } else {
+            fallbackName = "WorkBuddy \(accountId)"
+        }
         let account = PlatformAccount(
             platform: .workbuddy,
             accountId: accountId,
-            displayName: name ?? "WorkBuddy \(accountId)",
+            displayName: name ?? fallbackName,
             cookies: cookies,
             addedAt: Date(),
             enabled: true

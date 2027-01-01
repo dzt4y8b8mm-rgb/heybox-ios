@@ -51,6 +51,7 @@ final class WorkBuddyContractTests: XCTestCase {
     }
 
     func testDeriveDomain() {
+        XCTAssertEqual(WorkBuddyDriver.deriveDomain("https://www.workbuddy.ai"), "www.workbuddy.ai")
         XCTAssertEqual(WorkBuddyDriver.deriveDomain("https://www.workbuddy.cn"), "www.workbuddy.cn")
         XCTAssertEqual(WorkBuddyDriver.deriveDomain("codebuddy.cn"), "www.codebuddy.cn")
         XCTAssertNil(WorkBuddyDriver.deriveDomain("https://example.com"))
@@ -156,13 +157,13 @@ final class WorkBuddyContractTests: XCTestCase {
     func testProbeWithoutCredentialsIsExpired() async {
         let outcome = await WorkBuddyDriver.probeOutcome([:])
         XCTAssertEqual(outcome.status, .expired)
-        let international = await WorkBuddyDriver.probeOutcome([
+        // 国际版已经支持，不再在本地直接判失败；探测会发网络请求，单测不覆盖网络分支，
+        // 只验证凭据识别与登录/状态解析（见 WorkBuddyIntlTests）。
+        XCTAssertEqual(WorkBuddyDriver.regionOf([
             WorkBuddyDriver.keyAccess: jwt(["sub": "u"]),
             WorkBuddyDriver.keyDomain: "www.workbuddy.ai",
-        ])
-        if case .failed = international.status {} else {
-            XCTFail("国际版应直接判失败，不发起请求")
-        }
+            WorkBuddyDriver.keyUID: "u",
+        ]), .intl)
     }
 
     // MARK: - 能力开关

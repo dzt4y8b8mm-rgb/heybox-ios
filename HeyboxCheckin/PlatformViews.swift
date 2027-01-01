@@ -779,6 +779,7 @@ struct PlatformDetailView: View {
         case .vivo: return record?.rewards["points"] ?? 0
         case .zaimanhua: return record?.rewards["points"] ?? 0
         case .oppo: return record?.rewards["points"] ?? 0
+        case .workbuddy: return record?.rewards["credit"] ?? 0
         default: return record?.rewards["coin"] ?? 0
         }
     }
@@ -818,6 +819,9 @@ struct PlatformDetailView: View {
             return record?.tasks["sign"] == PlatformTaskState.finish.rawValue ? "已签到" : "—"
         }
         if let balance = record?.balance { return "\(balance)" }
+        if platform == .workbuddy {
+            return todayGain > 0 ? "\(todayGain) 积分" : "—"
+        }
         if platform == .kuro, !kuroRewardLines.isEmpty {
             return kuroRewardLines.map(\.detail).joined(separator: " / ")
         }
@@ -866,6 +870,32 @@ struct PlatformDetailView: View {
                         .font(.system(size: 34, weight: .bold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.55)
+                }
+                if platform == .workbuddy,
+                   let record,
+                   (record.rewards["credit"] ?? 0) > 0
+                    || (record.rewards["month_days"] ?? 0) > 0
+                    || (record.rewards["bonus"] ?? 0) > 0 {
+                    HStack(spacing: 8) {
+                        if let credit = record.rewards["credit"], credit > 0 {
+                            Text("今日 +\(credit)")
+                        }
+                        if let monthDays = record.rewards["month_days"], monthDays > 0 {
+                            Text("本月累计 \(monthDays) 天")
+                        }
+                        if let bonus = record.rewards["bonus"], bonus > 0 {
+                            Text("月度奖励 +\(bonus)")
+                        }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+                if platform == .workbuddy,
+                   let milestones = record?.labels["milestones"], !milestones.isEmpty {
+                    Text(milestones)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
             }
             Spacer()

@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import UIKit
 
 /// WorkBuddy 插件授权登录：照上游 `WorkBuddyClient.startLogin / pollLogin / finishLogin` 的流程。
 ///
@@ -16,6 +17,9 @@ struct WorkBuddyLoginSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    /// 默认国内版：老用户不选也能照旧登录；需要国际版自己切分段。
+    @State private var region: WorkBuddyDriver.Region = .cn
+    @State private var attempt = 0
     @State private var start: WorkBuddyDriver.LoginStart?
     @State private var web: WKWebView?
     @State private var hint = "正在申请授权链接…"
@@ -29,6 +33,16 @@ struct WorkBuddyLoginSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                Picker("WorkBuddy 版本", selection: $region) {
+                    ForEach(WorkBuddyDriver.Region.allCases, id: \.self) { item in
+                        Text(item.label).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .disabled(busy)
+
                 HStack(spacing: 8) {
                     if !finished { ProgressView().controlSize(.mini) }
                     Text(hint)
@@ -41,14 +55,34 @@ struct WorkBuddyLoginSheet: View {
                 .padding(.vertical, 10)
                 .background(Color(.secondarySystemBackground))
 
-                if let start {
+                if start != nil, !finished {
+                    HStack(spacing: 12) {
+                        Button {
+                            copyAuthLink()
+                        } label: {
+                            Label("复制链接", systemImage: "doc.on.doc")
+                        }
+                        .buttonStyle(.bordered)
+                        Button {
+                            openAuthLink()
+                        } label: {
+                            Label("用浏览器打开", systemImage: "safari")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .font(.footnote)
+                    .padding(.vertical, 8)
+                }
+
+                if let start, let url = authURL(for: start) {
                     WorkBuddyAuthWebView(
-                        url: URL(string: start.authUrl) ?? URL(string: "\(WorkBuddyDriver.oauthBase)/login?platform=workbuddy")!,
+                        url: url,
                         onWebView: { web = $0 },
                         onBlocked: { url in
-                            errorText = "只允许在 WorkBuddy 官方授权页完成授权，刚才那个地址（\(url)）不在允许范围内。"
+                            errorText = "这个授权页需要跳转到外部登录（\(url)），应用内打不开。请关闭弹窗后点「用浏览器打开」或「复制链接」完成授权，完成后回到这里继续等待结果。"
                         }
                     )
+                    .id("\(region.rawValue)-\(start.state)")
                 } else {
                     VStack(spacing: 12) {
                         ProgressView()
@@ -66,11 +100,15 @@ struct WorkBuddyLoginSheet: View {
                     Button("关闭") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("重新授权") { restart() }
-                        .disabled(busy)
+                    Button("重新授权") {
+                        poll?.invalidate()
+                        poll = nil
+                        attempt += 1
+                    }
+                    .disabled(busy)
                 }
             }
-            .task { await prepare() }
+            .task(id: "\(region.rawValue)-\(attempt)") { await prepare(region: region) }
             .onDisappear {
                 poll?.invalidate()
                 poll = nil
@@ -79,51 +117,78 @@ struct WorkBuddyLoginSheet: View {
         }
     }
 
-    private func prepare() async {
-        guard start == nil else { return }
-        hint = "正在申请授权链接…"
-        guard let result = await WorkBuddyDriver.startLogin() else {
-            hint = "申请授权链接失败"
-            errorText = "没能从 WorkBuddy 拿到授权链接（可能没网或服务暂时不可用）。过一会儿点右上角「重新授权」再试。"
-            return
+    private func authURL(for start: WorkBuddyDriver.LoginStart) -> URL? {
+        if let raw = URL(string: start.authUrl), raw.scheme?.lowercased() == "https",
+           WorkBuddyAuthWebView.allowed(start.authUrl) {
+            return raw
         }
-        start = result
-        startedAt = Date()
-        hint = "在下面点「授权」，成功后自动带回登录态"
-        beginPolling(state: result.state)
+        return URL(string: WorkBuddyDriver.loginFallbackURL(region: region, state: start.state))
     }
 
-    private func restart() {
+    private func prepare(region: WorkBuddyDriver.Region) async {
         poll?.invalidate()
         poll = nil
         start = nil
         finished = false
-        Task { await prepare() }
+        busy = false
+        errorText = nil
+        hint = "正在申请授权链接…"
+        guard let result = await WorkBuddyDriver.startLogin(region: region) else {
+            guard !Task.isCancelled, region == self.region else { return }
+            hint = "申请授权链接失败"
+            errorText = "没能从 WorkBuddy 拿到授权链接（可能没网或服务暂时不可用）。过一会儿点右上角「重新授权」再试。"
+            return
+        }
+        guard !Task.isCancelled, region == self.region else { return }
+        start = result
+        startedAt = Date()
+        hint = region == .intl ? "在下面点「授权」；打不开可点上方「用浏览器打开」，成功后自动带回登录态"
+            : "在下面点「授权」，成功后自动带回登录态"
+        beginPolling(state: result.state, region: region)
     }
 
-    private func beginPolling(state: String) {
+    private func copyAuthLink() {
+        guard let start, let url = authURL(for: start) else { return }
+        UIPasteboard.general.string = url.absoluteString
+        hint = "授权链接已复制，可粘贴到系统浏览器打开；完成后回到这里继续等待结果"
+    }
+
+    private func openAuthLink() {
+        guard let start, let url = authURL(for: start) else { return }
+        UIApplication.shared.open(url) { ok in
+            Task { @MainActor in
+                hint = ok ? "已用系统浏览器打开，完成授权后回到这里继续等待结果"
+                    : "打不开系统浏览器，请点「复制链接」手动打开"
+            }
+        }
+    }
+
+    private func beginPolling(state: String, region: WorkBuddyDriver.Region) {
         poll?.invalidate()
         let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
-            Task { await pollOnce(state: state) }
+            Task { await pollOnce(state: state, region: region) }
         }
         poll = timer
     }
 
-    private func pollOnce(state: String) async {
+    private func pollOnce(state: String, region: WorkBuddyDriver.Region) async {
         guard !finished else { return }
         if Date().timeIntervalSince(startedAt) > 90 {
             await MainActor.run {
+                guard region == self.region, state == start?.state else { return }
                 hint = "还没拿到授权结果，可以点「重新授权」重来"
             }
         }
-        guard let token = await WorkBuddyDriver.pollLogin(state: state) else { return }
+        guard let token = await WorkBuddyDriver.pollLogin(state: state, region: region) else { return }
+        guard region == self.region, state == start?.state else { return }
         await MainActor.run {
             busy = true
             hint = "已授权，正在读取账号…"
         }
-        let result = await WorkBuddyDriver.finishLogin(state: state, token: token)
+        let result = await WorkBuddyDriver.finishLogin(state: state, token: token, region: region)
         await MainActor.run {
             busy = false
+            guard region == self.region, state == start?.state else { return }
             guard let result else {
                 errorText = "授权成功了，但读不到账号信息。点「重新授权」再来一次。"
                 hint = "读账号失败"
@@ -146,10 +211,11 @@ private struct WorkBuddyAuthWebView: UIViewRepresentable {
     let onWebView: (WKWebView) -> Void
     let onBlocked: (String) -> Void
 
-    private static let hosts = ["codebuddy.cn", "workbuddy.cn", "tencent.com", "qq.com"]
+    private static let hosts = ["codebuddy.cn", "workbuddy.cn", "tencent.com", "qq.com", "workbuddy.ai"]
 
     static func allowed(_ urlString: String?) -> Bool {
-        guard let urlString, let host = URL(string: urlString)?.host else { return false }
+        guard let urlString, let url = URL(string: urlString),
+              url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
         return hosts.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 

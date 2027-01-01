@@ -143,11 +143,14 @@ final class Upstream214PlatformFixTests: XCTestCase {
                 ],
             ]
         )
-        if case .active(let checkedIn, let streak, let todayCredit, let activityName) = active {
-            XCTAssertTrue(checkedIn)
-            XCTAssertEqual(streak, 3)
-            XCTAssertEqual(todayCredit, 5)
-            XCTAssertEqual(activityName, "每日签到")
+        if case .active(let info) = active {
+            XCTAssertTrue(info.checkedIn)
+            XCTAssertEqual(info.streak, 3)
+            XCTAssertEqual(info.todayCredit, 5)
+            XCTAssertEqual(info.activityName, "每日签到")
+            XCTAssertNil(info.cumulativeDays)
+            XCTAssertNil(info.bonusCredit)
+            XCTAssertTrue(info.milestones.isEmpty)
         } else {
             XCTFail("正常活动应判 active，实际 \(active)")
         }

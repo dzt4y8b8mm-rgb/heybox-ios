@@ -367,8 +367,8 @@ enum PlatformCheckinService {
             }
             let jar = outcome.refreshed ?? account.cookies
             if let status = await WorkBuddyDriver.fetchStatusQuietly(jar),
-               case .active(let checkedIn, _, _, _) = status {
-                return Inspection(.ok, done: checkedIn ? ["checkin"] : [], refreshed: outcome.refreshed)
+               case .active(let info) = status {
+                return Inspection(.ok, done: info.checkedIn ? ["checkin"] : [], refreshed: outcome.refreshed)
             }
             return Inspection(.ok, refreshed: outcome.refreshed)
         case .qidian:
