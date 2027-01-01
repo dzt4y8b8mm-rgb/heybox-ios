@@ -153,6 +153,16 @@ final class WorkBuddyIntlTests: XCTestCase {
             WorkBuddyDriver.loginFallbackURL(region: .intl, state: stateData["state"] as! String),
             stateData["authUrl"] as! String
         )
+        // 兜底链接必须走 encodeState：state 含 &、+、%、# 时不能截断或串参。
+        let trickyState = "a&b+c%d#e"
+        XCTAssertEqual(
+            WorkBuddyDriver.loginFallbackURL(region: .intl, state: trickyState),
+            "https://www.workbuddy.ai/login?platform=workbuddy-ai&state=\(WorkBuddyDriver.encodeState(trickyState))"
+        )
+        XCTAssertEqual(
+            WorkBuddyDriver.loginFallbackURL(region: .intl, state: trickyState),
+            "https://www.workbuddy.ai/login?platform=workbuddy-ai&state=a%26b%2Bc%25d%23e"
+        )
         XCTAssertEqual(
             WorkBuddyDriver.loginAccountURLs(region: .intl, state: "intl-state-001"),
             [
@@ -264,6 +274,8 @@ final class WorkBuddyIntlTests: XCTestCase {
         XCTAssertEqual(WorkBuddyDriver.billingBase(intlCreds(extra: [WorkBuddyDriver.keyDomain: "workbuddy.ai"])), "https://www.workbuddy.ai")
         XCTAssertEqual(WorkBuddyDriver.billingBase(intlCreds(extra: [WorkBuddyDriver.keyDomain: "enterprise.workbuddy.ai/"])), "https://enterprise.workbuddy.ai")
         XCTAssertEqual(WorkBuddyDriver.billingBase(intlCreds(extra: [WorkBuddyDriver.keyDomain: "https://ent.example.com/"])), "https://ent.example.com")
+        // Bearer 不能走明文 http：国际版自定义域名 http:// 自动升级为 https://。
+        XCTAssertEqual(WorkBuddyDriver.billingBase(intlCreds(extra: [WorkBuddyDriver.keyDomain: "http://ent.example.com"])), "https://ent.example.com")
         XCTAssertEqual(WorkBuddyDriver.billingBase(intlCreds(extra: [WorkBuddyDriver.keyDomain: "ent.example.com"])), "https://ent.example.com")
         // 国内版主机口径不变。
         XCTAssertEqual(WorkBuddyDriver.billingBase(cnCreds()), "https://www.workbuddy.cn")
@@ -521,6 +533,33 @@ final class WorkBuddyIntlTests: XCTestCase {
             return XCTFail("企业账号应判 enterprise，实际 \(String(describing: enterprise))")
         }
         XCTAssertEqual(message, "企业账号不支持个人签到")
+
+        // HTTP 403 的企业拒绝文案：先判 enterprise，不能当成登录过期。
+        let enterprise403 = try? WorkBuddyDriver.statusFromResponse(
+            status: 403,
+            json: ["code": 403, "msg": "企业账号不支持个人签到"],
+            region: .intl
+        )
+        guard let enterprise403, case .enterprise(let message403) = enterprise403 else {
+            return XCTFail("403 企业拒绝应判 enterprise，实际 \(String(describing: enterprise403))")
+        }
+        XCTAssertEqual(message403, "企业账号不支持个人签到")
+        let english403 = try? WorkBuddyDriver.statusFromResponse(
+            status: 403,
+            json: ["error": "personal user is not allowed"],
+            region: .intl
+        )
+        guard let english403, case .enterprise = english403 else {
+            return XCTFail("403 personal user 应判 enterprise，实际 \(String(describing: english403))")
+        }
+        // 普通 403 仍判登录过期。
+        XCTAssertThrowsError(try WorkBuddyDriver.statusFromResponse(
+            status: 403,
+            json: ["code": 403, "msg": "forbidden"],
+            region: .intl
+        )) { error in
+            XCTAssertEqual(WorkBuddyDriver.failureKind(error), .sessionExpired)
+        }
     }
 
     func testIntlStatusAuthRateLimitAndServerErrors() {
@@ -595,6 +634,71 @@ final class WorkBuddyIntlTests: XCTestCase {
             "WorkBuddy 签到成功 · +75 积分（含月度奖励 +50） · 本月累计 3 天 · 积分余额 19"
         )
         XCTAssertEqual(WorkBuddyDriver.milestonesText(info.milestones), "3天 +50 未领 · 7天 +50 未领 · 14天 +100 未领")
+    }
+
+    func testIntlClaimBonusTriggersMilestoneReloadAndLocalClaimedFallback() throws {
+        let status = try WorkBuddyDriver.statusFromResponse(
+            status: 200,
+            json: json(intlStatusUnsigned),
+            region: .intl
+        )
+        guard case .active(let before) = status else { return XCTFail("未签状态应为 active") }
+        XCTAssertEqual(before.milestones.map(\.claimed), [false, false, false])
+
+        let claim = try WorkBuddyDriver.claimFromResponse(
+            status: 200,
+            json: json(intlClaimBonus),
+            region: .intl
+        )
+        guard case .claimed(_, let streak, _, let bonus, let cumulative) = claim else {
+            return XCTFail("国际版签到奖励回执应解析为 claimed，实际 \(claim)")
+        }
+        XCTAssertEqual(bonus, 50)
+        XCTAssertEqual(cumulative, 3)
+
+        // 领取带 bonus：即使 streak/cumulative 都在回执里，也必须回读刷新里程碑状态。
+        XCTAssertTrue(WorkBuddyDriver.needsStatusReloadAfterClaim(
+            region: .intl,
+            streak: streak,
+            cumulativeDays: cumulative,
+            bonusCredit: bonus
+        ))
+        XCTAssertFalse(WorkBuddyDriver.needsStatusReloadAfterClaim(
+            region: .cn,
+            streak: streak,
+            cumulativeDays: cumulative,
+            bonusCredit: bonus
+        ))
+        XCTAssertFalse(WorkBuddyDriver.needsStatusReloadAfterClaim(
+            region: .intl,
+            streak: streak,
+            cumulativeDays: cumulative,
+            bonusCredit: nil
+        ))
+        XCTAssertTrue(WorkBuddyDriver.needsStatusReloadAfterClaim(
+            region: .intl,
+            streak: streak,
+            cumulativeDays: nil,
+            bonusCredit: bonus
+        ))
+
+        // 回读失败/服务端未刷新时的兜底：跨过的 3 天档标成已领，详情卡与摘要不再矛盾。
+        let updated = WorkBuddyDriver.milestonesAfterClaim(before.milestones, cumulativeDays: cumulative)
+        XCTAssertEqual(updated.map(\.claimed), [true, false, false])
+        XCTAssertEqual(
+            WorkBuddyDriver.milestonesText(updated),
+            "3天 +50 已领 · 7天 +50 未领 · 14天 +100 未领"
+        )
+        XCTAssertEqual(
+            WorkBuddyDriver.milestonesAfterClaim(before.milestones, cumulativeDays: 7).map(\.claimed),
+            [true, true, false]
+        )
+        // 服务端已标记的档位保持不变，不把已领改回未领。
+        let serverClaimed = WorkBuddyDriver.parseMilestones([
+            ["days": 3, "credit": 50, "claimed": true],
+            ["days": 7, "credit": 50, "claimed": false],
+        ])
+        XCTAssertEqual(WorkBuddyDriver.milestonesAfterClaim(serverClaimed, cumulativeDays: 3).map(\.claimed), [true, false])
     }
 
     func testIntlClaimWithoutBonusFixture() throws {
@@ -710,6 +814,21 @@ final class WorkBuddyIntlTests: XCTestCase {
         )
         guard case .enterprise = enterprise else { return XCTFail("企业账号应判 enterprise，实际 \(enterprise)") }
 
+        // HTTP 403 的企业拒绝文案：先判 enterprise，不能当成登录过期。
+        let enterprise403 = try WorkBuddyDriver.claimFromResponse(
+            status: 403,
+            json: ["code": 403, "msg": "企业账号不支持个人签到"],
+            region: .intl
+        )
+        guard case .enterprise = enterprise403 else { return XCTFail("403 企业拒绝应判 enterprise，实际 \(enterprise403)") }
+        XCTAssertThrowsError(try WorkBuddyDriver.claimFromResponse(
+            status: 403,
+            json: ["code": 403, "msg": "forbidden"],
+            region: .intl
+        )) { error in
+            XCTAssertEqual(WorkBuddyDriver.failureKind(error), .sessionExpired)
+        }
+
         // 429 处理中 → inFlight；500 稍后重试 → retryLater；400 10001 → uncertain；200 无 data → uncertain。
         let inFlight = try WorkBuddyDriver.claimFromResponse(
             status: 429,
@@ -763,11 +882,20 @@ final class WorkBuddyIntlTests: XCTestCase {
         XCTAssertEqual(WorkBuddyDriver.balanceFromSummaryData(["TotalCredits": 531]), 531)
         XCTAssertEqual(
             WorkBuddyDriver.balanceFromSummaryData([
+                "TotalCredits": 531,
+                "Packages": [["CycleRemainCapacityPrecise": "9.9"]],
+            ]),
+            531
+        )
+        // 服务端若同时带 TotalCredits=0 与 Packages，0 不能盖掉 Packages 求和。
+        XCTAssertEqual(
+            WorkBuddyDriver.balanceFromSummaryData([
                 "TotalCredits": 0,
                 "Packages": [["CycleRemainCapacityPrecise": "9.9"]],
             ]),
-            0
+            9
         )
+        XCTAssertEqual(WorkBuddyDriver.balanceFromSummaryData(["TotalCredits": 0]), 0)
         XCTAssertNil(WorkBuddyDriver.balanceFromSummaryData([:]))
         XCTAssertNil(WorkBuddyDriver.balanceFromSummaryData(["Packages": []]))
         XCTAssertNil(WorkBuddyDriver.balanceFromSummaryData(["Packages": [["CycleRemainCapacityPrecise": "bad"]]]))

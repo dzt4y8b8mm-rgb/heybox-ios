@@ -144,7 +144,7 @@ struct WorkBuddyDriver: PlatformDriver {
     }
 
     static func loginFallbackURL(region: Region, state: String) -> String {
-        "\(oauthBase(region))/login?platform=\(oauthPlatform(region))&state=\(state)"
+        "\(oauthBase(region))/login?platform=\(oauthPlatform(region))&state=\(encodeState(state))"
     }
 
     /// state 只做百分号编码，保留 RFC 3986 的 unreserved 字符（`-._~`），
@@ -405,7 +405,11 @@ struct WorkBuddyDriver: PlatformDriver {
         if region == .intl {
             let lower = domain.lowercased()
             if !domain.isEmpty && lower != "workbuddy.ai" && lower != intlHost.lowercased() {
-                if lower.hasPrefix("http://") || lower.hasPrefix("https://") { return domain }
+                // Bearer 凭据不能走明文 http：自定义域名统一只放行 https，http:// 自动升级。
+                if lower.hasPrefix("http://") {
+                    return "https://" + String(domain.dropFirst("http://".count))
+                }
+                if lower.hasPrefix("https://") { return domain }
                 return "https://\(domain)"
             }
             return intlBase
@@ -613,6 +617,32 @@ struct WorkBuddyDriver: PlatformDriver {
         }.joined(separator: " · ")
     }
 
+    /// 领取成功后是否要回读状态：原逻辑只看连签/累计天数是否缺失；
+    /// 国际版领到月度奖励（bonus）时，哪怕连签和累计天数都在回执里，也要回读刷新里程碑已领状态。
+    static func needsStatusReloadAfterClaim(
+        region: Region,
+        streak: Int64?,
+        cumulativeDays: Int64?,
+        bonusCredit: Int64?
+    ) -> Bool {
+        if streak == nil { return true }
+        guard region == .intl else { return false }
+        if cumulativeDays == nil { return true }
+        return (bonusCredit ?? 0) > 0
+    }
+
+    /// 回读失败或服务端里程碑还没刷新时的兜底：按累计天数把已跨过的档位标成已领，
+    /// 避免摘要写「含月度奖励 +50」而详情卡仍显示「3天 +50 未领」。
+    static func milestonesAfterClaim(_ milestones: [Milestone], cumulativeDays: Int64?) -> [Milestone] {
+        guard let cumulativeDays, cumulativeDays > 0, !milestones.isEmpty else { return milestones }
+        return milestones.map { milestone in
+            guard milestone.days <= cumulativeDays, !milestone.claimed else { return milestone }
+            var updated = milestone
+            updated.claimed = true
+            return updated
+        }
+    }
+
     static func statusPaths(_ region: Region) -> [String] {
         if region == .intl {
             return [
@@ -665,10 +695,15 @@ struct WorkBuddyDriver: PlatformDriver {
 
     /// 状态接口的响应归类（抽成纯函数，便于直接覆盖失败/边界分支）。
     static func statusFromResponse(status: Int, json: [String: Any]?, region: Region = .cn) throws -> Status {
-        if status == 401 || status == 403 { throw ApiError.auth }
+        let env = envelope(json, status: status)
+        if status == 401 { throw ApiError.auth }
+        // 企业账号的拒绝响应可能是 HTTP 403：先按企业拒绝文案识别，普通 403 仍判登录过期。
+        if status == 403 {
+            if isEnterpriseDenial(status: status, env: env) { return .enterprise(env.message) }
+            throw ApiError.auth
+        }
         if status == 429 { throw ApiError.kind(.rateLimited, "请求太频繁，稍后再试") }
         if status >= 500 { throw ApiError.kind(.serverChanged, "WorkBuddy 服务异常（HTTP \(status)）") }
-        let env = envelope(json, status: status)
         if isRiskDenied(env) { throw ApiError.kind(.rateLimited, "触发 WorkBuddy 风控，请稍后再试") }
         if isChannelDenied(env) { throw ApiError.kind(.unknown, "WorkBuddy 渠道校验未通过（11-128）") }
         if isEnterpriseDenial(status: status, env: env) { return .enterprise(env.message) }
@@ -723,6 +758,8 @@ struct WorkBuddyDriver: PlatformDriver {
         let env = envelope(json, status: status)
         if isRiskDenied(env) { return .failed(.rateLimited, "触发 WorkBuddy 风控，请稍后再试") }
         if isChannelDenied(env) { return .failed(.unknown, "WorkBuddy 渠道校验未通过（11-128）") }
+        // 企业账号的拒绝响应可能是 HTTP 403：先按企业拒绝文案识别，普通 403 仍判登录过期。
+        if status == 403, isEnterpriseDenial(status: status, env: env) { return .enterprise(env.message) }
         if status == 401 || status == 403 { throw ApiError.auth }
         if isEnterpriseDenial(status: status, env: env) { return .enterprise(env.message) }
         // 国际版把「今天已经签过」放在业务码 1001 里返回（HTTP 可能仍是 400）。
@@ -821,21 +858,24 @@ struct WorkBuddyDriver: PlatformDriver {
     // MARK: - 余额
 
     /// 资源汇总里的余额：国内看 TotalCredits；国际版返回 Packages 数组，逐包累加剩余额度后向下取整。
+    /// 上游 `intl_balance_summary.json` 只有 Packages；若服务端同时带 TotalCredits=0，不让 0 盖掉 Packages 求和。
     static func balanceFromSummaryData(_ data: [String: Any]) -> Int64? {
-        if let total = longValue(data["TotalCredits"]) { return total }
-        guard let packages = (data["Packages"] as? [[String: Any]]) ?? (data["packages"] as? [[String: Any]]) else {
-            return nil
+        let total = longValue(data["TotalCredits"])
+        if let total, total > 0 { return total }
+        if let packages = (data["Packages"] as? [[String: Any]]) ?? (data["packages"] as? [[String: Any]]) {
+            var sum: Double = 0
+            var any = false
+            for item in packages {
+                guard let value = doubleValue(item["CycleRemainCapacityPrecise"])
+                    ?? doubleValue(item["CycleRemainCapacity"]) else { continue }
+                sum += value
+                any = true
+            }
+            if any, sum.isFinite, sum >= 0 {
+                return Int64(sum.rounded(.down))
+            }
         }
-        var sum: Double = 0
-        var any = false
-        for item in packages {
-            guard let value = doubleValue(item["CycleRemainCapacityPrecise"])
-                ?? doubleValue(item["CycleRemainCapacity"]) else { continue }
-            sum += value
-            any = true
-        }
-        guard any, sum.isFinite, sum >= 0 else { return nil }
-        return Int64(sum.rounded(.down))
+        return total
     }
 
     static func fetchBalance(_ creds: [String: String]) async -> Int64? {
@@ -1167,10 +1207,20 @@ struct WorkBuddyDriver: PlatformDriver {
                     if let days, days > 0 { streak = days }
                     if let bonus, bonus > 0 { bonusCredit = bonus }
                     if let cumulative, cumulative > 0 { cumulativeDays = cumulative }
-                    if streak == nil || (region == .intl && cumulativeDays == nil) {
-                        // 回执没带连签/累计天数：回读一次，失败不影响签到结果。
+                    let crossedBonus = region == .intl && (bonus ?? 0) > 0
+                    if Self.needsStatusReloadAfterClaim(
+                        region: region,
+                        streak: streak,
+                        cumulativeDays: cumulativeDays,
+                        bonusCredit: bonus
+                    ) {
+                        // 回执没带连签/累计天数，或国际版领到月度奖励：回读一次刷新里程碑与今日状态。
+                        // 回读失败不影响签到结果；国际版跨档兜底把对应档位标成已领，避免详情页显示旧状态。
                         if case .active(let again) = (await Self.fetchStatusQuietly(creds) ?? .noActivity(nil)) {
                             apply(again)
+                        }
+                        if crossedBonus {
+                            milestones = Self.milestonesAfterClaim(milestones, cumulativeDays: cumulativeDays)
                         }
                     }
                     onStep?("checkin", .done)
