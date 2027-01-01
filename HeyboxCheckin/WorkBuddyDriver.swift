@@ -147,9 +147,20 @@ struct WorkBuddyDriver: PlatformDriver {
         "\(oauthBase(region))/login?platform=\(oauthPlatform(region))&state=\(state)"
     }
 
+    /// state 只做百分号编码，保留 RFC 3986 的 unreserved 字符（`-._~`），
+    /// 这样 `intl-state-001` 这类 state 与上游拼出来的地址一致，不会被编成 %2D。
+    private static let stateAllowed: CharacterSet = {
+        var set = CharacterSet.alphanumerics
+        set.insert(charactersIn: "-._~")
+        return set
+    }()
+
+    static func encodeState(_ state: String) -> String {
+        state.addingPercentEncoding(withAllowedCharacters: stateAllowed) ?? state
+    }
+
     static func loginTokenURL(region: Region, state: String) -> String {
-        let encoded = state.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? state
-        return "\(oauthBase(region))/v2/plugin/auth/token?state=\(encoded)"
+        "\(oauthBase(region))/v2/plugin/auth/token?state=\(encodeState(state))"
     }
 
     static func loginAccountPaths(region: Region) -> [String] {
@@ -158,7 +169,7 @@ struct WorkBuddyDriver: PlatformDriver {
     }
 
     static func loginAccountURLs(region: Region, state: String) -> [String] {
-        let encoded = state.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? state
+        let encoded = encodeState(state)
         return loginAccountPaths(region: region).map { "\(oauthBase(region))\($0)?state=\(encoded)" }
     }
 
